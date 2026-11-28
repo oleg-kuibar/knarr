@@ -1,0 +1,149 @@
+name: Maintenance Loop
+
+on:
+  schedule:
+    # Cheap sentinel: watches the latest default-branch CI signals.
+    - cron: "17 * * * *"
+    # Nightly package health check.
+    - cron: "37 6 * * *"
+    # Weekly compatibility smoke across package managers.
+    - cron: "12 7 * * 1"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Which maintenance pass to run
+        required: true
+        default: full
+        type: choice
+        options:
+          - sentinel
+          - daily
+          - weekly
+          - full
+
+permissions:
+  actions: read
+  contents: read
+  issues: write
+
+concurrency:
+  group: maintenance-loop-${{ github.event.schedule || inputs.mode || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  sentinel:
+    name: Hourly sentinel
+    if: >-
+      ${{
+        (github.event_name == 'schedule' && github.event.schedule == '17 * * * *') ||
+        (github.event_name == 'workflow_dispatch' && (inputs.mode == 'sentinel' || inputs.mode == 'full'))
+      }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+
+      - name: Check default-branch workflow health
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SENTINEL_BRANCH: master
+          SENTINEL_WORKFLOWS: ci.yml:CI,compat.yml:Compatibility
+          SENTINEL_MAX_AGE_HOURS: 0
+        run: node scripts/maintenance-loop.mjs sentinel
+
+  daily-health:
+    name: Nightly package health
+    if: >-
+      ${{
+        (github.event_name == 'schedule' && github.event.schedule == '37 6 * * *') ||
+        (github.event_name == 'workflow_dispatch' && (inputs.mode == 'daily' || inputs.mode == 'full'))
+      }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm build
+
+      - name: Build example packages
+        run: |
+          cd examples/packages/api-client && npm ci && npx tsup
+          cd ../ui-kit && npm ci && npx tsup
+
+      - run: pnpm test
+      - run: npm pack --dry-run
+
+      - name: Report daily health result
+        if: always()
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          MAINTENANCE_STATUS: ${{ job.status }}
+          MAINTENANCE_MODE: daily health
+          MAINTENANCE_ISSUE_TITLE: "Maintenance loop failure: daily health"
+          MAINTENANCE_COMMANDS: |
+            pnpm install --frozen-lockfile
+            pnpm lint
+            pnpm build
+            cd examples/packages/api-client && npm ci && npx tsup
+            cd examples/packages/ui-kit && npm ci && npx tsup
+            pnpm test
+            npm pack --dry-run
+        run: node scripts/maintenance-loop.mjs report
+
+  weekly-compat:
+    name: Weekly compatibility smoke
+    if: >-
+      ${{
+        (github.event_name == 'schedule' && github.event.schedule == '12 7 * * 1') ||
+        (github.event_name == 'workflow_dispatch' && (inputs.mode == 'weekly' || inputs.mode == 'full'))
+      }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Prepare Yarn
+        run: |
+          corepack enable
+          corepack prepare yarn@stable --activate
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm compat:smoke
+
+      - name: Report weekly compatibility result
+        if: always()
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          MAINTENANCE_STATUS: ${{ job.status }}
+          MAINTENANCE_MODE: weekly compatibility
+          MAINTENANCE_ISSUE_TITLE: "Maintenance loop failure: weekly compatibility"
+          MAINTENANCE_COMMANDS: |
+            pnpm install --frozen-lockfile
+            pnpm build
+            pnpm compat:smoke
+        run: node scripts/maintenance-loop.mjs report
