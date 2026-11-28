@@ -26,6 +26,9 @@ coverage/
 # Benchmark results
 bench-results.json
 
+# Local code index
+.codebase-memory/
+
 # Env
 .env
 .env.local
