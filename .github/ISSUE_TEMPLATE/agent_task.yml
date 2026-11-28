@@ -1,0 +1,39 @@
+name: Agent maintenance task
+description: Queue a bounded maintenance task for the agent loop
+title: "[agent] "
+labels: ["agent:todo", "maintenance"]
+body:
+  - type: textarea
+    id: task
+    attributes:
+      label: Task
+      description: What should the agent investigate or fix?
+      placeholder: "Example: Fix the failing weekly compatibility smoke test on Node 24."
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Context
+      description: Links to failing runs, relevant files, logs, or prior discussion.
+      placeholder: "Run URL, stack trace, related files, or expected behavior."
+  - type: textarea
+    id: guardrails
+    attributes:
+      label: Guardrails
+      description: Boundaries the agent should respect.
+      value: |
+        - Keep the change minimal and focused.
+        - Do not publish packages.
+        - Do not change secrets.
+        - Do not push directly to master.
+        - Open a draft PR with verification notes.
+  - type: textarea
+    id: verification
+    attributes:
+      label: Expected verification
+      description: Commands or checks that should pass before the task is done.
+      value: |
+        pnpm lint
+        pnpm build
+        pnpm test
