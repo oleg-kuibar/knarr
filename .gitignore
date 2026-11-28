@@ -23,6 +23,9 @@ Thumbs.db
 # Coverage
 coverage/
 
+# Local codebase-memory index artifacts
+.codebase-memory/
+
 # Benchmark results
 bench-results.json
 
