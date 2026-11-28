@@ -6,6 +6,7 @@ dist/
 
 # Knarr state (consumer-side)
 .knarr/
+.codebase-memory/
 
 # OS
 .DS_Store
