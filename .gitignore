@@ -29,3 +29,6 @@ bench-results.json
 # Env
 .env
 .env.local
+
+# Local codebase-memory index artifacts
+.codebase-memory/
