@@ -23,6 +23,9 @@ Thumbs.db
 # Coverage
 coverage/
 
+# Local code graph cache
+.codebase-memory/
+
 # Benchmark results
 bench-results.json
 
