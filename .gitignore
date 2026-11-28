@@ -7,6 +7,9 @@ dist/
 # Knarr state (consumer-side)
 .knarr/
 
+# Local code discovery artifact
+.codebase-memory/
+
 # OS
 .DS_Store
 Thumbs.db
