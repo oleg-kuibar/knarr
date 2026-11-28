@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { PackageManager } from "../../types.js";
 import {
+  buildPackageManagerSpawnCommand,
   buildDevInstallCommand,
   buildInstallCommand,
   formatPackageManagerCommand,
@@ -34,6 +35,30 @@ describe("package manager command builders", () => {
       );
     }
   );
+
+  it("wraps package manager commands through cmd on Windows", () => {
+    expect(
+      buildPackageManagerSpawnCommand(
+        buildDevInstallCommand("pnpm", "knarr"),
+        true
+      )
+    ).toEqual({
+      executable: "cmd",
+      args: ["/c", "pnpm add -D knarr"],
+    });
+  });
+
+  it("runs package manager commands directly outside Windows", () => {
+    expect(
+      buildPackageManagerSpawnCommand(
+        buildInstallCommand("npm", ["react"]),
+        false
+      )
+    ).toEqual({
+      executable: "npm",
+      args: ["install", "react"],
+    });
+  });
 
   it("rejects unsafe dependency names before building install commands", () => {
     expect(() => buildInstallCommand("npm", ["left-pad && rm -rf /"])).toThrow(

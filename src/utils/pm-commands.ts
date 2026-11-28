@@ -10,8 +10,27 @@ export interface PackageManagerCommand {
   args: string[];
 }
 
+export interface PackageManagerSpawnCommand {
+  executable: string;
+  args: string[];
+}
+
 export function formatPackageManagerCommand(cmd: PackageManagerCommand): string {
   return [cmd.executable, ...cmd.args].join(" ");
+}
+
+export function buildPackageManagerSpawnCommand(
+  cmd: PackageManagerCommand,
+  isWin = platform() === "win32"
+): PackageManagerSpawnCommand {
+  if (!isWin) {
+    return cmd;
+  }
+
+  return {
+    executable: "cmd",
+    args: ["/c", formatPackageManagerCommand(cmd)],
+  };
 }
 
 export function buildInstallCommand(pm: PackageManager, deps: string[]): PackageManagerCommand {
@@ -56,12 +75,10 @@ export function runPackageManagerCommand(
   }
 
   return new Promise((resolve) => {
-    const isWin = platform() === "win32";
-
-    const child = spawn(cmd.executable, cmd.args, {
+    const spawnCommand = buildPackageManagerSpawnCommand(cmd);
+    const child = spawn(spawnCommand.executable, spawnCommand.args, {
       cwd,
       stdio: "inherit",
-      shell: isWin,
     });
 
     child.on("close", (code) => resolve(code === 0));
