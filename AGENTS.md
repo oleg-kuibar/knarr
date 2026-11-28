@@ -125,6 +125,14 @@ Codex GitHub review should focus on P0/P1 risks, not style-only preferences:
 - JSON output must remain machine-readable on stdout; verbose or human diagnostics should not corrupt JSON mode.
 - Prefer focused tests near the touched behavior. Broaden to integration/e2e tests when changes cross publisher, injector, tracker, watcher, or workspace orchestration boundaries.
 
+## Agent maintenance loop
+
+- Scheduled maintenance lives in `.github/workflows/maintenance-loop.yml`.
+- The loop opens stable `agent:todo` + `maintenance` issues instead of pushing to `master`.
+- Agents should make the smallest safe change on a branch, run focused verification, and open a draft PR.
+- Never publish packages, mutate secrets, or bypass required CI/review from an automated task.
+- Use `docs/maintenance-loop.md` for the full handoff protocol and Copilot Automation prompt.
+
 ## Gotchas
 
 - `pnpm dev` (in the Commands section above) is `tsup --watch` for building Knarr itself — not the same as the `knarr dev` CLI command
