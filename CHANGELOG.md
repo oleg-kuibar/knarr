@@ -11,7 +11,7 @@ These change `--json` output, so scripts that parse it need updating. Each comma
 - `knarr restore --json` always includes `failedPackages` and `elapsed`. `knarr update --json` always includes `missing`, `failed`, and `elapsed`. `knarr reset --json` always includes `removed` and `elapsed`.
 - Push summaries (`push`, `dev`, `rollback`) always include `skippedReason`, and each `consumerResults` entry always includes `reason` and `error`, as `null` when they don't apply. `knarr doctor --json` always includes `unfixableReason` on each check, `null` when the check can be repaired. API: `doPush()` returns these as `null` instead of leaving them out.
 - `knarr push --all --json` prints one aggregate document, `{ packages, pushed, failed, skipped, elapsed, summaries }`, instead of one pretty summary per package. The per-package summaries are in `summaries`.
-- `knarr push --watch --json` and `knarr dev --json` print each push summary as one compact line, so their stdout is NDJSON. It used to be a stream of pretty-printed documents, which no JSON parser accepts as a whole.
+- `knarr push --watch --json` and `knarr dev --json` print each push summary as one compact line, so their stdout is NDJSON. It used to be a stream of pretty-printed documents, which no JSON parser accepts as a whole. With `--all`, each package's push is its own line, and no aggregate document is printed, so every line is a push summary.
 
 ### Fixes
 

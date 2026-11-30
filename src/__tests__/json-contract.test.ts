@@ -142,6 +142,25 @@ describe("the --json contract on the built CLI", () => {
     expect(payload.summaries).toHaveLength(2);
   });
 
+  it("prints only push summaries in workspace watch mode", async () => {
+    const root = join(fixtures, "workspace");
+    await mkdir(root, { recursive: true });
+    await writeFile(
+      join(root, "package.json"),
+      JSON.stringify({ name: "contract-ws", version: "1.0.0", private: true })
+    );
+    await writeFile(join(root, "pnpm-workspace.yaml"), "packages:\n  - packages/*\n");
+    await writeLibrary(join(root, "packages", "ws-a"), "ws-a");
+    await writeLibrary(join(root, "packages", "ws-b"), "ws-b");
+
+    const run = knarr(["dev", "--all", "--json", "--dry-run"], root);
+
+    expect(run.status).toBe(0);
+    const lines = run.stdout.trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(lines.map((line) => line.name)).toEqual(["ws-a", "ws-b"]);
+    expect(lines.every((line) => Array.isArray(line.consumerResults))).toBe(true);
+  });
+
   it("prints one compact line per push in watch mode", async () => {
     const lib = await writeLibrary(join(fixtures, "lib"), "contract-lib");
 

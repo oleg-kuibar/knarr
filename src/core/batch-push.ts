@@ -8,7 +8,7 @@ import { topoSort, CycleError } from "../utils/topo-sort.js";
 import { doPush } from "./push-engine.js";
 import type { PushOptions, PushSummary } from "./push-engine.js";
 import { Timer } from "../utils/timer.js";
-import { verbose } from "../utils/logger.js";
+import { isNdjsonOutput, verbose } from "../utils/logger.js";
 import { output } from "../utils/output.js";
 
 export interface PushAllOptions extends PushOptions {
@@ -85,6 +85,7 @@ export async function doPushAll(
   const failed: string[] = [];
   const skipped: string[] = [];
   const summaries: PushSummary[] = [];
+  const streamEachPush = isNdjsonOutput();
 
   for (const name of ordered) {
     const dir = nameToDir.get(name);
@@ -97,7 +98,7 @@ export async function doPushAll(
     }
 
     try {
-      const summary = await doPush(dir, { ...options, emitOutput: false });
+      const summary = await doPush(dir, { ...options, emitOutput: streamEachPush });
       summaries.push(summary);
       if (summary.failedConsumers > 0) {
         failed.push(name);
@@ -114,14 +115,16 @@ export async function doPushAll(
     }
   }
 
-  output({
-    packages: ordered.length,
-    pushed: success,
-    failed,
-    skipped,
-    elapsed: timer.elapsedMs(),
-    summaries,
-  } satisfies PushAllOutput);
+  if (!streamEachPush) {
+    output({
+      packages: ordered.length,
+      pushed: success,
+      failed,
+      skipped,
+      elapsed: timer.elapsedMs(),
+      summaries,
+    } satisfies PushAllOutput);
+  }
 
   const details = [
     failed.length > 0 ? `${failed.length} failed` : null,

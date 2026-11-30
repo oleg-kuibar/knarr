@@ -178,7 +178,7 @@ With `--all`, `--json` prints one aggregate document instead of a summary per pa
 
 `packages` is how many publishable workspace packages were ordered, and `pushed` how many of them succeeded. `failed` and `skipped` are arrays of package names, the skipped ones being those whose dependency failed first. `summaries` holds the push summary of each package that ran, in dependency order. A failed package makes the command exit 1 after printing the document.
 
-With `--watch`, each push prints its summary as one compact line, so stdout is NDJSON for as long as the watcher runs.
+With `--watch`, each push prints its summary as one compact line, so stdout is NDJSON for as long as the watcher runs. `--all --watch` prints no aggregate document. Each package's push is its own line, so every line is a push summary.
 
 With `--watch`, Knarr resolves the build command, runs it once before the initial publish + push, then enters continuous watch mode. If that initial build fails, Knarr skips the initial push so stale output is not published, but the watcher still starts. File changes are detected immediately, then coalesced — rapid saves within the debounce window collapse into a single push. If new changes arrive while a push is in progress, Knarr automatically re-pushes after it finishes so the final state is always pushed.
 

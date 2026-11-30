@@ -169,7 +169,7 @@ interface PushOptions {
 }
 ```
 
-`doPushAll` passes `emitOutput: false` to every package it pushes and prints one aggregate document instead. Set it yourself when your own code owns stdout.
+`doPushAll` passes `emitOutput: false` to every package it pushes and prints one aggregate document instead. In the CLI's watch modes it lets each package print its own summary line and skips the aggregate, so every NDJSON line has the same shape. Set it yourself when your own code owns stdout.
 
 ## Store
 
