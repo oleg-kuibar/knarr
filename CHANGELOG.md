@@ -2,7 +2,7 @@
 
 ## 1.0.0
 
-First stable release. It is 1.0.0-canary.1 promoted to the `latest` dist-tag with no code changes. From here on, the [stability policy](docs/adr/0005-stability-policy-for-1-0.md) applies, so breaking changes need a major release. Upgrading from 0.3.x, read the Breaking list below.
+First stable release. It is 1.0.0-canary.2 promoted to the `latest` dist-tag with no code changes. From here on, the [stability policy](docs/adr/0005-stability-policy-for-1-0.md) applies, so breaking changes need a major release. Upgrading from 0.3.x, read the Breaking list below.
 
 ### Breaking
 
@@ -43,6 +43,20 @@ These change `--json` output, so scripts that parse it need updating. Each comma
 - `knarr doctor` exits 1 when a check fails and `--fix` did not fix it, so scripts and CI can rely on its exit code.
 - `knarr remove` checks whether a bin shim belongs to the package through a single file handle, so the file can't be swapped between the check and the read.
 - Vite config edits keep the config valid when a plugin entry has a trailing `// comment` (the added comma used to land inside the comment), when a plugin's options hold a string with `)` or `,`, when removing `knarr()` from after an entry with a comment or from below its own comment, and when a commented-out `plugins: [...]` line sits above the real one.
+- Injecting over an `npm link` or `file:` link no longer writes into the linked library. Knarr followed `node_modules/<pkg>` to the library source, copied the store over it, and deleted every source file the package doesn't publish (`src/`, `.git/`). It now replaces the link itself with an injected copy and warns. It refuses when a parent such as `node_modules/@scope` is the link, and leaves bin links alone when `node_modules/.bin` links outside `node_modules`. (#76)
+- These commands now exit 1 when they report a failure, after printing their output (or the `--json` document), so scripts and CI can detect it (#83). They exited 0 before:
+  - `knarr publish -r` when a package fails to publish. Private packages without `--private` now count as `skipped`, not `failed`, including ones with no `version`. A private package with `publishConfig.directory` is still handed to the publisher, which checks the published manifest.
+  - `knarr remove --all` when a package fails to be removed.
+  - `knarr rollback` when there is no build history, the `--build-id` is not in history, or the restore fails.
+  - `knarr restore` when a package fails to restore. The postinstall hook still lets the install succeed and now prints its "NOT restored" warning.
+  - `knarr check` when an issue is an error (`passed: false`).
+  - `knarr dev --all` and `knarr push --all --watch` on a dependency cycle, as `push --all` already did.
+  - `knarr update` when a package is missing from the store or fails to update.
+- `knarr publish` runs `postpack` and `postknarr` when the content is unchanged and when the publish fails after `prepack`, for example on a private package without `--private`. It skipped them after `preknarr` and `prepack` had already run, so a prepack/postpack pair that edits `package.json` (clean-package, for example) left the source manifest stripped. (#77)
+
+## 1.0.0-canary.2
+
+Release candidate for 1.0.0, published under the `canary` dist-tag. Its changes are listed under 1.0.0.
 
 ## 1.0.0-canary.1
 

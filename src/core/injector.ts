@@ -11,6 +11,8 @@ import {
   exists,
   copyDir,
   isNodeError,
+  isPathInside,
+  resolvesInside,
 } from "../utils/fs.js";
 import { createBinLinks, removeBinLinks } from "../utils/bin-linker.js";
 import { isDryRun, verbose } from "../utils/logger.js";
@@ -56,12 +58,13 @@ export async function inject(
 
   verbose(`[inject] ${storeEntry.name}@${storeEntry.version} → ${targetDir}`);
 
+  const detached = await detachOutsideLink(consumerPath, targetDir, storeEntry.name);
   await ensureDir(targetDir);
-  const previousPkg = await readPackageJson(targetDir);
+  const previousPkg = detached ? null : await readPackageJson(targetDir);
   const { copied, removed, skipped } = await incrementalCopy(
     storeEntry.packageDir,
     targetDir,
-    { force: options.force }
+    { force: options.force, emptyDest: detached }
   );
 
   verbose(`[inject] ${copied} copied, ${removed} removed, ${skipped} skipped`);
@@ -81,6 +84,31 @@ export async function inject(
   }
 
   return { copied, removed, skipped, binLinks, cacheInvalidations };
+}
+
+async function detachOutsideLink(
+  consumerPath: string,
+  targetDir: string,
+  packageName: string
+): Promise<boolean> {
+  if (resolve(targetDir) !== resolve(getNodeModulesPackagePath(consumerPath, packageName))) return false;
+  const nodeModules = join(consumerPath, "node_modules");
+  if (await resolvesInside(nodeModules, targetDir)) return false;
+  const linkedTo = await realpath(targetDir);
+  const parentStaysInside = await resolvesInside(nodeModules, dirname(targetDir));
+  if (!parentStaysInside || !(await lstat(targetDir)).isSymbolicLink()) {
+    throw new Error(
+      `Refusing to inject ${packageName}: ${targetDir} resolves to ${linkedTo}, outside node_modules, through a linked parent directory. ` +
+      "Knarr would overwrite the files there. Replace that link with a real directory and run the command again."
+    );
+  }
+  consola.warn(
+    isDryRun()
+      ? `node_modules/${packageName} is a link to ${linkedTo}. Knarr would replace the link with an injected copy and leave ${linkedTo} untouched.`
+      : `node_modules/${packageName} was a link to ${linkedTo}. Knarr replaced the link with an injected copy and left ${linkedTo} untouched.`
+  );
+  await removeDir(targetDir);
+  return true;
 }
 
 /**
@@ -440,11 +468,6 @@ async function resolveBunTarget(
   await validateResolvedPackageIdentity(realPath, packageName, undefined, "Bun isolated");
   verbose(`[inject] Bun isolated: resolved symlink → ${realPath}`);
   return realPath;
-}
-
-function isPathInside(parentDir: string, childPath: string): boolean {
-  const rel = relative(resolve(parentDir), resolve(childPath));
-  return rel === "" || (!!rel && !rel.startsWith("..") && !isAbsolute(rel));
 }
 
 async function resolvePackageEntrySymlink(

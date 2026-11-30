@@ -91,6 +91,7 @@ export default defineCommand({
 
       consola.success(`Removed ${removed.length} Knarr link(s)${failed.length > 0 ? `, ${failed.length} failed` : ""} in ${timer.elapsed()}`);
       output({ removed, failed, elapsed: timer.elapsedMs() } satisfies RemoveOutput);
+      if (failed.length > 0) process.exitCode = 1;
       if (isDryRun()) printDryRunReport();
       return;
     }

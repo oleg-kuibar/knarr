@@ -14,7 +14,7 @@ import {
   writeFile,
   constants,
 } from "node:fs/promises";
-import { join, dirname, relative, parse as parsePath } from "node:path";
+import { basename, isAbsolute, join, dirname, relative, resolve, parse as parsePath } from "node:path";
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import pLimit from "./concurrency.js";
@@ -29,6 +29,33 @@ const ioLimit = pLimit(Math.max(availableParallelism(), 8));
 /** Type guard for Node.js system errors with an error code */
 export function isNodeError(err: unknown): err is NodeJS.ErrnoException {
   return err instanceof Error && "code" in err;
+}
+
+export function isPathInside(parentDir: string, childPath: string): boolean {
+  const rel = relative(resolve(parentDir), resolve(childPath));
+  return rel === "" || (!!rel && !rel.startsWith("..") && !isAbsolute(rel));
+}
+
+async function realPathAllowingMissing(path: string): Promise<string> {
+  const missing: string[] = [];
+  let current = resolve(path);
+  for (;;) {
+    try {
+      return join(await realpath(current), ...missing);
+    } catch (err) {
+      const parent = dirname(current);
+      if (!isNodeError(err) || err.code !== "ENOENT" || parent === current) throw err;
+      missing.unshift(basename(current));
+      current = parent;
+    }
+  }
+}
+
+export async function resolvesInside(root: string, target: string): Promise<boolean> {
+  return isPathInside(
+    await realPathAllowingMissing(root),
+    await realPathAllowingMissing(target)
+  );
 }
 
 // ── Reflink support cache ──
@@ -146,6 +173,7 @@ export async function collectFiles(dir: string): Promise<string[]> {
 export interface IncrementalCopyOptions {
   /** Force copy all files, bypassing hash comparison */
   force?: boolean;
+  emptyDest?: boolean;
 }
 
 async function removeDestinationConflicts(
@@ -231,10 +259,12 @@ export async function incrementalCopy(
 ): Promise<{ copied: number; removed: number; skipped: number }> {
   // Kick off both directory walks in parallel (dest walk used for orphan detection)
   const srcFilesPromise = collectFiles(srcDir);
-  const destFilesPromise = collectFiles(destDir).catch((err) => {
-    if (isNodeError(err) && err.code === "ENOENT") return [] as string[];
-    throw err;
-  });
+  const destFilesPromise = options.emptyDest
+    ? Promise.resolve([] as string[])
+    : collectFiles(destDir).catch((err) => {
+      if (isNodeError(err) && err.code === "ENOENT") return [] as string[];
+      throw err;
+    });
 
   const [srcFiles, destFiles] = await Promise.all([srcFilesPromise, destFilesPromise]);
   let copied = 0;
@@ -249,7 +279,9 @@ export async function incrementalCopy(
 
         let needsCopy = true;
 
-        if (options.force) {
+        if (options.emptyDest) {
+          verbose(`[copy] ${rel} (new file)`);
+        } else if (options.force) {
           verbose(`[copy] ${rel} (forced)`);
         } else {
           try {
@@ -279,7 +311,7 @@ export async function incrementalCopy(
         }
 
         if (needsCopy) {
-          await removeDestinationConflicts(destDir, rel);
+          if (!options.emptyDest) await removeDestinationConflicts(destDir, rel);
           await copyWithCoW(srcFile, destFile);
           return "copied" as const;
         }
