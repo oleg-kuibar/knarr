@@ -555,7 +555,6 @@ describe("standalone E2E: error handling", { timeout: 30_000 }, () => {
   beforeEach(async () => {
     appDir = await mkdtemp(join(TMPDIR, "KNARR-e2e-errors-"));
     await cp(join(STANDALONE_DIR, "npm-app"), appDir, { recursive: true });
-    run("npm install --ignore-scripts", appDir);
   });
 
   afterEach(async () => {
