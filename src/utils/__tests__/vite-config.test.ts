@@ -120,6 +120,18 @@ describe("vite config rewriting edge cases", () => {
     expect(out).toBe("export default {\n  plugins: [\n    react(), // the app\n  ],\n};\n");
   });
 
+  it.each([
+    ["a commented-out plugin above it", "export default {\n  plugins: [\n    react(),\n    // legacy(),\n  ],\n};\n", "// legacy(),"],
+    ["a block comment after the last plugin", "export default { plugins: [react() /* main */] };\n", "/* main */"],
+  ])("keeps %s when add and then remove round-trip", async (_case, config, comment) => {
+    const added = (await add(config)).out;
+    expect(pluginNames(added)).toEqual(["react", "knarr"]);
+    const { out } = await remove(added);
+    expect(pluginNames(out)).toEqual(["react"]);
+    expect(out).toContain(comment);
+    expect(out).not.toContain("knarr");
+  });
+
   it("adds to the real plugins array, not one in a comment above it", async () => {
     const { out } = await add("export default {\n  // plugins: [vue()],\n  plugins: [react()],\n};\n");
     expect(pluginNames(out)).toEqual(["react", "knarr"]);

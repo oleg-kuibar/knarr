@@ -119,11 +119,16 @@ function parsePluginItems(str: string): string[] {
   return items.map((item) => item.trim()).filter(Boolean);
 }
 
-function startsWithCode(item: string, prefix: string): boolean {
+function firstCode(item: string): number {
   for (const [i] of codeChars(item)) {
-    if (item.charAt(i).trim()) return item.startsWith(prefix, i);
+    if (item.charAt(i).trim()) return i;
   }
-  return false;
+  return -1;
+}
+
+function startsWithCode(item: string, prefix: string): boolean {
+  const start = firstCode(item);
+  return start !== -1 && item.startsWith(prefix, start);
 }
 
 function codeEnd(item: string): number {
@@ -371,10 +376,12 @@ export async function removeFromViteConfig(
   const pluginsArr = findPluginsArray(content);
   if (pluginsArr) {
     const items = parsePluginItems(pluginsArr.inner);
-    const filtered = items.filter(
-      (item) => !startsWithCode(item, "knarr("),
-    );
-    if (filtered.length !== items.length) {
+    const filtered = items.flatMap((item) => {
+      if (!startsWithCode(item, "knarr(")) return [item];
+      const comments = item.slice(0, firstCode(item)).trim();
+      return comments ? [comments] : [];
+    });
+    if (items.some((item) => startsWithCode(item, "knarr("))) {
       const indent = detectIndent(content);
       const newPlugins = formatPlugins(filtered, indent);
       content =
