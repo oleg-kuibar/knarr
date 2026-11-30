@@ -49,7 +49,7 @@ jobs:
           cd examples/packages/api-client && npm ci --ignore-scripts && npx --no-install tsup
           cd ../ui-kit && npm ci --ignore-scripts && npx --no-install tsup
 
-      - run: pnpm test
+      - run: pnpm test:coverage
 
   audit:
     name: dependency audit
