@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { publish } from "../core/publisher.js";
@@ -341,5 +341,63 @@ describe("inject into a Yarn pnpm-linker store", () => {
       "resolves outside a configured Yarn pnpm-linker virtual store"
     );
     expect(await readInjected(join(outside, "lib-npm-1.0.0-x", "package"))).toBe("outside");
+  });
+});
+
+describe("inject into an npm node_modules link", () => {
+  async function npmConsumer(): Promise<void> {
+    await writeFile(join(consumer, "package-lock.json"), "{}\n");
+    await writeFile(
+      join(consumer, "package.json"),
+      JSON.stringify({ name: "app", dependencies: { lib: "file:../lib" } })
+    );
+    await mkdir(join(consumer, "node_modules"), { recursive: true });
+  }
+
+  it("replaces a link to the library source with a copy and leaves the source intact", async () => {
+    await npmConsumer();
+    await writePackage(outside, { name: "lib", version: "1.0.0" }, "source");
+    await mkdir(join(outside, "src"), { recursive: true });
+    await writeFile(join(outside, "src", "index.ts"), "export {}");
+    await dirLink(outside, directLink());
+    const entry = await publishLib();
+
+    expect(await backupExisting(consumer, "lib", "npm")).toBe(true);
+    await inject(entry, consumer, "npm");
+
+    expect((await lstat(directLink())).isSymbolicLink()).toBe(false);
+    expect(await readInjected(directLink())).toBe("linked");
+    expect(await readFile(join(outside, "src", "index.ts"), "utf-8")).toBe("export {}");
+    expect(await readFile(join(outside, "dist", "index.js"), "utf-8")).toBe("source");
+
+    await removeInjected(consumer, "lib", "npm");
+    expect(await readFile(join(outside, "src", "index.ts"), "utf-8")).toBe("export {}");
+  });
+
+  it("refuses a target whose scope directory links outside node_modules", async () => {
+    await npmConsumer();
+    await dirLink(outside, join(consumer, "node_modules", "@scope"));
+    await writePackage(join(outside, "lib"), { name: "@scope/lib", version: "1.0.0" }, "source");
+    await writePackage(lib, { name: "@scope/lib", version: "1.0.0", files: ["dist"] }, "linked");
+    await publish(lib);
+    const entry = await getStoreEntry("@scope/lib", "1.0.0");
+    if (!entry) throw new Error("@scope/lib was not published");
+
+    await expect(inject(entry, consumer, "npm")).rejects.toThrow("through a linked parent directory");
+
+    expect(await readFile(join(outside, "lib", "dist", "index.js"), "utf-8")).toBe("source");
+  });
+
+  it("skips bin links when node_modules/.bin leaves node_modules", async () => {
+    await npmConsumer();
+    await dirLink(outside, join(consumer, "node_modules", ".bin"));
+    await mkdir(join(lib, "bin"), { recursive: true });
+    await writeFile(join(lib, "bin", "cli.js"), "#!/usr/bin/env node\n");
+    const entry = await publishLib({ files: ["dist", "bin"], bin: { "lib-cli": "bin/cli.js" } });
+
+    const result = await inject(entry, consumer, "npm");
+
+    expect(result.binLinks).toBe(0);
+    expect(await readdir(outside)).toEqual([]);
   });
 });

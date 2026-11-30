@@ -13,7 +13,7 @@ import { join, relative, resolve, sep } from "node:path";
 import { platform } from "node:os";
 import { consola } from "./console.js";
 import type { PackageJson } from "../types.js";
-import { isNodeError } from "./fs.js";
+import { isNodeError, resolvesInside } from "./fs.js";
 import { isDryRun, verbose } from "./logger.js";
 import { normalizePath } from "./paths.js";
 import { recordMutation } from "./dry-run.js";
@@ -102,6 +102,12 @@ export function resolveBinEntries(
   return pkg.bin;
 }
 
+async function binDirStaysInNodeModules(consumerPath: string, binDir: string): Promise<boolean> {
+  if (await resolvesInside(join(consumerPath, "node_modules"), binDir)) return true;
+  consola.warn("node_modules/.bin is a link that leaves node_modules, so Knarr is leaving its bin links alone");
+  return false;
+}
+
 /**
  * Create bin links in node_modules/.bin/ for a package.
  * On Unix: symlinks (with shell wrapper fallback for permission errors)
@@ -151,6 +157,7 @@ export async function createBinLinks(
     return false;
   });
   if (validEntries.length === 0) return 0;
+  if (!(await binDirStaysInNodeModules(consumerPath, binDir))) return 0;
 
   if (isDryRun()) {
     for (const { linkPath } of validEntries) {
@@ -237,6 +244,8 @@ export async function removeBinLinks(
         ps1Path: string;
       } => !!entry.linkPath && !!entry.cmdPath && !!entry.ps1Path
     );
+
+  if (!(await binDirStaysInNodeModules(consumerPath, binDir))) return;
 
   if (isDryRun()) {
     for (const { linkPath } of safeEntries) {

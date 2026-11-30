@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- Injecting over an `npm link` or `file:` link no longer writes into the linked library. Knarr followed `node_modules/<pkg>` to the library source, copied the store over it, and deleted every source file the package doesn't publish (`src/`, `.git/`). It now replaces the link itself with an injected copy and warns. It refuses when a parent such as `node_modules/@scope` is the link, and leaves bin links alone when `node_modules/.bin` links outside `node_modules`. (#76)
+
 ## 1.0.0-canary.1
 
 Second 1.0 release candidate, published under the `canary` dist-tag. `knarr push` now exits 1 when a consumer fails to update.
