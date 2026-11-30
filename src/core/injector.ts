@@ -125,6 +125,10 @@ async function ensureInjectedMarker(targetDir: string, packageName: string): Pro
   );
 }
 
+async function isRealDirectory(path: string): Promise<boolean> {
+  return lstat(path).then((stats) => stats.isDirectory(), () => false);
+}
+
 async function isInjectedCopy(targetDir: string): Promise<boolean> {
   return exists(join(targetDir, INJECTED_MARKER));
 }
@@ -142,10 +146,11 @@ function predatesMarker(link: { marked?: boolean }): boolean {
  * The answer is the `.knarr-injected` marker `inject()` writes, so a reinstall reads as
  * fresh even when the registry ships the same bytes Knarr published. A link entry with
  * `marked` unset was made by a Knarr that wrote no marker, so its installed copy counts
- * as Knarr's until the next inject records one. A missing directory also counts as
- * Knarr's, so the backup is restored rather than dropped after `node_modules` was wiped.
- * `copyBackupIntoPlace` keeps the marker until the restored copy is complete, so a
- * restore that was interrupted partway is retried instead of kept.
+ * as Knarr's until the next inject records one. A directory without a `package.json`,
+ * or no directory at all, is never a package manager's install, so it also counts as
+ * Knarr's and the backup is restored rather than dropped after `node_modules` was wiped.
+ * `copyBackupIntoPlace` writes the marker before it deletes anything and removes it once
+ * the restored copy is complete, so a restore that stopped partway is retried instead of kept.
  */
 export async function linkedTargetIsKnarrCopy(
   consumerPath: string,
@@ -160,7 +165,7 @@ export async function linkedTargetIsKnarrCopy(
     link.version,
     { warnOnFallback: false }
   );
-  if (!(await exists(installedDir))) return true;
+  if (!(await exists(join(installedDir, "package.json")))) return true;
   return isInjectedCopy(installedDir);
 }
 
@@ -297,11 +302,18 @@ export async function copyBackupIntoPlace(
   if (currentPkg) {
     await removeBinLinks(consumerPath, currentPkg);
   }
-  await removeDir(targetDir);
   const restoresDirectory = (await lstat(backupDir)).isDirectory();
-  if (restoresDirectory) {
-    await ensureDir(targetDir);
+  if (restoresDirectory && (await isRealDirectory(targetDir))) {
     await ensureInjectedMarker(targetDir, packageName);
+    for (const entry of await readdir(targetDir)) {
+      if (entry !== INJECTED_MARKER) await removeDir(join(targetDir, entry));
+    }
+  } else {
+    await removeDir(targetDir);
+    if (restoresDirectory) {
+      await ensureDir(targetDir);
+      await ensureInjectedMarker(targetDir, packageName);
+    }
   }
   await copyDir(backupDir, targetDir);
   if (restoresDirectory) await removeDir(join(targetDir, INJECTED_MARKER));

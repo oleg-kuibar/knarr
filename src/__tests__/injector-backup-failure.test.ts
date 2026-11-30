@@ -10,6 +10,7 @@ import removeCommand from "../commands/remove.js";
 
 const stagingMove = vi.hoisted(() => ({ armed: false, failed: false }));
 const restoreCopy = vi.hoisted(() => ({ armed: false, failed: false, markedWhileCopying: false }));
+const lockedInstall = vi.hoisted(() => ({ armed: false, failed: false }));
 
 vi.mock("../utils/fs.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../utils/fs.js")>();
@@ -21,6 +22,16 @@ vi.mock("../utils/fs.js", async (importOriginal) => {
         throw new Error("simulated rename failure");
       }
       return actual.moveDir(src, dest);
+    },
+    removeDir: async (dir: string) => {
+      const isInstall = basename(dir) === "test-lib" && basename(dirname(dir)) === "node_modules";
+      const isInsideInstall = basename(dirname(dir)) === "test-lib" && basename(dirname(dirname(dir))) === "node_modules";
+      if (lockedInstall.armed && (isInstall || isInsideInstall)) {
+        lockedInstall.failed = true;
+        if (isInstall) await rm(join(dir, actual.INJECTED_MARKER), { force: true });
+        throw Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" });
+      }
+      return actual.removeDir(dir);
     },
     copyDir: async (src: string, dest: string) => {
       if (restoreCopy.armed && !restoreCopy.failed && basename(dirname(src)) === "backups") {
@@ -46,6 +57,8 @@ beforeEach(async () => {
   restoreCopy.armed = false;
   restoreCopy.failed = false;
   restoreCopy.markedWhileCopying = false;
+  lockedInstall.armed = false;
+  lockedInstall.failed = false;
 });
 
 afterEach(async () => {
@@ -105,4 +118,42 @@ it("keeps a restore that stopped partway marked as Knarr's, so a retried remove 
   expect(retry.json).toMatchObject({ removed: ["test-lib"], failed: [] });
   expect((await readJson(join(installed(), "package.json"))).version).toBe("0.5.0");
   expect(await readdir(installed())).toEqual(["index.js", "package.json"]);
+});
+
+async function linkOverOriginal(): Promise<void> {
+  await mkdir(installed(), { recursive: true });
+  await writeJson(join(installed(), "package.json"), { name: "test-lib", version: "0.5.0" });
+  await writeFile(join(installed(), "index.js"), "module.exports = 'original';");
+  await linkLib(sb);
+}
+
+async function expectOriginalRestoredByRetry(): Promise<void> {
+  const retry = await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer });
+  expect(retry.json).toMatchObject({ removed: ["test-lib"], failed: [] });
+  expect((await readJson(join(installed(), "package.json"))).version).toBe("0.5.0");
+  expect(await readdir(installed())).toEqual(["index.js", "package.json"]);
+}
+
+it("keeps the link and its backup when restoring the backup fails, so remove can be retried", async () => {
+  await linkOverOriginal();
+  restoreCopy.armed = true;
+
+  const first = await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer });
+
+  expect(restoreCopy.failed).toBe(true);
+  expect(first.json).toMatchObject({ removed: [], failed: ["test-lib"] });
+  expect((await readJson(join(sb.consumer, ".knarr", "state.json"))).links["test-lib"]).toBeDefined();
+  await expectOriginalRestoredByRetry();
+});
+
+it("restores the original on retry when a locked file stopped the restore from clearing the install", async () => {
+  await linkOverOriginal();
+  lockedInstall.armed = true;
+
+  const first = await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer });
+
+  expect(lockedInstall.failed).toBe(true);
+  expect(first.json).toMatchObject({ removed: [], failed: ["test-lib"] });
+  lockedInstall.armed = false;
+  await expectOriginalRestoredByRetry();
 });

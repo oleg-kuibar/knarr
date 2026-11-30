@@ -159,14 +159,15 @@ export async function removeSinglePackage(
         link.packageManager,
         link.version
       );
-      if (restored) {
-        consola.success(`Restored original ${packageName} from backup`);
-      }
     } catch (err) {
-      consola.warn(
-        `Failed to restore backup for ${packageName}: ${err instanceof Error ? err.message : String(err)}. ` +
-        `Run your package manager's install command to restore it.`
+      throw new Error(
+        `Failed to restore the backup of ${packageName}: ${err instanceof Error ? err.message : String(err)}. ` +
+        `The link and its backup are kept, so run \`knarr remove ${packageName}\` again once the cause is fixed.`,
+        { cause: err }
       );
+    }
+    if (restored) {
+      consola.success(`Restored original ${packageName} from backup`);
     }
   }
 
