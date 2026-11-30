@@ -11,7 +11,10 @@ export default defineConfig({
       include: ["src/**/*.ts"],
       exclude: ["src/**/*.test.ts", "src/**/*.bench.ts", "src/__tests__/helpers/**"],
       thresholds: {
-        lines: 70,
+        statements: 90,
+        branches: 80,
+        functions: 90,
+        lines: 90,
       },
     },
     benchmark: {

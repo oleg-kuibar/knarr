@@ -21,6 +21,7 @@ pnpm lint                                   # strict tsc (TypeScript 7) over src
 pnpm lint:fix                               # auto-fix what oxlint can
 pnpm build                                  # tsdown: CLI, API, Vite plugin, Webpack plugin; then publint + attw on the packed tarball
 pnpm test                                   # vitest run (needs the fixtures above)
+pnpm test:coverage                          # same, with v8 coverage thresholds; what CI runs
 pnpm vitest run src/__tests__/watcher.test.ts      # one file
 pnpm vitest run -t "pnpm injection > honors"        # by name; vitest 5 joins suite > test with ">"
 pnpm bench                                  # vitest bench (Vitest 5 API: test(..., ({ bench }) => ...))
@@ -74,7 +75,7 @@ src/index.ts               public API (`knarr`); vite-plugin.ts (`knarr/vite`); 
 - Tests isolate the store with `process.env.KNARR_HOME` set to a temp dir and clean up in `afterEach`.
 - Tests that create symlinks use `it.skipIf(!canCreateSymlinks)` from `src/__tests__/helpers/symlinks.ts`. On Windows without Developer Mode they are reported as skipped, not failed; CI runs them.
 - `src/__tests__/watcher.test.ts` exercises real chokidar. Keep it when you touch watcher options.
-- Coverage threshold: 70% lines (`vitest.config.ts`).
+- Coverage thresholds (`vitest.config.ts`): 90% statements, lines, and functions; 80% branches. CI runs `pnpm test:coverage` on every leg, so a change that drops below them fails.
 
 ## Secure coding
 
