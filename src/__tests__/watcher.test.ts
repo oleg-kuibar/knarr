@@ -3,10 +3,10 @@
  * dependency upgrades are caught by the suite instead of by users.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { startWatcher } from "../core/watcher.js";
+import { runBuildCommand, startWatcher } from "../core/watcher.js";
 import { consola } from "../utils/console.js";
 
 /** Wait until a counter stops changing for `quietMs`, then return it. */
@@ -29,7 +29,9 @@ describe("startWatcher (real filesystem)", () => {
     dir = await mkdtemp(join(tmpdir(), "KNARR-watcher-"));
     await mkdir(join(dir, "src", "node_modules"), { recursive: true });
     await writeFile(join(dir, "src", "index.ts"), "export const v = 0;\n");
-    vi.spyOn(consola, "info").mockImplementation(() => {});
+    for (const level of ["info", "warn", "error", "start", "success"] as const) {
+      vi.spyOn(consola, level).mockImplementation(() => {});
+    }
   });
 
   afterEach(async () => {
@@ -43,7 +45,7 @@ describe("startWatcher (real filesystem)", () => {
     let calls = 0;
     handle = await startWatcher(
       dir,
-      { patterns: ["src"], debounce: 100, cooldown: 0 },
+      { patterns: ["src"], debounce: 300, cooldown: 0 },
       async () => {
         calls++;
       }
@@ -56,16 +58,16 @@ describe("startWatcher (real filesystem)", () => {
         await writeFile(join(dir, "src", "index.ts"), `export const v = ${++n};\n`);
         expect(calls).toBeGreaterThan(0);
       },
-      { timeout: 10_000, interval: 400 }
+      { timeout: 10_000, interval: 1000 }
     );
 
-    const settled = await settle(() => calls);
+    const settled = await settle(() => calls, 1500);
     // A rapid burst well inside the debounce window must coalesce.
     for (let i = 0; i < 5; i++) {
       await writeFile(join(dir, "src", `burst-${i}.ts`), `export const b = ${i};\n`);
     }
     await vi.waitFor(() => expect(calls).toBe(settled + 1), { timeout: 5_000 });
-    await new Promise((r) => setTimeout(r, 500));
+    await new Promise((r) => setTimeout(r, 1000));
     expect(calls).toBe(settled + 1);
   });
 
@@ -99,5 +101,145 @@ describe("startWatcher (real filesystem)", () => {
     await writeFile(join(dir, "src", "index.ts"), "export const v = 'closed';\n");
     await new Promise((r) => setTimeout(r, 500));
     expect(calls).toBe(before);
+  });
+
+  async function primeUntilFirstCall(read: () => number): Promise<number> {
+    let n = 0;
+    await vi.waitFor(
+      async () => {
+        await writeFile(join(dir, "src", "index.ts"), `export const v = ${++n};\n`);
+        expect(read()).toBeGreaterThan(0);
+      },
+      { timeout: 10_000, interval: 400 }
+    );
+    return settle(read);
+  }
+
+  it("runs the build command before each push and skips the push when the build fails", async () => {
+    await writeFile(
+      join(dir, "build.cjs"),
+      "const fs = require('node:fs');\nfs.appendFileSync('built.log', 'x');\nprocess.exit(fs.existsSync('fail') ? 1 : 0);\n"
+    );
+    const builds = async (): Promise<number> =>
+      (await readFile(join(dir, "built.log"), "utf-8").catch(() => "")).length;
+    let pushes = 0;
+    handle = await startWatcher(
+      dir,
+      { patterns: ["src"], buildCmd: "node build.cjs", debounce: 50, cooldown: 0, label: "lib" },
+      async () => {
+        pushes++;
+      }
+    );
+
+    const settledPushes = await primeUntilFirstCall(() => pushes);
+    expect(await builds()).toBeGreaterThanOrEqual(settledPushes);
+
+    await writeFile(join(dir, "fail"), "");
+    const buildsBefore = await builds();
+    await writeFile(join(dir, "src", "index.ts"), "export const v = 'broken';\n");
+    await vi.waitFor(async () => expect(await builds()).toBeGreaterThan(buildsBefore), { timeout: 10_000 });
+    await settle(() => pushes);
+
+    expect(pushes).toBe(settledPushes);
+    expect(consola.warn).toHaveBeenCalledWith(
+      expect.stringContaining("lib: Build failed (see output above), skipping push")
+    );
+  });
+
+  it("keeps watching after a push throws", async () => {
+    let calls = 0;
+    handle = await startWatcher(dir, { patterns: ["src"], debounce: 50, cooldown: 0 }, async () => {
+      calls++;
+      throw new Error("consumer locked");
+    });
+
+    const settled = await primeUntilFirstCall(() => calls);
+    expect(consola.error).toHaveBeenCalledWith("Push failed: consumer locked");
+
+    await writeFile(join(dir, "src", "again.ts"), "export const a = 1;\n");
+    await vi.waitFor(() => expect(calls).toBeGreaterThan(settled), { timeout: 10_000 });
+  });
+
+  it("pushes again for changes saved while a push was running", async () => {
+    let calls = 0;
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    handle = await startWatcher(dir, { patterns: ["src"], debounce: 50, cooldown: 100 }, async () => {
+      calls++;
+      if (calls === 1) await gate;
+    });
+
+    let n = 0;
+    await vi.waitFor(
+      async () => {
+        await writeFile(join(dir, "src", "index.ts"), `export const v = ${++n};\n`);
+        expect(calls).toBe(1);
+      },
+      { timeout: 10_000, interval: 400 }
+    );
+    await writeFile(join(dir, "src", "during.ts"), "export const d = 1;\n");
+    await new Promise((r) => setTimeout(r, 500));
+    expect(calls).toBe(1);
+
+    release();
+    await vi.waitFor(() => expect(calls).toBe(2), { timeout: 10_000 });
+  });
+
+  it("runs a change that lands inside the cooldown once the cooldown ends", async () => {
+    let calls = 0;
+    handle = await startWatcher(dir, { patterns: ["src"], debounce: 20, cooldown: 300 }, async () => {
+      calls++;
+    });
+
+    const settled = await primeUntilFirstCall(() => calls);
+    await writeFile(join(dir, "src", "one.ts"), "export const o = 1;\n");
+    await vi.waitFor(() => expect(calls).toBeGreaterThan(settled), { timeout: 10_000 });
+    const afterFirst = calls;
+    await writeFile(join(dir, "src", "two.ts"), "export const t = 2;\n");
+
+    await vi.waitFor(() => expect(calls).toBeGreaterThan(afterFirst), { timeout: 10_000 });
+  });
+
+  it("polls for changes and removals inside a WebContainer", async () => {
+    Object.defineProperty(process.versions, "webcontainer", { value: "1", configurable: true });
+    let calls = 0;
+    try {
+      handle = await startWatcher(dir, { patterns: ["src"], debounce: 50, cooldown: 0 }, async () => {
+        calls++;
+      });
+    } finally {
+      Reflect.deleteProperty(process.versions, "webcontainer");
+    }
+
+    const settled = await primeUntilFirstCall(() => calls);
+    await rm(join(dir, "src", "index.ts"));
+
+    await vi.waitFor(() => expect(calls).toBeGreaterThan(settled), { timeout: 10_000 });
+  });
+});
+
+describe("runBuildCommand", () => {
+  beforeEach(() => {
+    for (const level of ["start", "success", "error"] as const) {
+      vi.spyOn(consola, level).mockImplementation(() => {});
+    }
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("resolves with whether the command exited cleanly", async () => {
+    expect(await runBuildCommand('node -e "process.exit(0)"', process.cwd())).toBe(true);
+    expect(await runBuildCommand('node -e "process.exit(2)"', process.cwd(), "lib")).toBe(false);
+    expect(consola.error).toHaveBeenCalledWith("Build failed with code 2");
+  });
+
+  it("resolves false when the command cannot start", async () => {
+    const missing = join(tmpdir(), "KNARR-watcher-missing-cwd", "nope");
+
+    expect(await runBuildCommand("node -v", missing)).toBe(false);
   });
 });
