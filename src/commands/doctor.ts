@@ -1,6 +1,6 @@
 import { defineCommand } from "citty";
 import { basename, join, resolve } from "node:path";
-import { readFile, stat } from "node:fs/promises";
+import { lstat, readFile, stat } from "node:fs/promises";
 import { consola } from "../utils/console.js";
 import { pc } from "../utils/colors.js";
 import {
@@ -166,13 +166,19 @@ export async function runDoctorDiagnostics(
   const knarrDirKind = await pathKind(knarrDir);
   let stateExists = await exists(statePath);
   let { state, reliable } = await readConsumerStateSafe(consumerPath);
+  const knarrDirBlockedReason =
+    knarrDirKind === "file" ? `Move or delete ${knarrDir}, then run 'knarr init'.` : undefined;
+  const restoreHookBlockedReason = isPnpProject ? pnpFixBlockedReason : knarrDirBlockedReason;
+  const restoreHookFix = restoreHookBlockedReason
+    ? { fixable: false, unfixableReason: restoreHookBlockedReason }
+    : { fixable: true, unfixableReason: null };
 
-  if (knarrDirKind === "file") {
+  if (knarrDirBlockedReason) {
     await addCheck({
       name: "Consumer state",
       status: "fail",
       message: `${knarrDir} exists but is not a directory.`,
-      unfixableReason: `Move or delete ${knarrDir}, then run 'knarr init'.`,
+      unfixableReason: knarrDirBlockedReason,
     });
     reliable = false;
   } else if (!stateExists) {
@@ -445,8 +451,7 @@ export async function runDoctorDiagnostics(
             name: "Postinstall restore",
             status: "warn",
             message: ".knarr/restore.cjs is missing, so installs won't re-apply links.",
-            fixable: canFixConsumerSetup,
-            unfixableReason: canFixConsumerSetup ? null : pnpFixBlockedReason,
+            ...restoreHookFix,
           },
           async () => {
             await writeRestoreScript(consumerPath);
@@ -470,8 +475,7 @@ export async function runDoctorDiagnostics(
             status: "warn",
             message:
               "postinstall runs knarr restore, but no local knarr dependency or binary was found, so installs silently drop links.",
-            fixable: canFixConsumerSetup,
-            unfixableReason: canFixConsumerSetup ? null : pnpFixBlockedReason,
+            ...restoreHookFix,
           },
           async () => {
             await ensureRestoreHook(consumerPath);
@@ -499,8 +503,7 @@ export async function runDoctorDiagnostics(
           name: "Postinstall restore",
           status: "warn",
           message: "postinstall restore hook is missing.",
-          fixable: canFixConsumerSetup,
-          unfixableReason: canFixConsumerSetup ? null : pnpFixBlockedReason,
+          ...restoreHookFix,
         },
         async () => {
           await ensureRestoreHook(consumerPath);
@@ -668,7 +671,7 @@ async function pathKind(path: string): Promise<"missing" | "file" | "dir"> {
     return s.isDirectory() ? "dir" : "file";
   } catch (err) {
     if (isNodeError(err) && err.code === "ENOENT") {
-      return "missing";
+      return (await lstat(path).then(() => true, () => false)) ? "file" : "missing";
     }
     return "file";
   }

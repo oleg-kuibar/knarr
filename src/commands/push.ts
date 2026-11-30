@@ -47,10 +47,11 @@ export default defineCommand({
       type: "string",
       description: "Minimum time between builds in ms (default: 500)",
     },
-    "no-scripts": {
+    scripts: {
       type: "boolean",
-      description: "Skip prepack/postpack lifecycle hooks",
-      default: false,
+      description: "Run prepack/postpack lifecycle hooks",
+      negativeDescription: "Skip prepack/postpack lifecycle hooks",
+      default: true,
     },
     force: {
       type: "boolean",
@@ -63,10 +64,11 @@ export default defineCommand({
       description: "Ring terminal bell on push completion (watch mode)",
       default: false,
     },
-    "no-cascade": {
+    cascade: {
       type: "boolean",
-      description: "Disable cascading rebuilds in --all watch mode",
-      default: false,
+      description: "Rebuild dependents when a package rebuilds in --all watch mode",
+      negativeDescription: "Disable cascading rebuilds in --all watch mode",
+      default: true,
     },
   },
   async run({ args }) {
@@ -75,7 +77,7 @@ export default defineCommand({
     const packageDir = resolve(".");
     const config = await loadKnarrConfig(packageDir);
     const pushOptions = {
-      runScripts: !args["no-scripts"],
+      runScripts: args.scripts,
       force: args.force,
       historyLimit: config.historyLimit,
     };

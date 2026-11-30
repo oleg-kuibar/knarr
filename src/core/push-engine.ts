@@ -405,7 +405,7 @@ export interface WatchArgs {
   debounce?: string;
   cooldown?: string;
   notify?: boolean;
-  "no-cascade"?: boolean;
+  cascade?: boolean;
 }
 
 /** Parse a string CLI arg as an integer, returning undefined if invalid */
@@ -680,7 +680,7 @@ export async function startMultiWatchMode(
   args: WatchArgs,
   pushOptions: PushOptions
 ): Promise<void> {
-  const cascade = !args["no-cascade"];
+  const cascade = args.cascade !== false;
   const { WatchOrchestrator } = await import("./watch-orchestrator.js");
 
   const orchestrator = new WatchOrchestrator(cascade);

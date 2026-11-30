@@ -21,6 +21,9 @@ These change `--json` output, so scripts that parse it need updating. Each comma
 - `knarr remove <package> --json` reports a failed removal as `{ removed: [], failed: [<package>] }` and exits 1. It used to print no document at all, unlike `--all`.
 - `knarr update <package> --json` exits 1 with every count at 0 when the package is not linked. It exited 0 with that payload when nothing was linked and 1 with no payload otherwise.
 - `knarr push --json` prints the summary when the store entry is missing after a publish, instead of reporting the failure only on stderr.
+- `--no-scripts` (`publish`, `push`, `dev`), `--no-check` (`publish`), and `--no-cascade` (`push`, `dev`) now take effect. citty parses `--no-X` as `X=false`, so the flags declared as `no-X` were always off: hooks and pre-flight checks still ran and cascading rebuilds stayed on.
+- `knarr doctor --fix` no longer crashes with `EEXIST` when `.knarr` is a file. It reports the postinstall restore fix as not auto-fixable and says to move the file and run `knarr init`. A `.knarr` link to a deleted directory gets the same report instead of an `ENOENT` crash.
+- `knarr add <pkg> --from <path> --dry-run` (and `knarr use --dry-run`) previews the link for a package that was never published, instead of exiting 1 with "not found in store". It still fails, like the real run, when the source is a different package or version than the one asked for.
 - `knarr remove` checks whether a bin shim belongs to the package through a single file handle, so the file can't be swapped between the check and the read.
 - Vite config edits keep the config valid when a plugin entry has a trailing `// comment` (the added comma used to land inside the comment), when a plugin's options hold a string with `)` or `,`, when removing `knarr()` from after an entry with a comment or from below its own comment, and when a commented-out `plugins: [...]` line sits above the real one.
 

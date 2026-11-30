@@ -606,10 +606,10 @@ function watchArgs(overrides: Record<string, unknown>): Record<string, unknown> 
     watch: false,
     all: false,
     "skip-build": false,
-    "no-scripts": true,
+    scripts: false,
     force: false,
     notify: false,
-    "no-cascade": false,
+    cascade: true,
     ...overrides,
   };
 }
