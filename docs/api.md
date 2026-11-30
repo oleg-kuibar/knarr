@@ -384,7 +384,7 @@ async function captureHistory(
 
 ### `listHistory(name, version)`
 
-List all history entries for a package, sorted by publishedAt (newest first).
+List all history entries for a package, sorted by `replacedAt` (newest first), so the first entry is the build that was live most recently.
 
 ```typescript
 async function listHistory(
@@ -574,6 +574,7 @@ interface KnarrMeta {
   publishedAt: string;
   sourcePath: string;
   buildId?: string;          // 8-char hex ID; missing in pre-buildId store entries
+  replacedAt?: string;       // set on history entries: when the build stopped being live
 }
 
 interface StoreEntry {
@@ -619,6 +620,7 @@ interface HistoryEntry {
   buildId: string;
   contentHash: string;
   publishedAt: string;
+  replacedAt: string;         // when the build stopped being live; publishedAt for older entries
   sourcePath: string;
   packageDir: string;         // path to package/ dir in history
 }
