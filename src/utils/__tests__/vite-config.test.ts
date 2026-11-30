@@ -119,6 +119,21 @@ describe("vite config rewriting edge cases", () => {
     expect(out).toBe("export default {\n  plugins: [\n    react(), // the app\n  ],\n};\n");
   });
 
+  it("adds to the real plugins array, not one in a comment above it", async () => {
+    const { out } = await add("export default {\n  // plugins: [vue()],\n  plugins: [react()],\n};\n");
+    expect(pluginNames(out)).toEqual(["react", "knarr"]);
+    expect(out).toContain("// plugins: [vue()],");
+  });
+
+  it.each([
+    ["a line comment", "react(),\n    // link local packages\n    knarr(),"],
+    ["a block comment", "react(), /* local */ knarr()"],
+  ])("removes a plugin call that follows %s", async (_case, items) => {
+    const { out } = await remove(`import knarr from "knarr/vite";\nexport default {\n  plugins: [\n    ${items}\n  ],\n};\n`);
+    expect(pluginNames(out)).toEqual(["react"]);
+    expect(out).not.toContain("knarr");
+  });
+
   it("removes the import and the plugin call, keeping other plugins", async () => {
     const { result, out } = await remove(
       'import react from "@vitejs/plugin-react";\nimport knarr from "knarr/vite";\n\nexport default {\n  plugins: [react(), knarr()],\n};\n',
