@@ -5,6 +5,8 @@ import { consola } from "../utils/console.js";
 import type { PackageJson, PackageManager, StoreEntry } from "../types.js";
 import { getNodeModulesPackagePath, getConsumerBackupPath } from "../utils/paths.js";
 import {
+  INJECTED_MARKER,
+  atomicWriteFile,
   incrementalCopy,
   removeDir,
   ensureDir,
@@ -16,8 +18,6 @@ import {
   resolvesInside,
 } from "../utils/fs.js";
 import { createBinLinks, removeBinLinks } from "../utils/bin-linker.js";
-import { sha256Hex } from "../utils/hash.js";
-import { listStoreEntries } from "./store.js";
 import { isDryRun, verbose } from "../utils/logger.js";
 import { recordMutation } from "../utils/dry-run.js";
 import { inspectProjectPackageManager } from "../utils/package-manager.js";
@@ -64,6 +64,7 @@ export async function inject(
   const detached = await detachOutsideLink(consumerPath, targetDir, storeEntry.name);
   await ensureDir(targetDir);
   const previousPkg = detached ? null : await readPackageJson(targetDir);
+  await ensureInjectedMarker(targetDir, storeEntry.name);
   const { copied, removed, skipped } = await incrementalCopy(
     storeEntry.packageDir,
     targetDir,
@@ -114,46 +115,41 @@ async function detachOutsideLink(
   return true;
 }
 
-/**
- * SHA-256 of the `package.json` that injecting this store entry puts into `node_modules`.
- * Record it on the link entry so a later reinstall by the package manager can be told
- * apart from the copy Knarr injected.
- */
-export async function storeManifestHash(storeEntry: StoreEntry): Promise<string> {
-  return sha256Hex(await readFile(join(storeEntry.packageDir, "package.json")));
+async function ensureInjectedMarker(targetDir: string, packageName: string): Promise<void> {
+  const markerPath = join(targetDir, INJECTED_MARKER);
+  if (await exists(markerPath)) return;
+  await atomicWriteFile(
+    markerPath,
+    `Knarr injected this directory from a local build of ${packageName}.\n` +
+    `Run \`knarr remove ${packageName}\` to put your package manager's copy back.\n`
+  );
 }
 
-async function storeManifestHashesFor(packageName: string): Promise<string[]> {
-  const entries = (await listStoreEntries()).filter((entry) => entry.name === packageName);
-  return Promise.all(entries.map(storeManifestHash));
+async function isInjectedCopy(targetDir: string): Promise<boolean> {
+  return exists(join(targetDir, INJECTED_MARKER));
 }
 
-async function installedIsKnarrCopy(
-  installedDir: string,
-  injectedManifestHashes: readonly (string | undefined)[]
-): Promise<boolean> {
-  const installedManifest = await readFileIfExists(join(installedDir, "package.json"));
-  if (!installedManifest) return true;
-  const installedHash = sha256Hex(installedManifest);
-  return injectedManifestHashes.some((hash) => hash === installedHash);
+function predatesMarker(link: { marked?: boolean }): boolean {
+  return link.marked !== true;
 }
 
 /**
- * Whether the package installed for a link is still a copy Knarr injected.
+ * Whether the package installed for a link is still the copy Knarr injected.
  * `false` means the package manager reinstalled it since the link was made, so that
- * directory holds the user's own package and callers must not overwrite it.
+ * directory holds the user's own package and callers must neither overwrite it nor
+ * trust the backup taken before it.
  *
- * A manifest matching any build in the store counts, not just the linked one, because
- * a publish without a push and a half-finished push both leave an older or newer build
- * in place. A link entry without `manifestHash` predates the field, and `remove` restores
- * its backup as it always did, so that answers `true`.
+ * The answer is the `.knarr-injected` marker `inject()` writes, so a reinstall reads as
+ * fresh even when the registry ships the same bytes Knarr published. A link entry with
+ * `marked` unset was made by a Knarr that wrote no marker, so its installed copy counts
+ * as Knarr's until the next inject records one.
  */
 export async function linkedTargetIsKnarrCopy(
   consumerPath: string,
   packageName: string,
-  link: { packageManager: PackageManager; version?: string; manifestHash?: string }
+  link: { packageManager: PackageManager; version?: string; marked?: boolean }
 ): Promise<boolean> {
-  if (!link.manifestHash) return true;
+  if (predatesMarker(link)) return true;
   const installedDir = await resolveInjectionTarget(
     consumerPath,
     packageName,
@@ -161,24 +157,28 @@ export async function linkedTargetIsKnarrCopy(
     link.version,
     { warnOnFallback: false }
   );
-  return installedIsKnarrCopy(installedDir, [
-    link.manifestHash,
-    ...(await storeManifestHashesFor(packageName)),
-  ]);
+  return isInjectedCopy(installedDir);
 }
 
 /**
- * Back up the installed version of a package before overwriting it.
- * An existing backup is kept when the installed copy is one Knarr injected, so a retried
- * link never replaces the original with a partial copy, and replaced otherwise, so an
- * orphan backup from an abandoned link never outranks what is installed now.
- * Pass `injectedManifestHash` from `storeManifestHash()` for the build about to be injected.
+ * Back up the installed version of a package before overwriting it, for a package that
+ * is not linked yet.
+ *
+ * A directory carrying the `.knarr-injected` marker is Knarr's own, so it is never backed
+ * up and an existing backup is kept. That keeps the original through a retried link whose
+ * first attempt copied only part of the package. Anything else is what the package manager
+ * installed, and it replaces any existing backup, so an orphan backup from an abandoned
+ * link never outranks what is installed now. With nothing installed at all, a leftover
+ * backup is dropped rather than carried into the new link, because restoring it would put
+ * back a package the package manager never installed.
+ *
+ * A backup left aside by a replacement that was interrupted partway is moved back into
+ * place first, so a failed call never costs you the backup.
  */
 export async function backupExisting(
   consumerPath: string,
   packageName: string,
-  pm: PackageManager,
-  injectedManifestHash?: string
+  pm: PackageManager
 ): Promise<boolean> {
   const backupDir = getConsumerBackupPath(consumerPath, packageName);
   const installedDir = await resolveInjectionTarget(consumerPath, packageName, pm, undefined, {
@@ -186,11 +186,11 @@ export async function backupExisting(
     warnOnFallback: false,
   });
   await recoverInterruptedBackup(backupDir);
-  if (!(await exists(installedDir))) return exists(backupDir);
-  if (await exists(backupDir)) {
-    const knarrHashes = [injectedManifestHash, ...(await storeManifestHashesFor(packageName))];
-    if (await installedIsKnarrCopy(installedDir, knarrHashes)) return true;
+  if (!(await exists(installedDir))) {
+    await removeDir(backupDir);
+    return false;
   }
+  if (await isInjectedCopy(installedDir)) return exists(backupDir);
   await writeBackup(installedDir, backupDir);
   return true;
 }
@@ -198,31 +198,24 @@ export async function backupExisting(
 /**
  * Back up a package the user's package manager reinstalled over a Knarr link, so that
  * `remove` restores that install rather than an older one. A no-op while the installed
- * copy is still one Knarr injected.
+ * copy still carries the `.knarr-injected` marker, and for a link made by a Knarr that
+ * wrote no marker, whose installed copy cannot be told apart from its own.
  */
 export async function refreshBackupFromInstall(
   consumerPath: string,
   storeEntry: StoreEntry,
   pm: PackageManager,
-  linkManifestHash: string | undefined
+  link: { marked?: boolean }
 ): Promise<boolean> {
+  if (predatesMarker(link)) return false;
   const installedDir = await resolveInjectionTarget(consumerPath, storeEntry.name, pm, storeEntry.version, {
     warnOnFallback: false,
   });
-  const knarrHashes = [linkManifestHash, ...(await storeManifestHashesFor(storeEntry.name))];
-  if (await installedIsKnarrCopy(installedDir, knarrHashes)) return false;
+  if (!(await exists(installedDir))) return false;
+  if (await isInjectedCopy(installedDir)) return false;
   await writeBackup(installedDir, getConsumerBackupPath(consumerPath, storeEntry.name));
   verbose(`[restore] Backed up the freshly installed ${storeEntry.name}`);
   return true;
-}
-
-async function readFileIfExists(path: string): Promise<Buffer | null> {
-  try {
-    return await readFile(path);
-  } catch (err) {
-    if (isNodeError(err) && (err.code === "ENOENT" || err.code === "ENOTDIR")) return null;
-    throw err;
-  }
 }
 
 export async function discardBackup(consumerPath: string, packageName: string): Promise<void> {
@@ -237,8 +230,12 @@ function interruptedBackupPath(backupDir: string): string {
 
 async function recoverInterruptedBackup(backupDir: string): Promise<void> {
   const previousDir = interruptedBackupPath(backupDir);
-  if (await exists(backupDir)) return;
   if (!(await exists(previousDir))) return;
+  if (await exists(backupDir)) {
+    verbose(`[backup] Dropping ${previousDir}, superseded by the backup that replaced it`);
+    await removeDir(previousDir);
+    return;
+  }
   verbose(`[backup] Restoring the backup left at ${previousDir} by an interrupted run`);
   await moveDir(previousDir, backupDir);
 }

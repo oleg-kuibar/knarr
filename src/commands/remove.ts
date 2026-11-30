@@ -139,7 +139,7 @@ export async function removeSinglePackage(
     backupExists: boolean;
     packageManager: "npm" | "pnpm" | "yarn" | "bun";
     version?: string;
-    manifestHash?: string;
+    marked?: boolean;
   }
 ): Promise<void> {
   verbose(`[remove] Removing ${packageName}`);

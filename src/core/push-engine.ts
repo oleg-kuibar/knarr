@@ -2,7 +2,7 @@ import { join } from "node:path";
 import pLimit from "../utils/concurrency.js";
 import { publish } from "./publisher.js";
 import { getStoreEntry } from "./store.js";
-import { inject, refreshBackupFromInstall, storeManifestHash } from "./injector.js";
+import { inject, refreshBackupFromInstall } from "./injector.js";
 import { addLink, getConsumers, getLink } from "./tracker.js";
 import { detectBuildCommand } from "../utils/build-detect.js";
 import { inspectProjectPackageManager } from "../utils/package-manager.js";
@@ -250,7 +250,7 @@ export async function pushStoreEntry(
             consumerPath,
             entry,
             packageManager,
-            link.manifestHash
+            link
           );
           const injectResult = await inject(
             entry,
@@ -271,7 +271,7 @@ export async function pushStoreEntry(
             linkedAt: new Date().toISOString(),
             buildId: entry.meta.buildId ?? "",
             packageManager,
-            manifestHash: await storeManifestHash(entry),
+            marked: true,
           });
 
           return {

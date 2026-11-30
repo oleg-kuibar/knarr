@@ -28,7 +28,8 @@ export interface LinkEntry {
   packageManager: PackageManager;
   /** 8-char hex ID. Missing in pre-buildId state files. */
   buildId?: string;
-  manifestHash?: string;
+  /** Whether the injected copy carries the `.knarr-injected` marker. Unset by pre-1.0.0 Knarr. */
+  marked?: boolean;
 }
 
 declare const nullPrototype: unique symbol;

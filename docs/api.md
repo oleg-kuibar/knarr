@@ -72,6 +72,8 @@ async function inject(
 
 Handles pnpm's `.pnpm/` virtual store by following symlinks. Performs incremental copy — only changed files are written.
 
+Before copying anything, `inject` writes a `.knarr-injected` marker file into the target directory. It is how every later command tells its own copy apart from one your package manager installed, including a partly finished copy, so leave it in place. The incremental copy never deletes it, and it is not part of the published package: a reinstall replaces the whole directory and takes the marker with it.
+
 ```typescript
 const entry = await getStoreEntry("my-lib", "1.0.0");
 if (entry) {
@@ -79,11 +81,11 @@ if (entry) {
 }
 ```
 
-### `backupExisting(consumerPath, packageName, pm, injectedManifestHash?)`
+### `backupExisting(consumerPath, packageName, pm)`
 
-Back up the currently installed version before overwriting it.
+Back up the currently installed version before overwriting it, for a package that is not linked yet.
 
-When a backup already exists, what is installed decides whether to keep it. The installed `package.json` is compared with `injectedManifestHash` (from `storeManifestHash()`, for the build you are about to inject) and with the manifest of every build of the package in the store. On a match the installed copy is one Knarr injected, so the existing backup is kept and a retried link never replaces the original with a partial copy. Otherwise the package manager installed something since, and that install replaces the backup, so an orphan backup from an abandoned link never outranks what is installed now.
+What is installed decides what happens. A directory carrying the `.knarr-injected` marker is Knarr's own, so it is never backed up and an existing backup is kept, which keeps the original through a link retried after a failed one. Anything else is what your package manager installed, and it replaces any existing backup, so an orphan backup from an abandoned link never outranks what is installed now. With nothing installed at all, a leftover backup is dropped rather than carried into the new link, because restoring it would put back a package your package manager never installed.
 
 A backup left aside by a replacement that was interrupted partway is moved back into place first, so a failed call never costs you the backup.
 
@@ -91,17 +93,8 @@ A backup left aside by a replacement that was interrupted partway is moved back 
 async function backupExisting(
   consumerPath: string,
   packageName: string,
-  pm: PackageManager,
-  injectedManifestHash?: string
+  pm: PackageManager
 ): Promise<boolean>  // true if a backup exists afterwards
-```
-
-### `storeManifestHash(storeEntry)`
-
-The sha256 of the `package.json` that injecting `storeEntry` writes into `node_modules`. Record it on a `LinkEntry` as `manifestHash` so a later reinstall by the package manager can be told apart from the copy Knarr injected.
-
-```typescript
-async function storeManifestHash(storeEntry: StoreEntry): Promise<string>
 ```
 
 ### `restoreBackup(consumerPath, packageName, pm)`
@@ -605,7 +598,7 @@ interface LinkEntry {
   backupExists: boolean;
   packageManager: PackageManager;
   buildId?: string;          // 8-char hex ID; missing in pre-buildId state files
-  manifestHash?: string;     // sha256 of the injected package.json; missing in pre-1.0.0 state files
+  marked?: boolean;          // true once the injected copy carries .knarr-injected; unset by pre-1.0.0 Knarr
 }
 
 // Null-prototype map: keys like "constructor" or "__proto__" are plain data.
