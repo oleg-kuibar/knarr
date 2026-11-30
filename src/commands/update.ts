@@ -15,6 +15,14 @@ import type { LinkEntry } from "../types.js";
 
 const updateLimit = pLimit(4);
 
+export interface UpdateOutput {
+  updated: number;
+  skipped: number;
+  missing: number;
+  failed: number;
+  elapsed: number;
+}
+
 export default defineCommand({
   meta: {
     name: "update",
@@ -41,21 +49,21 @@ export default defineCommand({
       process.exit(1);
     }
     const links = Object.entries(state.links);
-
-    if (links.length === 0) {
-      consola.info("No linked packages in this project");
-      output({ updated: 0, skipped: 0 });
-      return;
-    }
-
-    // Filter to specific package if provided
     const toUpdate = args.package
       ? links.filter(([name]) => name === args.package)
       : links;
 
     if (args.package && toUpdate.length === 0) {
       errorWithSuggestion(`Package "${args.package}" is not linked in this project. Run 'knarr list' to see linked packages.`);
-      process.exit(1);
+      output({ updated: 0, skipped: 0, missing: 0, failed: 0, elapsed: timer.elapsedMs() } satisfies UpdateOutput);
+      process.exitCode = 1;
+      return;
+    }
+
+    if (links.length === 0) {
+      consola.info("No linked packages in this project");
+      output({ updated: 0, skipped: 0, missing: 0, failed: 0, elapsed: timer.elapsedMs() } satisfies UpdateOutput);
+      return;
     }
 
     let updated = 0;
@@ -126,6 +134,6 @@ export default defineCommand({
     if (missing > 0) parts.push(`${missing} missing`);
     if (failed > 0) parts.push(`${failed} failed`);
     consola.info(`Update complete: ${parts.join(", ")} in ${timer.elapsed()}`);
-    output({ updated, skipped, missing, failed, elapsed: timer.elapsedMs() });
+    output({ updated, skipped, missing, failed, elapsed: timer.elapsedMs() } satisfies UpdateOutput);
   },
 });

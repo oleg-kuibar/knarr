@@ -328,7 +328,7 @@ describe("update", () => {
   it("reports no links in a fresh consumer", async () => {
     const run = await runCli(updateCommand, [], { cwd: consumer, flags: ["--json"] });
 
-    expect(run.json).toEqual({ updated: 0, skipped: 0 });
+    expect(run.json).toEqual({ updated: 0, skipped: 0, missing: 0, failed: 0, elapsed: expect.any(Number) });
   });
 
   it("exits 1 for a package that is not linked", async () => {

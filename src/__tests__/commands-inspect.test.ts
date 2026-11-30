@@ -126,7 +126,7 @@ describe("knarr list", () => {
 
   it("reports no history in an unlinked project", async () => {
     const run = await runCli(listCommand, ["--history"], { cwd: sb.consumer });
-    expect(run.json).toEqual({ packages: [] });
+    expect(run.json).toEqual({ history: {} });
   });
 
   it("lists previous builds of linked packages", async () => {

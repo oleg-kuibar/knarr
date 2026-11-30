@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { quoteWindowsArg, spawnCommand, spawnShell } from "../shell.js";
+import { jsonSafeStdio, quoteWindowsArg, spawnCommand, spawnShell } from "../shell.js";
+import { initFlags } from "../logger.js";
 
 function run(command: string, cwd: string): Promise<number | null> {
   return new Promise((resolve, reject) => {
@@ -42,6 +43,37 @@ describe("spawnShell", () => {
   it("propagates non-zero exit codes", async () => {
     const code = await run(`"${process.execPath}" -e "process.exit(3)"`, dir);
     expect(code).toBe(3);
+  });
+});
+
+describe("jsonSafeStdio", () => {
+  const originalArgv = [...process.argv];
+
+  function withArgv<T>(argv: string[], run: () => T): T {
+    process.argv = argv;
+    initFlags();
+    try {
+      return run();
+    } finally {
+      process.argv = [...originalArgv];
+      initFlags();
+    }
+  }
+
+  it("leaves stdio alone without --json", () => {
+    withArgv(["node", "knarr", "publish"], () => {
+      expect(jsonSafeStdio({ stdio: "inherit" })).toEqual({ stdio: "inherit" });
+    });
+  });
+
+  it("sends a child's stdout to stderr under --json", () => {
+    withArgv(["node", "knarr", "publish", "--json"], () => {
+      expect(jsonSafeStdio({ stdio: "inherit" })).toEqual({ stdio: ["inherit", 2, "inherit"] });
+      expect(jsonSafeStdio({ stdio: ["ignore", "inherit", "pipe"] })).toEqual({
+        stdio: ["ignore", 2, "pipe"],
+      });
+      expect(jsonSafeStdio({ stdio: "ignore" })).toEqual({ stdio: "ignore" });
+    });
   });
 });
 
