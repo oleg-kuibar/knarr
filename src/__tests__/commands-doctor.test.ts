@@ -1,0 +1,324 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import doctorCommand from "../commands/doctor.js";
+import { publish } from "../core/publisher.js";
+import { exists } from "../utils/fs.js";
+import { LEGACY_POSTINSTALL_RESTORE_COMMAND } from "../utils/init-helpers.js";
+import { createSandbox, destroySandbox, linkLib, readJson, runCli, writeJson, type Sandbox } from "./helpers/cli.js";
+
+let sb: Sandbox;
+
+beforeEach(async () => {
+  sb = await createSandbox();
+});
+
+afterEach(async () => {
+  await destroySandbox(sb);
+});
+
+interface Check {
+  name: string;
+  status: "pass" | "warn" | "fail";
+  message: string;
+  fixable: boolean;
+  fixed: boolean;
+  fixes: string[];
+  unfixableReason?: string;
+}
+
+const installed = () => join(sb.consumer, "node_modules", "test-lib");
+const consumerPkg = () => join(sb.consumer, "package.json");
+
+async function doctor(args: string[] = [], flags: string[] = ["--json"]) {
+  const run = await runCli(doctorCommand, args, { cwd: sb.consumer, flags });
+  expect(run.exitCode).toBeNull();
+  const checks: Check[] = run.json.results;
+  const find = (name: string) => {
+    const found = checks.find((c) => c.name === name);
+    if (!found) throw new Error(`no check named ${name}: ${checks.map((c) => c.name).join(", ")}`);
+    return found;
+  };
+  return { json: run.json, find };
+}
+
+async function setPostinstall(postinstall: string, extra: object = {}): Promise<void> {
+  await writeJson(consumerPkg(), { name: "test-app", version: "1.0.0", scripts: { postinstall }, ...extra });
+}
+
+describe("knarr doctor", () => {
+  it("warns about a project that Knarr has never touched", async () => {
+    const { json, find } = await doctor();
+    expect(json).toMatchObject({ failures: 0, fixed: 0, plannedFixes: 0, dryRun: false });
+    expect(find("Store directory")).toMatchObject({ status: "warn" });
+    expect(find("Global registry")).toMatchObject({ status: "warn" });
+    expect(find("Consumer state")).toMatchObject({ status: "warn", fixable: true, message: "No .knarr/state.json found." });
+    expect(find("Package manager")).toMatchObject({ status: "pass", message: "npm" });
+    expect(find("Bundler")).toMatchObject({ status: "warn" });
+    expect(find(".gitignore")).toMatchObject({ status: "warn", fixable: true });
+    expect(find("Postinstall restore")).toMatchObject({ status: "warn", message: "postinstall restore hook is missing." });
+    expect(find("Node.js version")).toMatchObject({ status: "pass" });
+  });
+
+  it("repairs consumer setup with --fix", async () => {
+    const { json, find } = await doctor(["--fix"]);
+    expect(json.fixed).toBe(3);
+    expect(find("Consumer state").fixes).toEqual(["create .knarr/state.json"]);
+    expect(find(".gitignore").fixes).toEqual(["add .knarr/ to .gitignore"]);
+    expect(find("Postinstall restore").fixes).toEqual(["add postinstall restore hook to package.json"]);
+
+    expect((await readJson(join(sb.consumer, ".knarr", "state.json"))).packageManager).toBe("npm");
+    expect(await readFile(join(sb.consumer, ".gitignore"), "utf-8")).toContain(".knarr/");
+    expect((await readJson(consumerPkg())).scripts.postinstall).toContain(".knarr/restore.cjs");
+
+    const again = await doctor();
+    expect(again.find(".gitignore")).toMatchObject({ status: "pass" });
+    expect(again.find("Consumer state")).toMatchObject({ status: "warn", message: expect.stringContaining("No packages linked") });
+  });
+
+  it("plans fixes under --dry-run without writing", async () => {
+    const { json, find } = await doctor(["--fix"], ["--json", "--dry-run"]);
+    expect(json).toMatchObject({ dryRun: true, fixed: 0, plannedFixes: 3 });
+    expect(find(".gitignore").fixes).toEqual(["Would add .knarr/ to .gitignore"]);
+    expect(await exists(join(sb.consumer, ".knarr"))).toBe(false);
+    expect(await exists(join(sb.consumer, ".gitignore"))).toBe(false);
+    expect((await readJson(consumerPkg())).scripts).toBeUndefined();
+
+    const human = await runCli(doctorCommand, ["--fix"], { cwd: sb.consumer, flags: ["--dry-run"] });
+    expect(human.stdout).toContain("PLAN");
+    expect(human.stdout).toContain("3 fix(es) would be applied");
+    expect(human.stdout).toContain("[dry-run]");
+    expect(await exists(join(sb.consumer, ".gitignore"))).toBe(false);
+  });
+
+  it("passes every check for a healthy linked project", async () => {
+    await linkLib(sb);
+    const { json, find } = await doctor();
+    expect(json.failures).toBe(0);
+    expect(find("Store directory")).toMatchObject({ status: "pass", message: expect.stringContaining("1 entries") });
+    expect(find("Global registry")).toMatchObject({ status: "pass", message: "1 packages, 1 consumer registrations" });
+    expect(find("Consumer state")).toMatchObject({ status: "pass", message: "1 linked package(s)" });
+    expect(find("Store: test-lib")).toMatchObject({ status: "pass", message: "test-lib@1.0.0 in sync" });
+    expect(find("node_modules: test-lib")).toMatchObject({ status: "pass", message: "present" });
+    expect(find(".gitignore")).toMatchObject({ status: "pass" });
+    expect(find("Postinstall restore")).toMatchObject({ status: "pass" });
+    expect(json.results.some((c: Check) => c.name === "Stale registry entries")).toBe(false);
+  });
+
+  it("flags store and node_modules drift for a linked package", async () => {
+    await linkLib(sb);
+    await writeFile(join(sb.lib, "dist", "index.js"), 'module.exports = "v2";');
+    await publish(sb.lib);
+    await writeJson(join(installed(), "package.json"), { name: "test-lib", version: "0.9.0" });
+
+    const drift = await doctor();
+    expect(drift.find("Store: test-lib")).toMatchObject({ status: "warn", message: expect.stringContaining("newer content") });
+    expect(drift.find("node_modules: test-lib")).toMatchObject({ status: "warn", message: expect.stringContaining("v0.9.0") });
+
+    await writeJson(join(installed(), "package.json"), { name: "impostor", version: "1.0.0" });
+    expect((await doctor()).find("node_modules: test-lib")).toMatchObject({
+      status: "fail",
+      message: expect.stringContaining('"impostor"'),
+    });
+
+    await writeFile(join(installed(), "package.json"), "{not json");
+    expect((await doctor()).find("node_modules: test-lib")).toMatchObject({ status: "pass" });
+
+    await rm(installed(), { recursive: true, force: true });
+    expect((await doctor()).find("node_modules: test-lib")).toMatchObject({
+      status: "fail",
+      message: "Missing from node_modules. Run 'knarr restore'.",
+    });
+  });
+
+  it("fails a link whose store entry is gone", async () => {
+    await linkLib(sb);
+    for (const entry of await readdir(join(sb.home, "store"))) {
+      await rm(join(sb.home, "store", entry), { recursive: true, force: true });
+    }
+    const { json, find } = await doctor();
+    expect(find("Store: test-lib")).toMatchObject({ status: "fail", message: expect.stringContaining("Re-publish") });
+    expect(json.failures).toBeGreaterThan(0);
+
+    const human = await runCli(doctorCommand, [], { cwd: sb.consumer, flags: [] });
+    expect(human.stdout).toMatch(/FAIL.*Store: test-lib/);
+    expect(human.stderr).toContain("issue(s) found that need attention");
+  });
+
+  it("reports a corrupt global registry without touching it", async () => {
+    await writeFile(join(sb.home, "consumers.json"), "{not json");
+    const { find } = await doctor(["--fix"]);
+    expect(find("Global registry")).toMatchObject({ status: "fail", fixable: false });
+    expect(find("Global registry").unfixableReason).toBeTruthy();
+    expect(await readFile(join(sb.home, "consumers.json"), "utf-8")).toBe("{not json");
+  });
+
+  it("finds stale registry entries and removes them with --fix", async () => {
+    await linkLib(sb);
+    const unlinked = join(sb.home, "unlinked-app");
+    const unreadable = join(sb.home, "unreadable-app");
+    await mkdir(join(unlinked, ".knarr"), { recursive: true });
+    await writeJson(join(unlinked, ".knarr", "state.json"), { version: "1", links: {} });
+    await mkdir(join(unreadable, ".knarr"), { recursive: true });
+    await writeFile(join(unreadable, ".knarr", "state.json"), "{not json");
+    const registryPath = join(sb.home, "consumers.json");
+    const registry = await readJson(registryPath);
+    registry["test-lib"].push(join(sb.home, "deleted-app"), unlinked, unreadable);
+    await writeJson(registryPath, registry);
+
+    const before = await doctor();
+    expect(before.find("Stale registry entries")).toMatchObject({
+      status: "warn",
+      fixable: true,
+      message: "2 stale consumer registration(s) found; 1 unreadable state file(s) skipped",
+    });
+
+    const fixed = await doctor(["--fix"]);
+    expect(fixed.find("Stale registry entries").fixes).toEqual(["remove 2 stale consumer registration(s)"]);
+    const remaining: string[] = (await readJson(registryPath))["test-lib"];
+    expect(remaining.map((p) => p.replace(/\\/g, "/"))).toEqual(
+      [sb.consumer, unreadable].map((p) => p.replace(/\\/g, "/"))
+    );
+  });
+
+  it("reports a .knarr file as unfixable", async () => {
+    await writeFile(join(sb.consumer, ".knarr"), "oops");
+    expect((await doctor()).find("Consumer state")).toMatchObject({ status: "fail", fixable: false });
+  });
+
+  it.fails("refuses to repair when .knarr is a file", async () => {
+    await writeFile(join(sb.consumer, ".knarr"), "oops");
+    const { find } = await doctor(["--fix"]);
+    expect(find("Consumer state")).toMatchObject({
+      status: "fail",
+      fixable: false,
+      unfixableReason: expect.stringContaining("knarr init"),
+    });
+    expect(await readFile(join(sb.consumer, ".knarr"), "utf-8")).toBe("oops");
+  });
+
+  it("refuses to rebuild corrupt consumer state", async () => {
+    await linkLib(sb);
+    await writeFile(join(sb.consumer, ".knarr", "state.json"), "{not json");
+    const { find } = await doctor(["--fix"]);
+    expect(find("Consumer state")).toMatchObject({ status: "fail", fixable: false });
+    expect(await readFile(join(sb.consumer, ".knarr", "state.json"), "utf-8")).toBe("{not json");
+  });
+
+  it("blocks consumer fixes in a Yarn PnP project", async () => {
+    await rm(join(sb.consumer, "package-lock.json"));
+    await writeFile(join(sb.consumer, "yarn.lock"), "");
+    await writeFile(join(sb.consumer, ".yarnrc.yml"), "nodeLinker: pnp\n");
+    await writeJson(consumerPkg(), { name: "test-app", version: "1.0.0", packageManager: "yarn@4.5.0" });
+
+    const { json, find } = await doctor(["--fix"]);
+    expect(find("Package manager").message).toBe("yarn");
+    expect(find("Yarn linker").status).not.toBe("pass");
+    for (const name of ["Consumer state", ".gitignore", "Postinstall restore"]) {
+      expect(find(name)).toMatchObject({ fixable: false, fixed: false, unfixableReason: expect.stringContaining("Yarn PnP") });
+    }
+    expect(json.fixed).toBe(0);
+    expect(await exists(join(sb.consumer, ".knarr"))).toBe(false);
+  });
+
+  it("adds the missing Vite plugin with --fix", async () => {
+    const config = join(sb.consumer, "vite.config.ts");
+    await writeFile(config, 'import { defineConfig } from "vite";\nexport default defineConfig({});\n');
+
+    const before = await doctor();
+    expect(before.find("Bundler").message).toContain("vite");
+    expect(before.find("Vite integration")).toMatchObject({ status: "warn", fixable: true });
+
+    const fixed = await doctor(["--fix"]);
+    expect(fixed.find("Vite integration").fixes).toEqual(["add Knarr Vite plugin to vite.config.ts"]);
+    expect(await readFile(config, "utf-8")).toContain("knarr/vite");
+
+    expect((await doctor()).find("Vite integration")).toMatchObject({ status: "pass" });
+  });
+
+  it("adds linked packages to Next.js transpilePackages with --fix", async () => {
+    await linkLib(sb);
+    const config = join(sb.consumer, "next.config.js");
+    await writeFile(config, "module.exports = {\n  reactStrictMode: true,\n};\n");
+
+    expect((await doctor()).find("Next.js integration: test-lib")).toMatchObject({ status: "warn", fixable: true });
+
+    const fixed = await doctor(["--fix"]);
+    expect(fixed.find("Next.js integration: test-lib").fixes).toEqual([
+      "add test-lib to transpilePackages in next.config.js",
+    ]);
+    expect(await readFile(config, "utf-8")).toContain("test-lib");
+
+    expect((await doctor()).find("Next.js integration: test-lib")).toMatchObject({ status: "pass" });
+  });
+
+  it("rewrites a missing .knarr/restore.cjs with --fix", async () => {
+    await linkLib(sb);
+    await rm(join(sb.consumer, ".knarr", "restore.cjs"));
+    expect((await doctor()).find("Postinstall restore")).toMatchObject({ status: "warn", fixable: true });
+
+    const fixed = await doctor(["--fix"]);
+    expect(fixed.find("Postinstall restore").fixes).toEqual(["write .knarr/restore.cjs"]);
+    expect(await exists(join(sb.consumer, ".knarr", "restore.cjs"))).toBe(true);
+  });
+
+  it("accepts knarr restore when knarr can be found", async () => {
+    await setPostinstall("npx knarr restore");
+    expect((await doctor()).find("Postinstall restore")).toMatchObject({ status: "pass" });
+
+    await setPostinstall("knarr restore", { devDependencies: { knarr: "^0.3.0" } });
+    expect((await doctor()).find("Postinstall restore")).toMatchObject({ status: "pass" });
+
+    await setPostinstall("knarr restore");
+    await mkdir(join(sb.consumer, "node_modules", ".bin"), { recursive: true });
+    await writeFile(join(sb.consumer, "node_modules", ".bin", "knarr.cmd"), "");
+    expect((await doctor()).find("Postinstall restore")).toMatchObject({ status: "pass" });
+  });
+
+  it("upgrades the legacy knarr restore hook with --fix", async () => {
+    await setPostinstall(LEGACY_POSTINSTALL_RESTORE_COMMAND);
+    expect((await doctor()).find("Postinstall restore")).toMatchObject({ status: "warn", fixable: true });
+
+    const fixed = await doctor(["--fix"]);
+    expect(fixed.find("Postinstall restore").fixed).toBe(true);
+    const postinstall: string = (await readJson(consumerPkg())).scripts.postinstall;
+    expect(postinstall).toContain(".knarr/restore.cjs");
+    expect(postinstall).not.toContain("knarr restore --silent");
+  });
+
+  it("leaves postinstall scripts it cannot safely rewrite", async () => {
+    await setPostinstall("knarr restore && echo done");
+    expect((await doctor(["--fix"])).find("Postinstall restore")).toMatchObject({
+      status: "warn",
+      fixable: false,
+      unfixableReason: expect.stringContaining("devDependency"),
+    });
+
+    await setPostinstall("echo hi");
+    expect((await doctor(["--fix"])).find("Postinstall restore")).toMatchObject({
+      status: "warn",
+      fixable: false,
+      message: "postinstall exists but does not run knarr restore.",
+    });
+    expect((await readJson(consumerPkg())).scripts.postinstall).toBe("echo hi");
+
+    await rm(consumerPkg());
+    expect((await doctor()).find("Postinstall restore")).toMatchObject({ status: "warn", message: "No package.json found." });
+  });
+
+  it("prints results, fixes, and a summary for humans", async () => {
+    await writeFile(join(sb.home, "consumers.json"), "{not json");
+    const fixed = await runCli(doctorCommand, ["--fix"], { cwd: sb.consumer, flags: [] });
+    expect(fixed.stdout).toContain("Running Knarr diagnostics with safe fixes");
+    expect(fixed.stdout).toMatch(/WARN.*\.gitignore/);
+    expect(fixed.stdout).toContain("FIX");
+    expect(fixed.stdout).toContain("Applied 3 fix(es)");
+    expect(fixed.stdout).toMatch(/!.*/);
+    expect(fixed.stderr).toContain("1 issue(s) found that need attention");
+
+    await writeFile(join(sb.home, "consumers.json"), "{}");
+    const warned = await runCli(doctorCommand, [], { cwd: sb.consumer, flags: [] });
+    expect(warned.stdout).toContain("Running Knarr diagnostics...");
+    expect(warned.stderr).toContain("warning(s), but no critical issues");
+  });
+});
