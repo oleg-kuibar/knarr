@@ -59,7 +59,8 @@
 
     "knarr/no-direct-fs-write": "error",
     "knarr/no-stdout-write": "error",
-    "knarr/require-suppression-reason": "error"
+    "knarr/require-suppression-reason": "error",
+    "knarr/positive-boolean-flags": "error"
   },
   "overrides": [
     {

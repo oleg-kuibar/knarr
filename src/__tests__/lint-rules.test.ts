@@ -100,6 +100,29 @@ describe("knarr/require-suppression-reason", () => {
   });
 });
 
+describe("knarr/positive-boolean-flags", () => {
+  it("rejects the no-scripts arg that publish, push and dev once declared", () => {
+    expectReported(
+      "src/commands/publish.ts",
+      'export const args = { "no-scripts": { type: "boolean", description: "Skip lifecycle hooks" } };\n',
+      "knarr(positive-boolean-flags)",
+      "citty parses --no-scripts as scripts=false",
+      'scripts: { type: "boolean", default: true'
+    );
+  });
+
+  it("rejects a camelCase negated boolean", () => {
+    expectReported("src/commands/dev.ts", 'export const args = { noCascade: { type: "boolean" } };\n', "knarr(positive-boolean-flags)", "cascade: {");
+  });
+
+  it("allows positive booleans and non-boolean args that start with no", () => {
+    expectClean(
+      "src/commands/push.ts",
+      'export const args = { scripts: { type: "boolean", default: true }, notify: { type: "boolean" }, "no-op": { type: "string" } };\n'
+    );
+  });
+});
+
 describe("built-in rule messages name the replacement", () => {
   it("child_process import points at the spawn wrappers", () => {
     expectReported(

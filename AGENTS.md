@@ -108,6 +108,7 @@ When a rule here is broken twice, move it up this table: architecture, then type
 | Names and versions validated before building paths | runtime check: `validatePackageIdentity()`; tests |
 | `--json` stdout only through `output()` | lint: `no-console` and `knarr/no-stdout-write` (allowlisted files only) |
 | Suppressions say why | lint: `knarr/require-suppression-reason` |
+| Boolean flags are positive (`--no-X` comes from citty negation) | lint: `knarr/positive-boolean-flags` |
 | Tests isolate `KNARR_HOME` | docs only |
 | Public surface changes get docs and a changelog entry | docs only; `knarr-docs-checker` agent |
 
