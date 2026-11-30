@@ -156,6 +156,7 @@ describe("restoreHistoryEntry", () => {
     expect(restored?.buildId).toBe("eeee0001");
     expect(await readFile(join(current, "package", "index.js"), "utf-8")).toBe("old");
     expect(await readFile(join(current, ".knarr-meta.json"), "utf-8")).toContain("eeee0001");
+    expect(await readFile(join(current, ".knarr-meta.json"), "utf-8")).not.toContain("replacedAt");
     expect((await listHistory("lib", "1.0.0")).map((e) => e.buildId)).toEqual(["eeee0002"]);
     const historyEntry = await getHistoryEntry("lib", "1.0.0", "eeee0002");
     expect(await readFile(join(historyEntry?.packageDir ?? "", "index.js"), "utf-8")).toBe("new");

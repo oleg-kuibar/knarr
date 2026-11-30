@@ -172,7 +172,7 @@ export async function restoreHistoryEntry(
   const historyMeta = join(historyEntryDir, ".knarr-meta.json");
 
   // Read the history meta first (before any mutations) so failure is clean
-  const metaContent = await readFile(historyMeta, "utf-8");
+  const metaContent = JSON.stringify({ ...(await readMetaFile(historyMeta)), replacedAt: undefined }, null, 2);
 
   const storePkg = join(storeEntryDir, "package");
   const storeMeta = join(storeEntryDir, ".knarr-meta.json");
