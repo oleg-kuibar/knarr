@@ -149,13 +149,18 @@ async function checkMissingDeps(
 
 ### `doPush(packageDir, options?)`
 
-Publish a package to the store, then inject into all registered consumers. Used internally by both `push` and `dev` commands.
+Publish a package to the store, then inject into all registered consumers. Used internally by both `push` and `dev` commands. It resolves with a `PushSummary`: the package `name`, `version` and `buildId`, whether the store was unchanged (`noChange`), consumer counts (`consumers`, `updatedConsumers`, `failedConsumers`, `skippedConsumers`), file counts, `elapsed` milliseconds, and one `PushConsumerResult` per consumer in `consumerResults`.
 
 ```typescript
 async function doPush(
   packageDir: string,
   options?: PushOptions
-): Promise<void>
+): Promise<PushSummary>
+```
+
+```typescript
+const summary = await doPush("/path/to/my-lib");
+if (summary.failedConsumers > 0) process.exitCode = 1;
 ```
 
 ### `PushOptions`
@@ -337,14 +342,6 @@ async function runBuildCommand(
 ): Promise<boolean>  // true if exit code 0
 ```
 
-### `killActiveBuild()`
-
-Kill the active build subprocess if one is running.
-
-```typescript
-function killActiveBuild(): void
-```
-
 ## Batch Push
 
 ### `doPushAll(startDir, options?)`
@@ -354,33 +351,16 @@ Push all workspace packages in topological (dependency-first) order. Discovers w
 ```typescript
 async function doPushAll(
   startDir: string,
-  options?: PushOptions
+  options?: PushAllOptions
 ): Promise<void>
+
+interface PushAllOptions extends PushOptions {
+  skipPackages?: Iterable<string>;  // workspace package names to leave out
+}
 ```
 
 ```typescript
 await doPushAll("/path/to/monorepo");
-```
-
-## Watch Orchestrator
-
-### `WatchOrchestrator`
-
-Orchestrates watch mode for all workspace packages with cascading rebuilds. When a package is pushed, its dependents in the workspace are automatically rebuilt and pushed.
-
-```typescript
-class WatchOrchestrator {
-  constructor(cascade: boolean)
-  start(startDir: string, args: WatchArgs, pushOptions: PushOptions): Promise<void>
-  close(): Promise<void>
-}
-```
-
-The orchestrator uses a state machine per package (idle/building/queued) to prevent infinite rebuild loops.
-
-```typescript
-const orchestrator = new WatchOrchestrator(true); // cascade enabled
-await orchestrator.start("/path/to/monorepo", watchArgs, pushOptions);
 ```
 
 ## Build History
@@ -400,7 +380,7 @@ async function captureHistory(
 
 ### `listHistory(name, version)`
 
-List all history entries for a package, sorted by publishedAt (newest first).
+List all history entries for a package, sorted by `replacedAt` (newest first), so the first entry is the build that was live most recently.
 
 ```typescript
 async function listHistory(
@@ -484,32 +464,6 @@ for (const issue of issues) {
 }
 ```
 
-## Dry-Run
-
-### `recordMutation(mutation)`
-
-Record a mutation that was skipped due to `--dry-run`.
-
-```typescript
-function recordMutation(mutation: DryRunMutation): void
-```
-
-### `printDryRunReport()`
-
-Print a grouped summary of all recorded dry-run mutations. Outputs JSON when `--json` is active.
-
-```typescript
-function printDryRunReport(): void
-```
-
-### `resetMutations()`
-
-Reset recorded mutations (for testing).
-
-```typescript
-function resetMutations(): void
-```
-
 ## Workspace
 
 ### `buildWorkspaceGraph(startDir)`
@@ -564,16 +518,6 @@ async function loadKnarrConfig(
 ): Promise<KnarrConfig>
 ```
 
-### `isComplexConfig(content)`
-
-Heuristic to detect configs that are too complex for automatic rewriting. Used by Vite and Next.js config rewriters.
-
-```typescript
-function isComplexConfig(
-  content: string
-): { complex: boolean; reason?: string }
-```
-
 ## Utilities
 
 ### `detectPackageManager(projectDir)`
@@ -615,41 +559,6 @@ interface PackageManagerDetection {
 }
 ```
 
-### `Timer`
-
-Simple elapsed-time tracker.
-
-```typescript
-class Timer {
-  elapsedMs(): number    // milliseconds since creation
-  elapsed(): string      // human-readable ("1.2s" or "150ms")
-}
-```
-
-### `normalizePath(p)`
-
-Converts Windows backslashes to forward slashes. Use it before comparing or storing paths that must be stable across platforms.
-
-```typescript
-function normalizePath(p: string): string
-```
-
-### `ringBell(enabled)`
-
-Writes a terminal bell (``) to **stderr** when `enabled` is true, so stdout stays clean in `--json` mode. Watch mode uses it for `--notify`.
-
-```typescript
-function ringBell(enabled: boolean): void
-```
-
-### `isNodeError(err)`
-
-Type guard for Node.js system errors.
-
-```typescript
-function isNodeError(err: unknown): err is NodeJS.ErrnoException
-```
-
 ## Types
 
 All types from `src/types.ts` are re-exported:
@@ -661,6 +570,7 @@ interface KnarrMeta {
   publishedAt: string;
   sourcePath: string;
   buildId?: string;          // 8-char hex ID; missing in pre-buildId store entries
+  replacedAt?: string;       // set on history entries: when the build stopped being live
 }
 
 interface StoreEntry {
@@ -706,6 +616,7 @@ interface HistoryEntry {
   buildId: string;
   contentHash: string;
   publishedAt: string;
+  replacedAt: string;         // when the build stopped being live; publishedAt for older entries
   sourcePath: string;
   packageDir: string;         // path to package/ dir in history
 }
@@ -716,17 +627,6 @@ interface PreflightIssue {
   code: string;
   severity: PreflightSeverity;
   message: string;
-}
-
-type MutationType = "copy" | "remove" | "move" | "mkdir" | "write"
-  | "bin-link" | "bin-unlink" | "cache-invalidate" | "lock-skip"
-  | "lifecycle-skip" | "command-skip";
-
-interface DryRunMutation {
-  type: MutationType;
-  path: string;
-  dest?: string;
-  detail?: string;
 }
 
 interface KnarrConfig {

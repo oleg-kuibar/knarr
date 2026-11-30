@@ -264,6 +264,31 @@ describe("add --from: building the source", () => {
     expect(await exists(join(consumer, ".knarr"))).toBe(false);
   });
 
+  async function publishNewerVersionElsewhere(): Promise<void> {
+    const other = await tempDir("adopt-lib-v2");
+    await writeLibrary(other, { version: "2.0.0", content: "two" });
+    await publish(other);
+  }
+
+  it("links the version it published, not a newer one already in the store", async () => {
+    await add([], { packageArg: "test-lib", from: lib });
+    await publishNewerVersionElsewhere();
+
+    const run = await add([], { packageArg: "test-lib", from: lib });
+
+    expect(run.value).toMatchObject({ version: "1.0.0" });
+    expect(await linkedContent()).toContain("one");
+  });
+
+  it("previews the version it would publish under --dry-run, not a newer one in the store", async () => {
+    await publishNewerVersionElsewhere();
+
+    const run = await add(["--dry-run"], { packageArg: "test-lib", from: lib });
+
+    expect(run.exitCode).toBeUndefined();
+    expect(run.stdout).toContain("Would link test-lib@1.0.0");
+  });
+
   it.each([
     ["a different package name", "other-lib", "other-lib"],
     ["a different pinned version", "test-lib@2.0.0", "test-lib@2.0.0"],

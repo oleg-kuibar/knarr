@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -92,6 +92,23 @@ describe("captureHistory", () => {
     expect(await readFile(join(entries[0]?.packageDir ?? "", "index.js"), "utf-8")).toBe("first");
   });
 
+  it("lists builds replaced in the same millisecond newest published first", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-04-01T00:00:00.000Z") });
+    try {
+      await captureBuild({ buildId: "0000aaa1", publishedAt: "2026-03-01T00:00:00.000Z", content: "old" });
+      await captureBuild({ buildId: "bbbb0002", publishedAt: "2026-03-02T00:00:00.000Z", content: "mid" });
+      await captureBuild({ buildId: "ffff0003", publishedAt: "2026-03-03T00:00:00.000Z", content: "new" });
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect((await listHistory("lib", "1.0.0")).map((e) => e.buildId)).toEqual([
+      "ffff0003",
+      "bbbb0002",
+      "0000aaa1",
+    ]);
+  });
+
   it("prunes history beyond the limit, keeping the newest builds", async () => {
     for (let i = 1; i <= 4; i++) {
       await captureBuild(
@@ -156,6 +173,7 @@ describe("restoreHistoryEntry", () => {
     expect(restored?.buildId).toBe("eeee0001");
     expect(await readFile(join(current, "package", "index.js"), "utf-8")).toBe("old");
     expect(await readFile(join(current, ".knarr-meta.json"), "utf-8")).toContain("eeee0001");
+    expect(await readFile(join(current, ".knarr-meta.json"), "utf-8")).not.toContain("replacedAt");
     expect((await listHistory("lib", "1.0.0")).map((e) => e.buildId)).toEqual(["eeee0002"]);
     const historyEntry = await getHistoryEntry("lib", "1.0.0", "eeee0002");
     expect(await readFile(join(historyEntry?.packageDir ?? "", "index.js"), "utf-8")).toBe("new");
