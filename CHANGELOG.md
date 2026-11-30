@@ -2,7 +2,7 @@
 
 ## 1.0.0
 
-First stable release. It is 1.0.0-canary.0 promoted to the `latest` dist-tag with no code changes. From here on, the [stability policy](docs/adr/0005-stability-policy-for-1-0.md) applies, so breaking changes need a major release. Upgrading from 0.3.x, read the Breaking list below.
+First stable release. It is 1.0.0-canary.1 promoted to the `latest` dist-tag with no code changes. From here on, the [stability policy](docs/adr/0005-stability-policy-for-1-0.md) applies, so breaking changes need a major release. Upgrading from 0.3.x, read the Breaking list below.
 
 ### Breaking
 
@@ -24,6 +24,7 @@ These change `--json` output, so scripts that parse it need updating. Each comma
 
 ### Fixes
 
+- `knarr push` exits 1 when a consumer fails to update, after printing the summary (or the `--json` document). It exited 0, unlike `push --all` and `rollback`, so scripts saw a failed push as a success.
 - `knarr --version` prints only the version. It printed the ASCII banner first, so `$(knarr --version)` captured the banner too.
 - `--json` stdout now carries nothing but the JSON document. Lifecycle hooks, build commands and package-manager installs write their stdout to stderr while `--json` is active, so a `preknarr: "echo HOOK"` hook no longer puts `HOOK` in front of the document.
 - Warnings and error messages reach stderr under `--json`. They were silenced along with the progress output, so a failing command such as `knarr remove missing-pkg --json` exited 1 saying nothing at all, and `knarr push --all --json` never said which package failed.
@@ -42,6 +43,10 @@ These change `--json` output, so scripts that parse it need updating. Each comma
 - `knarr doctor` exits 1 when a check fails and `--fix` did not fix it, so scripts and CI can rely on its exit code.
 - `knarr remove` checks whether a bin shim belongs to the package through a single file handle, so the file can't be swapped between the check and the read.
 - Vite config edits keep the config valid when a plugin entry has a trailing `// comment` (the added comma used to land inside the comment), when a plugin's options hold a string with `)` or `,`, when removing `knarr()` from after an entry with a comment or from below its own comment, and when a commented-out `plugins: [...]` line sits above the real one.
+
+## 1.0.0-canary.1
+
+Release candidate for 1.0.0, published under the `canary` dist-tag. Its changes are listed under 1.0.0.
 
 ## 1.0.0-canary.0
 

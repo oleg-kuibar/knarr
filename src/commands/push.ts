@@ -109,7 +109,8 @@ export default defineCommand({
         : true;
       if (initialBuildOk) {
         // Initial push
-        await push();
+        const summary = await push();
+        if (!args.watch && summary.failedConsumers > 0) process.exitCode = 1;
       }
       if (isDryRun()) { printDryRunReport(); return; }
 
