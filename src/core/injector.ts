@@ -1,5 +1,5 @@
 import { lstat, readFile, readdir, realpath, rm, symlink } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { platform } from "node:os";
 import { consola } from "../utils/console.js";
 import type { PackageJson, PackageManager, StoreEntry } from "../types.js";
@@ -11,6 +11,7 @@ import {
   exists,
   copyDir,
   isNodeError,
+  moveDir,
 } from "../utils/fs.js";
 import { createBinLinks, removeBinLinks } from "../utils/bin-linker.js";
 import { isDryRun, verbose } from "../utils/logger.js";
@@ -85,28 +86,74 @@ export async function inject(
 
 /**
  * Back up the existing installed version of a package before overwriting.
+ * Keeps a backup that already exists, so a retried link never replaces the original with a partial copy.
  */
 export async function backupExisting(
   consumerPath: string,
   packageName: string,
   pm: PackageManager
 ): Promise<boolean> {
+  const backupDir = getConsumerBackupPath(consumerPath, packageName);
+  if (await exists(backupDir)) return true;
   const installedDir = await resolveInjectionTarget(consumerPath, packageName, pm, undefined, {
     // inject() resolves the same target right after and owns the fallback warning.
     warnOnFallback: false,
   });
   if (!(await exists(installedDir))) return false;
-
-  const backupDir = getConsumerBackupPath(consumerPath, packageName);
-  await removeDir(backupDir);
-  await copyDir(installedDir, backupDir);
+  await writeBackup(consumerPath, installedDir, backupDir);
   return true;
 }
 
+export async function refreshBackupFromInstall(
+  consumerPath: string,
+  storeEntry: StoreEntry,
+  pm: PackageManager
+): Promise<boolean> {
+  const installedDir = await resolveInjectionTarget(consumerPath, storeEntry.name, pm, storeEntry.version, {
+    warnOnFallback: false,
+  });
+  const installedManifest = await readFileIfExists(join(installedDir, "package.json"));
+  if (!installedManifest) return false;
+  const storeManifest = await readFile(join(storeEntry.packageDir, "package.json"));
+  if (installedManifest.equals(storeManifest)) return false;
+  await writeBackup(consumerPath, installedDir, getConsumerBackupPath(consumerPath, storeEntry.name));
+  verbose(`[restore] Backed up the freshly installed ${storeEntry.name}`);
+  return true;
+}
+
+async function readFileIfExists(path: string): Promise<Buffer | null> {
+  try {
+    return await readFile(path);
+  } catch (err) {
+    if (isNodeError(err) && (err.code === "ENOENT" || err.code === "ENOTDIR")) return null;
+    throw err;
+  }
+}
+
+async function writeBackup(consumerPath: string, installedDir: string, backupDir: string): Promise<void> {
+  const stagingDir = join(consumerPath, ".knarr", "backup-staging", basename(backupDir));
+  await removeDir(stagingDir);
+  await copyDir(installedDir, stagingDir);
+  await removeDir(backupDir);
+  await ensureDir(dirname(backupDir));
+  await moveDir(stagingDir, backupDir);
+}
+
 /**
- * Restore a backed-up package to node_modules.
+ * Restore a backed-up package to node_modules and delete the backup.
  */
 export async function restoreBackup(
+  consumerPath: string,
+  packageName: string,
+  pm: PackageManager,
+  version?: string
+): Promise<boolean> {
+  if (!(await copyBackupIntoPlace(consumerPath, packageName, pm, version))) return false;
+  await removeDir(getConsumerBackupPath(consumerPath, packageName));
+  return true;
+}
+
+export async function copyBackupIntoPlace(
   consumerPath: string,
   packageName: string,
   pm: PackageManager,
@@ -129,7 +176,6 @@ export async function restoreBackup(
       verbose(`[restore] Restored ${binLinks} original bin link(s) for ${packageName}`);
     }
   }
-  await removeDir(backupDir);
   return true;
 }
 

@@ -1,7 +1,7 @@
 import { defineCommand } from "citty";
 import { resolve, join } from "node:path";
 import { consola } from "../utils/console.js";
-import { readConsumerState } from "../core/tracker.js";
+import { readConsumerStateSafe } from "../core/tracker.js";
 import { removeSinglePackage } from "./remove.js";
 import { removeDir, exists } from "../utils/fs.js";
 import { removePostinstall } from "../utils/init-helpers.js";
@@ -10,6 +10,7 @@ import { Timer } from "../utils/timer.js";
 import { suppressHumanOutput, output } from "../utils/output.js";
 import { isDryRun, verbose } from "../utils/logger.js";
 import { printDryRunReport } from "../utils/dry-run.js";
+import { errorWithSuggestion } from "../utils/errors.js";
 
 export interface ResetOutput {
   reset: boolean;
@@ -43,7 +44,16 @@ export default defineCommand({
       return;
     }
 
-    const state = await readConsumerState(consumerPath);
+    const { state, reliable } = await readConsumerStateSafe(consumerPath);
+    if (!reliable) {
+      errorWithSuggestion(
+        "Refusing to reset: .knarr/state.json is unreadable, so Knarr can't tell which packages it linked or restore their backups. " +
+        "Fix or delete .knarr/state.json, then run knarr reset again."
+      );
+      output({ reset: false, removed: 0, elapsed: timer.elapsedMs() } satisfies ResetOutput);
+      process.exitCode = 1;
+      return;
+    }
     const links = Object.entries(state.links);
 
     if (!args.yes) {
@@ -67,15 +77,27 @@ export default defineCommand({
     // Remove all linked packages (restores backups)
     verbose(`[reset] Removing ${links.length} linked package(s) from ${consumerPath}`);
     let removed = 0;
+    const failed: string[] = [];
     for (const [packageName, link] of links) {
       try {
         await removeSinglePackage(consumerPath, packageName, link);
         removed++;
       } catch (err) {
+        failed.push(packageName);
         consola.warn(
           `Failed to remove ${packageName}: ${err instanceof Error ? err.message : String(err)}`
         );
       }
+    }
+
+    if (failed.length > 0) {
+      errorWithSuggestion(
+        `Reset stopped: ${failed.join(", ")} could not be removed. Knarr kept .knarr/ and its backups so you can run knarr reset again.`
+      );
+      output({ reset: false, removed, elapsed: timer.elapsedMs() } satisfies ResetOutput);
+      process.exitCode = 1;
+      if (isDryRun()) printDryRunReport();
+      return;
     }
 
     // Delete .knarr/ directory

@@ -4,7 +4,7 @@ import { consola } from "../utils/console.js";
 import pLimit from "../utils/concurrency.js";
 import { readConsumerState, addLink } from "../core/tracker.js";
 import { getStoreEntry } from "../core/store.js";
-import { inject } from "../core/injector.js";
+import { inject, refreshBackupFromInstall } from "../core/injector.js";
 import { Timer } from "../utils/timer.js";
 import { suppressHumanOutput, output } from "../utils/output.js";
 import { isDryRun, verbose } from "../utils/logger.js";
@@ -81,10 +81,12 @@ export default defineCommand({
             const packageManager = projectPackageManager.resolve(
               link.packageManager
             ).packageManager;
+            const backedUp = await refreshBackupFromInstall(consumerPath, entry, packageManager);
             const result = await inject(entry, consumerPath, packageManager);
             // Update state so contentHash and linkedAt stay current
             await addLink(consumerPath, packageName, {
               ...link,
+              backupExists: link.backupExists || backedUp,
               contentHash: entry.meta.contentHash,
               buildId: entry.meta.buildId ?? "",
               linkedAt: new Date().toISOString(),

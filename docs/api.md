@@ -81,19 +81,19 @@ if (entry) {
 
 ### `backupExisting(consumerPath, packageName, pm)`
 
-Back up the current npm-installed version before overwriting.
+Back up the current npm-installed version before overwriting. If a backup for the package already exists, it is kept and the call returns `true`, so a retried link never replaces the original with a partial copy.
 
 ```typescript
 async function backupExisting(
   consumerPath: string,
   packageName: string,
   pm: PackageManager
-): Promise<boolean>  // true if backup was created
+): Promise<boolean>  // true if a backup exists afterwards
 ```
 
 ### `restoreBackup(consumerPath, packageName, pm)`
 
-Restore the backed-up version to `node_modules/`.
+Restore the backed-up version to `node_modules/`, then delete the backup.
 
 ```typescript
 async function restoreBackup(

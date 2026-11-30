@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- Backups of the originally installed package now survive retries and reinstalls (#81).
+  - `knarr restore`, which the postinstall hook runs, backs up a copy your package manager just installed before it puts the Knarr copy back. `knarr remove` then restores the version from your latest install, not the one from link time.
+  - A link retried after a failed one keeps the first backup instead of replacing it with the partial copy. `backupExisting()` keeps a backup that already exists.
+  - `knarr remove` deletes the backup only after the link is gone, so retrying a remove that failed partway restores the original again instead of deleting it.
+  - `knarr reset` refuses to run when `.knarr/state.json` is unreadable, and keeps `.knarr/` and its backups when a package can't be removed. Both cases exit 1. It used to delete every backup and exit 0.
+
 ## 1.0.0-canary.1
 
 Second 1.0 release candidate, published under the `canary` dist-tag. `knarr push` now exits 1 when a consumer fails to update.

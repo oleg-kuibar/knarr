@@ -509,7 +509,9 @@ What it does:
 2. Deletes the `.knarr/` directory
 3. Removes the `postinstall` hook from `package.json`
 
-JSON output: `{ reset, removed, elapsed }`. `reset` is `false` and `removed` is `0` when the project has no `.knarr/` directory, and likewise when the confirmation is declined.
+If any package can't be removed, `reset` stops before step 2, keeps `.knarr/` and its backups so you can run it again, and exits 1. It also exits 1 without changing anything when `.knarr/state.json` is unreadable, because it can't tell which packages are linked.
+
+JSON output: `{ reset, removed, elapsed }`. `reset` is `false` and `removed` is `0` when the project has no `.knarr/` directory, and likewise when the confirmation is declined. `reset` is also `false` when it stops on an error.
 
 ---
 

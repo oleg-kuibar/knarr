@@ -1,7 +1,7 @@
 import { defineCommand } from "citty";
 import { resolve, basename } from "node:path";
 import { consola } from "../utils/console.js";
-import { removeInjected, restoreBackup } from "../core/injector.js";
+import { copyBackupIntoPlace, removeInjected } from "../core/injector.js";
 import { getLink, removeLink, readConsumerState } from "../core/tracker.js";
 import { unregisterConsumer, warnOnCorruptRegistry } from "../core/tracker.js";
 import { detectBundler } from "../utils/bundler-detect.js";
@@ -11,6 +11,8 @@ import { suppressHumanOutput, output } from "../utils/output.js";
 import { errorWithSuggestion } from "../utils/errors.js";
 import { isDryRun, verbose } from "../utils/logger.js";
 import { printDryRunReport } from "../utils/dry-run.js";
+import { removeDir } from "../utils/fs.js";
+import { getConsumerBackupPath } from "../utils/paths.js";
 
 export interface RemoveOutput {
   removed: string[];
@@ -146,7 +148,7 @@ export async function removeSinglePackage(
   let restored = false;
   if (link.backupExists) {
     try {
-      restored = await restoreBackup(
+      restored = await copyBackupIntoPlace(
         consumerPath,
         packageName,
         link.packageManager,
@@ -189,6 +191,7 @@ export async function removeSinglePackage(
 
   // Update state (removeLink deletes entry before we check remaining links)
   await removeLink(consumerPath, packageName);
+  if (restored) await removeDir(getConsumerBackupPath(consumerPath, packageName));
   await unregisterConsumer(packageName, consumerPath).catch(warnOnCorruptRegistry);
 
   // Remove Vite plugin if this was the last linked package
