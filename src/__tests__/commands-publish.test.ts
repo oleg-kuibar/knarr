@@ -3,6 +3,8 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import publishCommand from "../commands/publish.js";
 import pushCommand from "../commands/push.js";
+import devCommand from "../commands/dev.js";
+import { parseArgs } from "citty";
 import { exists } from "../utils/fs.js";
 import { listHistory } from "../core/history.js";
 import { createSandbox, destroySandbox, linkLib, runCli, writeJson, type Sandbox } from "./helpers/cli.js";
@@ -193,5 +195,18 @@ describe("negatable flags", () => {
     await runCli(pushCommand, ["--no-scripts"], { cwd: sb.lib });
     expect(await exists(join(storePackage("test-lib"), "dist", "index.js"))).toBe(true);
     expect(await exists(join(storePackage("test-lib"), "dist", "from-hook.txt"))).toBe(false);
+  });
+});
+
+describe("--notify", () => {
+  it.each([
+    ["push", pushCommand],
+    ["dev", devCommand],
+  ])("is unset on %s without the flag, so package.json#knarr.notify applies", (_name, command) => {
+    const args = command.args;
+    if (!args || typeof args === "function" || args instanceof Promise) throw new Error("expected static args");
+    expect(parseArgs([], args)["notify"]).toBeUndefined();
+    expect(parseArgs(["--notify"], args)["notify"]).toBe(true);
+    expect(parseArgs(["--no-notify"], args)["notify"]).toBe(false);
   });
 });

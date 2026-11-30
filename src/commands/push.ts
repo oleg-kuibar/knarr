@@ -62,7 +62,6 @@ export default defineCommand({
     notify: {
       type: "boolean",
       description: "Ring terminal bell on push completion (watch mode)",
-      default: false,
     },
     cascade: {
       type: "boolean",
