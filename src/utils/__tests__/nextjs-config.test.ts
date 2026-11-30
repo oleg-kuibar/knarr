@@ -4,8 +4,73 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
   addToTranspilePackages,
+  hasTranspilePackage,
   removeFromTranspilePackages,
 } from "../nextjs-config.js";
+
+describe("next.config rewriting edge cases", () => {
+  let tempDir: string;
+  const configPath = () => join(tempDir, "next.config.js");
+
+  beforeEach(async () => {
+    tempDir = await mkdtemp(join(tmpdir(), "KNARR-next-edge-"));
+  });
+
+  afterEach(async () => {
+    await rm(tempDir, { recursive: true, force: true });
+  });
+
+  it("reports whether a package is in transpilePackages", async () => {
+    await writeFile(configPath(), "module.exports = {\n  transpilePackages: [\n    'a',\n    \"my-lib\",\n  ],\n};\n");
+    expect(await hasTranspilePackage(configPath(), "my-lib")).toEqual({ configured: true });
+    expect(await hasTranspilePackage(configPath(), "other")).toEqual({ configured: false });
+    await writeFile(configPath(), "module.exports = {};\n");
+    expect(await hasTranspilePackage(configPath(), "my-lib")).toEqual({ configured: false });
+    expect(await hasTranspilePackage(join(tempDir, "missing.js"), "my-lib")).toEqual({
+      configured: false,
+      error: "could not read config file",
+    });
+  });
+
+  it("adds to a named config object", async () => {
+    await writeFile(configPath(), "const nextConfig = {\n  reactStrictMode: true,\n};\nexport default nextConfig;\n");
+    expect(await addToTranspilePackages(configPath(), "my-lib")).toEqual({ modified: true });
+    expect(await readFile(configPath(), "utf-8")).toBe(
+      "const nextConfig = {\n  transpilePackages: ['my-lib'],\n  reactStrictMode: true,\n};\nexport default nextConfig;\n",
+    );
+  });
+
+  it("switches to one entry per line past three packages", async () => {
+    await writeFile(configPath(), "module.exports = {\n    transpilePackages: ['a', 'b', 'c'],\n};\n");
+    await addToTranspilePackages(configPath(), "d");
+    expect(await readFile(configPath(), "utf-8")).toBe(
+      "module.exports = {\n    transpilePackages: [\n        'a',\n        'b',\n        'c',\n        'd',\n    ],\n};\n",
+    );
+  });
+
+  it("refuses wrapped, chained, dynamic and unrecognized configs without writing", async () => {
+    const cases: [string, string][] = [
+      ["const withMDX = require('@next/mdx')();\nmodule.exports = withMDX({ reactStrictMode: true });\n", "config too complex (wrapper function pattern)"],
+      ["module.exports = withA(withB(config));\n", "config too complex (chained wrapper functions)"],
+      ["export default function config() { return {}; }\n", "config too complex (dynamic export (function))"],
+      ["module.exports = require('./base');\n", "unrecognized config pattern"],
+    ];
+    for (const [content, error] of cases) {
+      await writeFile(configPath(), content);
+      expect(await addToTranspilePackages(configPath(), "my-lib")).toEqual({ modified: false, error });
+      expect(await readFile(configPath(), "utf-8")).toBe(content);
+    }
+  });
+
+  it("leaves configs without the package untouched on remove", async () => {
+    const content = "module.exports = { transpilePackages: ['a'] };\n";
+    await writeFile(configPath(), content);
+    expect(await removeFromTranspilePackages(configPath(), "my-lib")).toEqual({ modified: false });
+    await writeFile(configPath(), "module.exports = {};\n");
+    expect(await removeFromTranspilePackages(configPath(), "my-lib")).toEqual({ modified: false });
+    expect(await readFile(configPath(), "utf-8")).toBe("module.exports = {};\n");
+  });
+});
 
 describe("addToTranspilePackages", () => {
   let tempDir: string;
