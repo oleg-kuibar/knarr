@@ -81,7 +81,8 @@ export function isLinkEntry(value: unknown): value is LinkEntry {
     typeof v.backupExists === "boolean" &&
     typeof v.packageManager === "string" &&
     ["npm", "pnpm", "yarn", "bun"].includes(v.packageManager) &&
-    (v.buildId === undefined || typeof v.buildId === "string")
+    (v.buildId === undefined || typeof v.buildId === "string") &&
+    (v.manifestHash === undefined || typeof v.manifestHash === "string")
   );
 }
 

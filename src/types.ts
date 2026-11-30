@@ -28,6 +28,7 @@ export interface LinkEntry {
   packageManager: PackageManager;
   /** 8-char hex ID. Missing in pre-buildId state files. */
   buildId?: string;
+  manifestHash?: string;
 }
 
 declare const nullPrototype: unique symbol;

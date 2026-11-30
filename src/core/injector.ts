@@ -16,6 +16,8 @@ import {
   resolvesInside,
 } from "../utils/fs.js";
 import { createBinLinks, removeBinLinks } from "../utils/bin-linker.js";
+import { sha256Hex } from "../utils/hash.js";
+import { listStoreEntries } from "./store.js";
 import { isDryRun, verbose } from "../utils/logger.js";
 import { recordMutation } from "../utils/dry-run.js";
 import { inspectProjectPackageManager } from "../utils/package-manager.js";
@@ -113,38 +115,103 @@ async function detachOutsideLink(
 }
 
 /**
- * Back up the existing installed version of a package before overwriting.
- * Keeps a backup that already exists, so a retried link never replaces the original with a partial copy.
+ * SHA-256 of the `package.json` that injecting this store entry puts into `node_modules`.
+ * Record it on the link entry so a later reinstall by the package manager can be told
+ * apart from the copy Knarr injected.
+ */
+export async function storeManifestHash(storeEntry: StoreEntry): Promise<string> {
+  return sha256Hex(await readFile(join(storeEntry.packageDir, "package.json")));
+}
+
+async function storeManifestHashesFor(packageName: string): Promise<string[]> {
+  const entries = (await listStoreEntries()).filter((entry) => entry.name === packageName);
+  return Promise.all(entries.map(storeManifestHash));
+}
+
+async function installedIsKnarrCopy(
+  installedDir: string,
+  injectedManifestHashes: readonly (string | undefined)[]
+): Promise<boolean> {
+  const installedManifest = await readFileIfExists(join(installedDir, "package.json"));
+  if (!installedManifest) return true;
+  const installedHash = sha256Hex(installedManifest);
+  return injectedManifestHashes.some((hash) => hash === installedHash);
+}
+
+/**
+ * Whether the package installed for a link is still a copy Knarr injected.
+ * `false` means the package manager reinstalled it since the link was made, so that
+ * directory holds the user's own package and callers must not overwrite it.
+ *
+ * A manifest matching any build in the store counts, not just the linked one, because
+ * a publish without a push and a half-finished push both leave an older or newer build
+ * in place. A link entry without `manifestHash` predates the field, and `remove` restores
+ * its backup as it always did, so that answers `true`.
+ */
+export async function linkedTargetIsKnarrCopy(
+  consumerPath: string,
+  packageName: string,
+  link: { packageManager: PackageManager; version?: string; manifestHash?: string }
+): Promise<boolean> {
+  if (!link.manifestHash) return true;
+  const installedDir = await resolveInjectionTarget(
+    consumerPath,
+    packageName,
+    link.packageManager,
+    link.version,
+    { warnOnFallback: false }
+  );
+  return installedIsKnarrCopy(installedDir, [
+    link.manifestHash,
+    ...(await storeManifestHashesFor(packageName)),
+  ]);
+}
+
+/**
+ * Back up the installed version of a package before overwriting it.
+ * An existing backup is kept when the installed copy is one Knarr injected, so a retried
+ * link never replaces the original with a partial copy, and replaced otherwise, so an
+ * orphan backup from an abandoned link never outranks what is installed now.
+ * Pass `injectedManifestHash` from `storeManifestHash()` for the build about to be injected.
  */
 export async function backupExisting(
   consumerPath: string,
   packageName: string,
-  pm: PackageManager
+  pm: PackageManager,
+  injectedManifestHash?: string
 ): Promise<boolean> {
   const backupDir = getConsumerBackupPath(consumerPath, packageName);
-  if (await exists(backupDir)) return true;
   const installedDir = await resolveInjectionTarget(consumerPath, packageName, pm, undefined, {
     // inject() resolves the same target right after and owns the fallback warning.
     warnOnFallback: false,
   });
-  if (!(await exists(installedDir))) return false;
-  await writeBackup(consumerPath, installedDir, backupDir);
+  await recoverInterruptedBackup(backupDir);
+  if (!(await exists(installedDir))) return exists(backupDir);
+  if (await exists(backupDir)) {
+    const knarrHashes = [injectedManifestHash, ...(await storeManifestHashesFor(packageName))];
+    if (await installedIsKnarrCopy(installedDir, knarrHashes)) return true;
+  }
+  await writeBackup(installedDir, backupDir);
   return true;
 }
 
+/**
+ * Back up a package the user's package manager reinstalled over a Knarr link, so that
+ * `remove` restores that install rather than an older one. A no-op while the installed
+ * copy is still one Knarr injected.
+ */
 export async function refreshBackupFromInstall(
   consumerPath: string,
   storeEntry: StoreEntry,
-  pm: PackageManager
+  pm: PackageManager,
+  linkManifestHash: string | undefined
 ): Promise<boolean> {
   const installedDir = await resolveInjectionTarget(consumerPath, storeEntry.name, pm, storeEntry.version, {
     warnOnFallback: false,
   });
-  const installedManifest = await readFileIfExists(join(installedDir, "package.json"));
-  if (!installedManifest) return false;
-  const storeManifest = await readFile(join(storeEntry.packageDir, "package.json"));
-  if (installedManifest.equals(storeManifest)) return false;
-  await writeBackup(consumerPath, installedDir, getConsumerBackupPath(consumerPath, storeEntry.name));
+  const knarrHashes = [linkManifestHash, ...(await storeManifestHashesFor(storeEntry.name))];
+  if (await installedIsKnarrCopy(installedDir, knarrHashes)) return false;
+  await writeBackup(installedDir, getConsumerBackupPath(consumerPath, storeEntry.name));
   verbose(`[restore] Backed up the freshly installed ${storeEntry.name}`);
   return true;
 }
@@ -158,13 +225,46 @@ async function readFileIfExists(path: string): Promise<Buffer | null> {
   }
 }
 
-async function writeBackup(consumerPath: string, installedDir: string, backupDir: string): Promise<void> {
-  const stagingDir = join(consumerPath, ".knarr", "backup-staging", basename(backupDir));
-  await removeDir(stagingDir);
-  await copyDir(installedDir, stagingDir);
+export async function discardBackup(consumerPath: string, packageName: string): Promise<void> {
+  const backupDir = getConsumerBackupPath(consumerPath, packageName);
   await removeDir(backupDir);
+  await removeDir(interruptedBackupPath(backupDir));
+}
+
+function interruptedBackupPath(backupDir: string): string {
+  return join(dirname(backupDir), `.previous-${basename(backupDir)}`);
+}
+
+async function recoverInterruptedBackup(backupDir: string): Promise<void> {
+  const previousDir = interruptedBackupPath(backupDir);
+  if (await exists(backupDir)) return;
+  if (!(await exists(previousDir))) return;
+  verbose(`[backup] Restoring the backup left at ${previousDir} by an interrupted run`);
+  await moveDir(previousDir, backupDir);
+}
+
+async function writeBackup(installedDir: string, backupDir: string): Promise<void> {
+  await recoverInterruptedBackup(backupDir);
+  const stagingDir = join(dirname(backupDir), `.staging-${basename(backupDir)}`);
+  const previousDir = interruptedBackupPath(backupDir);
+  await removeDir(stagingDir);
   await ensureDir(dirname(backupDir));
-  await moveDir(stagingDir, backupDir);
+  await copyDir(installedDir, stagingDir);
+
+  const hadBackup = await exists(backupDir);
+  if (hadBackup) await moveDir(backupDir, previousDir);
+  try {
+    await moveDir(stagingDir, backupDir);
+  } catch (err) {
+    await removeDir(stagingDir);
+    throw new Error(
+      hadBackup
+        ? `Failed to replace the backup at ${backupDir}. The package it held is at ${previousDir}, and Knarr puts it back on the next run.`
+        : `Failed to write the backup at ${backupDir}.`,
+      { cause: err }
+    );
+  }
+  await removeDir(previousDir);
 }
 
 /**
@@ -177,7 +277,7 @@ export async function restoreBackup(
   version?: string
 ): Promise<boolean> {
   if (!(await copyBackupIntoPlace(consumerPath, packageName, pm, version))) return false;
-  await removeDir(getConsumerBackupPath(consumerPath, packageName));
+  await discardBackup(consumerPath, packageName);
   return true;
 }
 
@@ -188,6 +288,7 @@ export async function copyBackupIntoPlace(
   version?: string
 ): Promise<boolean> {
   const backupDir = getConsumerBackupPath(consumerPath, packageName);
+  await recoverInterruptedBackup(backupDir);
   if (!(await exists(backupDir))) return false;
 
   const targetDir = await resolveInjectionTarget(consumerPath, packageName, pm, version);

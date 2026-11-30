@@ -295,6 +295,8 @@ Flags:
 
 Removes injected files from `node_modules/` and cleans up `.bin/` entries. Restores the backup (original npm-installed version) if one exists. Also removes the package from `transpilePackages` in next.config and cleans up tracking state. If this was the last Knarr-linked package, removes the Knarr Vite plugin from your Vite config.
 
+If your package manager reinstalled the package after you linked it, such as through `npm install my-lib@1.2.3`, that install is newer than the backup. `remove` then leaves the installed copy alone and deletes the stale backup instead of restoring it.
+
 JSON output: `{ removed, failed, elapsed }`. `removed` and `failed` are arrays of package names, the same for one package, `--all`, nothing to remove, and a declined confirmation. A removal that fails reports the package in `failed` and exits 1, with or without `--all`.
 
 ---

@@ -79,16 +79,29 @@ if (entry) {
 }
 ```
 
-### `backupExisting(consumerPath, packageName, pm)`
+### `backupExisting(consumerPath, packageName, pm, injectedManifestHash?)`
 
-Back up the current npm-installed version before overwriting. If a backup for the package already exists, it is kept and the call returns `true`, so a retried link never replaces the original with a partial copy.
+Back up the currently installed version before overwriting it.
+
+When a backup already exists, what is installed decides whether to keep it. The installed `package.json` is compared with `injectedManifestHash` (from `storeManifestHash()`, for the build you are about to inject) and with the manifest of every build of the package in the store. On a match the installed copy is one Knarr injected, so the existing backup is kept and a retried link never replaces the original with a partial copy. Otherwise the package manager installed something since, and that install replaces the backup, so an orphan backup from an abandoned link never outranks what is installed now.
+
+A backup left aside by a replacement that was interrupted partway is moved back into place first, so a failed call never costs you the backup.
 
 ```typescript
 async function backupExisting(
   consumerPath: string,
   packageName: string,
-  pm: PackageManager
+  pm: PackageManager,
+  injectedManifestHash?: string
 ): Promise<boolean>  // true if a backup exists afterwards
+```
+
+### `storeManifestHash(storeEntry)`
+
+The sha256 of the `package.json` that injecting `storeEntry` writes into `node_modules`. Record it on a `LinkEntry` as `manifestHash` so a later reinstall by the package manager can be told apart from the copy Knarr injected.
+
+```typescript
+async function storeManifestHash(storeEntry: StoreEntry): Promise<string>
 ```
 
 ### `restoreBackup(consumerPath, packageName, pm)`
@@ -592,6 +605,7 @@ interface LinkEntry {
   backupExists: boolean;
   packageManager: PackageManager;
   buildId?: string;          // 8-char hex ID; missing in pre-buildId state files
+  manifestHash?: string;     // sha256 of the injected package.json; missing in pre-1.0.0 state files
 }
 
 // Null-prototype map: keys like "constructor" or "__proto__" are plain data.

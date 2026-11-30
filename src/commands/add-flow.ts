@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 import { consola } from "../utils/console.js";
 import { findStoreEntry, getStoreEntry } from "../core/store.js";
 import { publish, type PublishResult } from "../core/publisher.js";
-import { inject, backupExisting, checkMissingDeps, isDeclaredConsumerDependency } from "../core/injector.js";
+import { inject, backupExisting, checkMissingDeps, isDeclaredConsumerDependency, refreshBackupFromInstall, storeManifestHash } from "../core/injector.js";
 import { addLink, registerConsumer, getLink, warnOnCorruptRegistry } from "../core/tracker.js";
 import { exists } from "../utils/fs.js";
 import { inspectProjectPackageManager } from "../utils/package-manager.js";
@@ -151,9 +151,11 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
     }
   }
 
+  const injectedManifestHash = await storeManifestHash(entry);
   const hasBackup = existingLink
-    ? existingLink.backupExists
-    : await backupExisting(consumerPath, packageName, pm);
+    ? (await refreshBackupFromInstall(consumerPath, entry, pm, existingLink.manifestHash)) ||
+      existingLink.backupExists
+    : await backupExisting(consumerPath, packageName, pm, injectedManifestHash);
   if (!existingLink && hasBackup) {
     consola.info(`Backed up existing ${packageName} installation`);
   }
@@ -184,6 +186,7 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
     backupExists: hasBackup,
     packageManager: pm,
     buildId: entry.meta.buildId ?? "",
+    manifestHash: injectedManifestHash,
   };
   await addLink(consumerPath, packageName, linkEntry);
   await registerConsumer(packageName, consumerPath).catch(warnOnCorruptRegistry);

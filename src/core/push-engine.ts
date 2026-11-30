@@ -2,7 +2,7 @@ import { join } from "node:path";
 import pLimit from "../utils/concurrency.js";
 import { publish } from "./publisher.js";
 import { getStoreEntry } from "./store.js";
-import { inject } from "./injector.js";
+import { inject, refreshBackupFromInstall, storeManifestHash } from "./injector.js";
 import { addLink, getConsumers, getLink } from "./tracker.js";
 import { detectBuildCommand } from "../utils/build-detect.js";
 import { inspectProjectPackageManager } from "../utils/package-manager.js";
@@ -246,6 +246,12 @@ export async function pushStoreEntry(
           const packageManager = projectPackageManager.resolve(
             link.packageManager
           ).packageManager;
+          const backedUp = await refreshBackupFromInstall(
+            consumerPath,
+            entry,
+            packageManager,
+            link.manifestHash
+          );
           const injectResult = await inject(
             entry,
             consumerPath,
@@ -258,12 +264,14 @@ export async function pushStoreEntry(
           // skipped as unchanged), the user expects a refresh after `knarr push`.
           await addLink(consumerPath, entry.name, {
             ...link,
+            backupExists: link.backupExists || backedUp,
             // A push may carry a new version (the library bumped it); record what's installed now.
             version: entry.version,
             contentHash: entry.meta.contentHash,
             linkedAt: new Date().toISOString(),
             buildId: entry.meta.buildId ?? "",
             packageManager,
+            manifestHash: await storeManifestHash(entry),
           });
 
           return {

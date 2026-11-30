@@ -15,13 +15,14 @@
   - `knarr update` when a package is missing from the store or fails to update.
 - `knarr publish` runs `postpack` and `postknarr` when the content is unchanged and when the publish fails after `prepack`, for example on a private package without `--private`. It skipped them after `preknarr` and `prepack` had already run, so a prepack/postpack pair that edits `package.json` (clean-package, for example) left the source manifest stripped. (#77)
 - Backups of the originally installed package now track what is installed, so `knarr remove` restores the copy your package manager last put there and never a Knarr build (#81).
-  - Each link records the sha256 of the `package.json` Knarr injected (`manifestHash` in `.knarr/state.json`). Comparing it with what is installed tells a Knarr copy apart from a fresh install.
+  - Every link records the sha256 of the `package.json` Knarr injected (`manifestHash` in `.knarr/state.json`). Comparing it, and the manifest of every build of the package in your store, with what is installed tells a Knarr copy apart from a fresh install.
   - `knarr remove` now checks what is installed. When your package manager reinstalled the package since you linked it, for instance through `npm install my-lib@1.2.3`, which skips the root `postinstall` hook, `remove` keeps that install and drops the older backup instead of restoring over it.
-  - `knarr restore`, which the postinstall hook runs on every install, backs up a fresh install before re-injecting, and leaves the backup alone when what is installed is still a Knarr copy. It used to back up the Knarr copy itself whenever the store had moved on, which a `knarr publish` without a push is enough to cause.
-  - A link retried after a failed one keeps the first backup, and an orphan backup left by an abandoned link is replaced by what is installed now.
-  - Replacing a backup now renames the old one aside, moves the new one in, and only then deletes it, rolling back if the move fails. A failed replacement used to leave the link claiming a backup that was gone, so the next `knarr remove` deleted the package. It also no longer leaves an empty `.knarr/backup-staging/` directory behind.
+  - `knarr restore`, `knarr push`, `knarr update` and re-linking an already-linked package all back up such a reinstall before they overwrite it. `knarr restore` used to back up the Knarr copy itself whenever your store had moved on, which a `knarr publish` without a push is enough to cause, and the other three never refreshed the backup at all.
+  - A link retried after a failed one keeps the first backup, and an orphan backup left behind by an abandoned link is replaced by what is installed now.
+  - Replacing a backup now moves the old one aside, puts the new one in place, and only then deletes it. A run interrupted in between leaves the package in `.knarr/backups/.previous-<name>`, and the next `knarr restore` or `knarr remove` puts it back. A failed replacement used to leave the link claiming a backup that was gone, so the next `knarr remove` deleted the package. It also no longer leaves an empty `.knarr/backup-staging/` directory behind.
   - `knarr remove` deletes the backup only after the link is gone, so retrying a remove that failed partway restores the original again instead of deleting it.
   - `knarr reset` refuses to run when `.knarr/state.json` is unreadable, and keeps `.knarr/` and its backups when a package can't be removed. Both cases exit 1. It used to delete every backup and exit 0.
+  - Knarr still can't tell a reinstall apart from its own copy when the registry's `package.json` is byte-for-byte identical to the one Knarr injected.
 
 ## 1.0.0-canary.1
 

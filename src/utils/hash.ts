@@ -9,6 +9,10 @@ import { normalizePath } from "./paths.js";
 /** Concurrency limit for parallel file reads in computeContentHash */
 const limit = pLimit(Math.max(availableParallelism(), 8));
 
+export function sha256Hex(data: Buffer): string {
+  return createHash("sha256").update(data).digest("hex");
+}
+
 /**
  * Compute a SHA-256 content hash for a list of files.
  * The hash is deterministic: sorted by relative path, each entry is `path\0content`.
