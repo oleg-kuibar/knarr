@@ -12,6 +12,8 @@ These change `--json` output, so scripts that parse it need updating. Each comma
 - Push summaries (`push`, `dev`, `rollback`) always include `skippedReason`, and each `consumerResults` entry always includes `reason` and `error`, as `null` when they don't apply. `knarr doctor --json` always includes `unfixableReason` on each check, `null` when the check can be repaired. API: `doPush()` returns these as `null` instead of leaving them out.
 - `knarr push --all --json` prints one aggregate document, `{ packages, pushed, failed, skipped, elapsed, summaries }`, instead of one pretty summary per package. The per-package summaries are in `summaries`.
 - `knarr push --watch --json` and `knarr dev --json` print each push summary as one compact line, so their stdout is NDJSON. It used to be a stream of pretty-printed documents, which no JSON parser accepts as a whole. With `--all`, each package's push is its own line, and no aggregate document is printed, so every line is a push summary.
+- Removed internal helpers from the `knarr` API before 1.0: `ringBell`, `Timer`, `isNodeError`, `normalizePath`, `recordMutation`, `printDryRunReport`, `resetMutations`, `isComplexConfig`, `killActiveBuild`, `WatchOrchestrator`, and the types `MutationType` and `DryRunMutation`. They were plumbing for the CLI, not part of Knarr's job, so 1.0 doesn't freeze them. Use `knarr dev --all` for cascading workspace watch.
+- `doPush()` is documented as resolving with a `PushSummary`, and `PushSummary`, `PushConsumerResult` and `PushAllOptions` are now exported, so code can name the types that `doPush()` and `doPushAll()` already use.
 
 ### Fixes
 
