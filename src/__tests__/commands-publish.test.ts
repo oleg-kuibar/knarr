@@ -46,7 +46,7 @@ async function makeWorkspace(packages: Record<string, object>): Promise<string> 
 describe("knarr publish", () => {
   it("publishes the package in the given directory to the store", async () => {
     const run = await runCli(publishCommand, [sb.lib], { cwd: sb.consumer });
-    expect(run.exitCode).toBeNull();
+    expect(run.exitCode).toBeUndefined();
     expect(run.json).toMatchObject({ name: "test-lib", version: "1.0.0", skipped: false });
     expect(run.json.elapsed).toEqual(expect.any(Number));
     expect(await exists(join(storePackage("test-lib"), "dist", "index.js"))).toBe(true);
@@ -61,7 +61,7 @@ describe("knarr publish", () => {
   it("prints pre-flight warnings before publishing", async () => {
     await writeJson(join(sb.lib, "package.json"), { name: "test-lib", version: "1.0.0", main: "dist/missing.js" });
     const run = await runCli(publishCommand, [], { cwd: sb.lib, flags: [] });
-    expect(run.exitCode).toBeNull();
+    expect(run.exitCode).toBeUndefined();
     expect(run.stderr).toContain("[MISSING_PATH]");
     expect(run.stderr).toContain("[EMPTY_FILES]");
   });
@@ -76,7 +76,7 @@ describe("knarr publish", () => {
   it("skips pre-flight checks with --no-check", async () => {
     await writeJson(join(sb.lib, "package.json"), { name: "test-lib", version: "1.0.0", main: "dist/missing.js" });
     const run = await runCli(publishCommand, ["--no-check"], { cwd: sb.lib, flags: [] });
-    expect(run.exitCode).toBeNull();
+    expect(run.exitCode).toBeUndefined();
     expect(run.stderr).not.toContain("[MISSING_PATH]");
   });
 
@@ -89,7 +89,7 @@ describe("knarr publish", () => {
     expect(await exists(storePackage("test-lib"))).toBe(false);
 
     const allowed = await runCli(publishCommand, ["--private"], { cwd: sb.lib });
-    expect(allowed.exitCode).toBeNull();
+    expect(allowed.exitCode).toBeUndefined();
     expect(allowed.json.skipped).toBe(false);
     expect(await exists(storePackage("test-lib"))).toBe(true);
   });

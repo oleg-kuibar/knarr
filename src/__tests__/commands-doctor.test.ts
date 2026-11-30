@@ -32,7 +32,7 @@ const consumerPkg = () => join(sb.consumer, "package.json");
 
 async function doctor(args: string[] = [], flags: string[] = ["--json"]) {
   const run = await runCli(doctorCommand, args, { cwd: sb.consumer, flags });
-  expect(run.exitCode).toBeNull();
+  expect(run.exitCode).toBeUndefined();
   const checks: Check[] = run.json.results;
   const find = (name: string) => {
     const found = checks.find((c) => c.name === name);

@@ -32,7 +32,7 @@ async function setPublishedAt(entryDir: string, msAgo: number): Promise<void> {
 describe("knarr list", () => {
   it("reports no packages in an unlinked project", async () => {
     const run = await runCli(listCommand, [], { cwd: sb.consumer });
-    expect(run.exitCode).toBeNull();
+    expect(run.exitCode).toBeUndefined();
     expect(run.json).toEqual({ packages: [] });
   });
 

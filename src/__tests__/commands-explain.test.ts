@@ -20,7 +20,7 @@ const registryPath = () => join(sb.home, "consumers.json");
 
 async function explain(pkg?: string) {
   const run = await runCli(explainCommand, pkg ? [pkg] : [], { cwd: sb.consumer });
-  expect(run.exitCode).toBeNull();
+  expect(run.exitCode).toBeUndefined();
   return run.json;
 }
 

@@ -6,7 +6,6 @@ import resetCommand from "../commands/reset.js";
 import addCommand from "../commands/add.js";
 import useCommand from "../commands/use.js";
 import { publish } from "../core/publisher.js";
-import { consola } from "../utils/console.js";
 import { exists } from "../utils/fs.js";
 import { createSandbox, destroySandbox, linkLib, readJson, runCli, writeJson, type Sandbox } from "./helpers/cli.js";
 
@@ -36,7 +35,7 @@ async function linkSecondLib(): Promise<void> {
   await writeJson(join(other, "package.json"), { name: "other-lib", version: "2.0.0", main: "dist/index.js", files: ["dist"] });
   await writeFile(join(other, "dist", "index.js"), "module.exports = 2;");
   const run = await runCli(useCommand, [other, "--skip-build", "--yes"], { cwd: sb.consumer });
-  expect(run.exitCode).toBeNull();
+  expect(run.exitCode).toBeUndefined();
 }
 
 describe("knarr use and add", () => {
@@ -50,7 +49,7 @@ describe("knarr use and add", () => {
   it("add links a package that is already in the store", async () => {
     await publish(sb.lib);
     const run = await runCli(addCommand, ["test-lib"], { cwd: sb.consumer });
-    expect(run.exitCode).toBeNull();
+    expect(run.exitCode).toBeUndefined();
     expect(run.json).toMatchObject({ package: "test-lib", version: "1.0.0" });
     expect(await exists(join(installed(), "dist", "index.js"))).toBe(true);
   });
@@ -71,7 +70,7 @@ describe("knarr remove", () => {
 
   it("skips a package that is not linked with --force", async () => {
     const run = await runCli(removeCommand, ["nope", "--force"], { cwd: sb.consumer });
-    expect(run.exitCode).toBeNull();
+    expect(run.exitCode).toBeUndefined();
     expect(run.json).toEqual({ removed: 0 });
   });
 
@@ -152,17 +151,15 @@ describe("knarr remove", () => {
 
   it("keeps everything when the user declines --all", async () => {
     await linkLib(sb);
-    vi.spyOn(consola, "prompt").mockResolvedValue(false as never);
-    const run = await runCli(removeCommand, ["--all"], { cwd: sb.consumer, flags: [] });
-    expect(run.exitCode).toBeNull();
+    const run = await runCli(removeCommand, ["--all"], { cwd: sb.consumer, flags: [], answers: [false] });
+    expect(run.exitCode).toBeUndefined();
     expect(run.stdout).toContain("Cancelled");
     expect(await exists(installed())).toBe(true);
   });
 
   it("removes packages after the user confirms --all", async () => {
     await linkLib(sb);
-    vi.spyOn(consola, "prompt").mockResolvedValue(true as never);
-    const run = await runCli(removeCommand, ["--all"], { cwd: sb.consumer, flags: [] });
+    const run = await runCli(removeCommand, ["--all"], { cwd: sb.consumer, flags: [], answers: [true] });
     expect(run.stdout).toContain("Removed 1 Knarr link(s)");
     expect(await exists(installed())).toBe(false);
   });
@@ -251,9 +248,8 @@ describe("knarr reset", () => {
 
   it("keeps everything when the user declines", async () => {
     await linkLib(sb);
-    const prompt = vi.spyOn(consola, "prompt").mockResolvedValue(false as never);
-    const run = await runCli(resetCommand, [], { cwd: sb.consumer, flags: [] });
-    expect(prompt.mock.calls[0]?.[0]).toContain("remove 1 linked package(s)");
+    const run = await runCli(resetCommand, [], { cwd: sb.consumer, flags: [], answers: [false] });
+    expect(run.prompts[0]).toContain("remove 1 linked package(s)");
     expect(run.stdout).toContain("Cancelled");
     expect(await exists(statePath())).toBe(true);
     expect(await exists(installed())).toBe(true);

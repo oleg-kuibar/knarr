@@ -18,7 +18,7 @@ import {
   runIn,
   writeConsumer,
   writeLibrary,
-} from "./helpers/command-run.js";
+} from "./helpers/cli.js";
 
 let knarrHome: string;
 let lib: string;
@@ -94,10 +94,10 @@ describe("clean", () => {
     await mkdir(orphan, { recursive: true });
     await writeFile(join(orphan, "leftover.js"), "x".repeat(100));
 
-    const run = await runCli(consumer, cleanCommand, ["--yes", "--json"]);
+    const run = await runCli(cleanCommand, ["--yes"], { cwd: consumer, flags: ["--json"] });
 
     expect(run.exitCode).toBeUndefined();
-    const result = run.json();
+    const result = run.json;
     expect(result).toMatchObject({
       removedConsumers: 1,
       removedPackages: 1,
@@ -118,7 +118,7 @@ describe("clean", () => {
     await publishLibrary("old-lib");
     await ageStoreEntry("old-lib");
 
-    const run = await runCli(consumer, cleanCommand, [], [false]);
+    const run = await runCli(cleanCommand, [], { cwd: consumer, flags: [], answers: [false] });
 
     expect(run.prompts).toEqual(["Remove 1 unreferenced store entry(ies)?"]);
     expect(run.stdout).toContain("Cancelled");
@@ -131,7 +131,7 @@ describe("clean", () => {
     const orphan = join(knarrHome, "store", `old-lib@1.0.0.tmp-1-${Date.now() - 10 * 60_000}`);
     await mkdir(orphan, { recursive: true });
 
-    const run = await runCli(consumer, cleanCommand, [], [true]);
+    const run = await runCli(cleanCommand, [], { cwd: consumer, flags: [], answers: [true] });
 
     expect(run.prompts).toEqual([
       "Remove 1 unreferenced store entry(ies) and 1 orphaned temp directory(ies)?",
@@ -149,7 +149,7 @@ describe("clean", () => {
     await mkdir(join(consumer, ".knarr"), { recursive: true });
     await writeFile(join(consumer, ".knarr", "state.json"), "{not json");
 
-    const run = await runCli(consumer, cleanCommand, ["--yes"]);
+    const run = await runCli(cleanCommand, ["--yes"], { cwd: consumer, flags: [] });
 
     expect(run.stderr).toContain("1 consumer(s) have corrupt state");
     expect(run.stdout).toContain("Store is clean");
@@ -160,9 +160,9 @@ describe("clean", () => {
     await publishLibrary("old-lib");
     await ageStoreEntry("old-lib");
 
-    const run = await runCli(consumer, cleanCommand, ["--yes", "--json", "--dry-run"]);
+    const run = await runCli(cleanCommand, ["--yes"], { cwd: consumer, flags: ["--json", "--dry-run"] });
 
-    const result = run.json();
+    const result = run.json;
     expect(result.removedEntries).toBe(1);
     expect(result.dryRun).toBe(true);
     expect(result.mutations.length).toBeGreaterThan(0);
@@ -185,10 +185,10 @@ describe("rollback", () => {
   it("restores the previous build and pushes it to linked consumers", async () => {
     const firstBuildId = await publishTwoBuilds();
 
-    const run = await runCli(lib, rollbackCommand, ["--yes", "--json"]);
+    const run = await runCli(rollbackCommand, ["--yes"], { cwd: lib, flags: ["--json"] });
 
     expect(run.exitCode).toBeUndefined();
-    expect(run.json()).toMatchObject({
+    expect(run.json).toMatchObject({
       rolledBack: true,
       buildId: firstBuildId,
       pushed: true,
@@ -201,16 +201,16 @@ describe("rollback", () => {
   it("restores a build chosen by --build-id", async () => {
     const firstBuildId = await publishTwoBuilds();
 
-    const run = await runCli(lib, rollbackCommand, ["--build-id", firstBuildId, "-y", "--json"]);
+    const run = await runCli(rollbackCommand, ["--build-id", firstBuildId, "-y"], { cwd: lib, flags: ["--json"] });
 
-    expect(run.json()).toMatchObject({ rolledBack: true, buildId: firstBuildId });
+    expect(run.json).toMatchObject({ rolledBack: true, buildId: firstBuildId });
     expect(await linkedContent()).toContain("one");
   });
 
   it("lists the available builds when --build-id is unknown and changes nothing", async () => {
     const firstBuildId = await publishTwoBuilds();
 
-    const run = await runCli(lib, rollbackCommand, ["--build-id", "deadbeef", "--yes"]);
+    const run = await runCli(rollbackCommand, ["--build-id", "deadbeef", "--yes"], { cwd: lib, flags: [] });
 
     expect(run.stderr).toContain("Build deadbeef not found in history");
     expect(run.stdout).toContain(firstBuildId);
@@ -220,10 +220,10 @@ describe("rollback", () => {
   it("keeps the current build when the user declines the prompt", async () => {
     const firstBuildId = await publishTwoBuilds();
 
-    const run = await runCli(lib, rollbackCommand, ["--json"], [false]);
+    const run = await runCli(rollbackCommand, [], { cwd: lib, flags: ["--json"], answers: [false] });
 
     expect(run.prompts[0]).toContain(`Restore build ${firstBuildId}`);
-    expect(run.json()).toMatchObject({ rolledBack: false, buildId: firstBuildId, pushed: false });
+    expect(run.json).toMatchObject({ rolledBack: false, buildId: firstBuildId, pushed: false });
     expect(await storeContent()).toContain("two");
     expect(await linkedContent()).toContain("two");
   });
@@ -231,9 +231,9 @@ describe("rollback", () => {
   it("previews under --dry-run without touching the store or consumers", async () => {
     await publishTwoBuilds();
 
-    const run = await runCli(lib, rollbackCommand, ["--yes", "--json", "--dry-run"]);
+    const run = await runCli(rollbackCommand, ["--yes"], { cwd: lib, flags: ["--json", "--dry-run"] });
 
-    expect(run.json().dryRun).toBe(true);
+    expect(run.json.dryRun).toBe(true);
     expect(await storeContent()).toContain("two");
     expect(await linkedContent()).toContain("two");
   });
@@ -241,9 +241,9 @@ describe("rollback", () => {
   it("reports that there is nothing to roll back to after a single publish", async () => {
     await publish(lib);
 
-    const run = await runCli(lib, rollbackCommand, ["--yes", "--json"]);
+    const run = await runCli(rollbackCommand, ["--yes"], { cwd: lib, flags: ["--json"] });
 
-    expect(run.json()).toEqual({
+    expect(run.json).toEqual({
       rolledBack: false,
       buildId: null,
       pushed: false,
@@ -255,7 +255,7 @@ describe("rollback", () => {
   it("exits 1 outside a package directory", async () => {
     const empty = await tempDir("no-package");
 
-    const run = await runCli(empty, rollbackCommand, ["--yes"]);
+    const run = await runCli(rollbackCommand, ["--yes"], { cwd: empty, flags: [] });
 
     expect(run.exitCode).toBe(1);
     expect(run.stderr).toContain("No package.json found");
@@ -264,7 +264,7 @@ describe("rollback", () => {
   it("exits 1 when package.json has no version", async () => {
     await writeFile(join(lib, "package.json"), JSON.stringify({ name: "test-lib" }));
 
-    const run = await runCli(lib, rollbackCommand, ["--yes"]);
+    const run = await runCli(rollbackCommand, ["--yes"], { cwd: lib, flags: [] });
 
     expect(run.exitCode).toBe(1);
     expect(run.stderr).toContain("missing name or version");
@@ -278,12 +278,12 @@ describe("update", () => {
     await writeLibrary(lib, { content: "two" });
     await publish(lib);
 
-    const first = await runCli(consumer, updateCommand, ["--json"]);
-    const second = await runCli(consumer, updateCommand, ["--json"]);
+    const first = await runCli(updateCommand, [], { cwd: consumer, flags: ["--json"] });
+    const second = await runCli(updateCommand, [], { cwd: consumer, flags: ["--json"] });
 
-    expect(first.json()).toMatchObject({ updated: 1, skipped: 0, missing: 0, failed: 0 });
+    expect(first.json).toMatchObject({ updated: 1, skipped: 0, missing: 0, failed: 0 });
     expect(await linkedContent()).toContain("two");
-    expect(second.json()).toMatchObject({ updated: 0, skipped: 1 });
+    expect(second.json).toMatchObject({ updated: 0, skipped: 1 });
   });
 
   it("updates only the named package", async () => {
@@ -295,9 +295,9 @@ describe("update", () => {
     await publish(lib);
     await publishLibrary("other-lib", "o2");
 
-    const run = await runCli(consumer, updateCommand, ["test-lib", "--json"]);
+    const run = await runCli(updateCommand, ["test-lib"], { cwd: consumer, flags: ["--json"] });
 
-    expect(run.json()).toMatchObject({ updated: 1, skipped: 0 });
+    expect(run.json).toMatchObject({ updated: 1, skipped: 0 });
     expect(await linkedContent()).toContain("two");
     expect(await linkedContent(consumer, "other-lib")).toContain("o1");
   });
@@ -307,7 +307,7 @@ describe("update", () => {
     await linkInto(consumer);
     await rm(storeDir("test-lib"), { recursive: true, force: true });
 
-    const run = await runCli(consumer, updateCommand, []);
+    const run = await runCli(updateCommand, [], { cwd: consumer, flags: [] });
 
     expect(run.stderr).toContain("Store entry missing for test-lib");
     expect(run.stdout).toContain("1 missing");
@@ -320,22 +320,22 @@ describe("update", () => {
     await publish(lib);
     await rm(join(storeDir("test-lib"), "package"), { recursive: true, force: true });
 
-    const run = await runCli(consumer, updateCommand, ["--json"]);
+    const run = await runCli(updateCommand, [], { cwd: consumer, flags: ["--json"] });
 
-    expect(run.json()).toMatchObject({ updated: 0, failed: 1 });
+    expect(run.json).toMatchObject({ updated: 0, failed: 1 });
   });
 
   it("reports no links in a fresh consumer", async () => {
-    const run = await runCli(consumer, updateCommand, ["--json"]);
+    const run = await runCli(updateCommand, [], { cwd: consumer, flags: ["--json"] });
 
-    expect(run.json()).toEqual({ updated: 0, skipped: 0 });
+    expect(run.json).toEqual({ updated: 0, skipped: 0 });
   });
 
   it("exits 1 for a package that is not linked", async () => {
     await publish(lib);
     await linkInto(consumer);
 
-    const run = await runCli(consumer, updateCommand, ["not-linked"]);
+    const run = await runCli(updateCommand, ["not-linked"], { cwd: consumer, flags: [] });
 
     expect(run.exitCode).toBe(1);
     expect(run.stderr).toContain('Package "not-linked" is not linked');
@@ -349,9 +349,9 @@ describe("restore", () => {
     await rm(join(consumer, "node_modules"), { recursive: true, force: true });
     await rm(join(consumer, ".knarr", "restore.cjs"), { force: true });
 
-    const run = await runCli(consumer, restoreCommand, ["--json"]);
+    const run = await runCli(restoreCommand, [], { cwd: consumer, flags: ["--json"] });
 
-    expect(run.json()).toMatchObject({ restored: 1, failed: 0, failedPackages: [] });
+    expect(run.json).toMatchObject({ restored: 1, failed: 0, failedPackages: [] });
     expect(await linkedContent()).toContain("one");
     expect(await exists(join(consumer, ".knarr", "restore.cjs"))).toBe(true);
   });
@@ -361,9 +361,9 @@ describe("restore", () => {
     await linkInto(consumer);
     await rm(storeDir("test-lib"), { recursive: true, force: true });
 
-    const run = await runCli(consumer, restoreCommand, ["--json"]);
+    const run = await runCli(restoreCommand, [], { cwd: consumer, flags: ["--json"] });
 
-    expect(run.json()).toMatchObject({ restored: 0, failed: 1, failedPackages: ["test-lib"] });
+    expect(run.json).toMatchObject({ restored: 0, failed: 1, failedPackages: ["test-lib"] });
   });
 
   it("reports an injection that throws as failed", async () => {
@@ -372,21 +372,21 @@ describe("restore", () => {
     await rm(join(consumer, "node_modules"), { recursive: true, force: true });
     await writeFile(join(consumer, "node_modules"), "");
 
-    const run = await runCli(consumer, restoreCommand, []);
+    const run = await runCli(restoreCommand, [], { cwd: consumer, flags: [] });
 
     expect(run.stderr).toContain("Failed to restore test-lib");
     expect(run.stdout).toContain("0 restored, 1 failed");
   });
 
   it("prints nothing with --silent when no packages are linked", async () => {
-    const run = await runCli(consumer, restoreCommand, ["--silent"]);
+    const run = await runCli(restoreCommand, ["--silent"], { cwd: consumer, flags: [] });
 
     expect(run.stdout).toBe("");
     expect(run.exitCode).toBeUndefined();
   });
 
   it("says so when no packages are linked", async () => {
-    const run = await runCli(consumer, restoreCommand, []);
+    const run = await runCli(restoreCommand, [], { cwd: consumer, flags: [] });
 
     expect(run.stdout).toContain("No linked packages");
   });
@@ -396,16 +396,16 @@ describe("restore", () => {
     await linkInto(consumer);
     await rm(join(consumer, "node_modules"), { recursive: true, force: true });
 
-    const run = await runCli(consumer, restoreCommand, ["--json", "--dry-run"]);
+    const run = await runCli(restoreCommand, [], { cwd: consumer, flags: ["--json", "--dry-run"] });
 
-    expect(run.json()).toMatchObject({ restored: 1, dryRun: true });
+    expect(run.json).toMatchObject({ restored: 1, dryRun: true });
     expect(await exists(join(consumer, "node_modules", "test-lib"))).toBe(false);
   });
 
   it("refuses a Yarn PnP project with exit 1", async () => {
     await writeFile(join(consumer, ".pnp.cjs"), "");
 
-    const run = await runCli(consumer, restoreCommand, []);
+    const run = await runCli(restoreCommand, [], { cwd: consumer, flags: [] });
 
     expect(run.exitCode).toBe(1);
   });

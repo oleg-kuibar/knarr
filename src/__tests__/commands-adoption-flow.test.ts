@@ -18,7 +18,7 @@ import {
   runIn,
   writeConsumer,
   writeLibrary,
-} from "./helpers/command-run.js";
+} from "./helpers/cli.js";
 
 const originalPath = process.env.PATH;
 let knarrHome: string;
@@ -158,7 +158,7 @@ describe("add: linking", () => {
       return addPackageToConsumer({ packageArg: "test-lib" });
     });
 
-    expect(run.json()).toMatchObject({
+    expect(run.json).toMatchObject({
       package: "test-lib",
       version: "1.0.0",
       buildCmd: null,
@@ -418,9 +418,9 @@ describe("init", () => {
     await writeLibrary(lib, { extra: { scripts: { build: "tsc" } } });
     await writeFile(join(lib, "package-lock.json"), "{}");
 
-    const run = await runCli(lib, initCommand, ["--yes", "--role", "library", "--json"]);
+    const run = await runCli(initCommand, ["--yes", "--role", "library"], { cwd: lib, flags: ["--json"] });
 
-    const result = run.json();
+    const result = run.json;
     expect(result).toMatchObject({
       packageManager: "npm",
       role: "library",
@@ -439,31 +439,31 @@ describe("init", () => {
   it("asks for a build command for a library without one and uses a declared knarr", async () => {
     await writeLibrary(lib, { extra: { devDependencies: { knarr: "^0.3.0" } } });
 
-    const run = await runCli(lib, initCommand, ["--role", "library", "--json"], [true, "tsc -p ."]);
+    const run = await runCli(initCommand, ["--role", "library"], { cwd: lib, flags: ["--json"], answers: [true, "tsc -p ."] });
 
     expect(run.prompts).toEqual(["Use npm?", "Build command (e.g. tsc, tsup, rollup -c):"]);
-    expect(run.json()).toMatchObject({ buildCmd: "tsc -p .", configUpdated: true });
+    expect(run.json).toMatchObject({ buildCmd: "tsc -p .", configUpdated: true });
     const pkg = await readJson(join(lib, "package.json"));
     expect(pkg.knarr.buildCmd).toBe("tsc -p .");
     expect(pkg.scripts["knarr:publish"]).toBe("knarr publish");
   });
 
   it("lets the user pick the library role and skip the build command", async () => {
-    const run = await runCli(lib, initCommand, ["--json"], [true, "library", ""]);
+    const run = await runCli(initCommand, [], { cwd: lib, flags: ["--json"], answers: [true, "library", ""] });
 
     expect(run.prompts[1]).toBe("How will you use knarr in this project?");
-    expect(run.json()).toMatchObject({ role: "library", buildCmd: null, configUpdated: false });
+    expect(run.json).toMatchObject({ role: "library", buildCmd: null, configUpdated: false });
     expect((await readJson(join(lib, "package.json"))).knarr).toBeUndefined();
   });
 
   it("warns that no build command was saved with --yes", async () => {
-    const run = await runCli(lib, initCommand, ["--yes", "--role", "library"]);
+    const run = await runCli(initCommand, ["--yes", "--role", "library"], { cwd: lib, flags: [] });
 
     expect(run.stderr).toContain("No build command saved");
   });
 
   it("sets up a consumer interactively with another package manager and a knarr:add script", async () => {
-    const run = await runCli(consumer, initCommand, ["--json"], [false, "pnpm", "consumer", "my-lib"]);
+    const run = await runCli(initCommand, [], { cwd: consumer, flags: ["--json"], answers: [false, "pnpm", "consumer", "my-lib"] });
 
     expect(run.prompts).toEqual([
       "Use npm?",
@@ -471,7 +471,7 @@ describe("init", () => {
       "How will you use knarr in this project?",
       "Package name to link (leave blank to skip):",
     ]);
-    expect(run.json()).toMatchObject({ packageManager: "pnpm", role: "consumer", buildCmd: null });
+    expect(run.json).toMatchObject({ packageManager: "pnpm", role: "consumer", buildCmd: null });
     const pkg = await readJson(join(consumer, "package.json"));
     expect(pkg.scripts["knarr:add"]).toBe("knarr add my-lib");
     expect(pkg.scripts.postinstall).toBeDefined();
@@ -482,7 +482,7 @@ describe("init", () => {
   it("keeps an existing knarr:add script", async () => {
     await writeConsumer(consumer, { scripts: { "knarr:add": "knarr add kept" } });
 
-    await runCli(consumer, initCommand, ["--role", "consumer"], [true, "other"]);
+    await runCli(initCommand, ["--role", "consumer"], { cwd: consumer, flags: [], answers: [true, "other"] });
 
     expect((await readJson(join(consumer, "package.json"))).scripts["knarr:add"]).toBe("knarr add kept");
   });
@@ -492,7 +492,7 @@ describe("init", () => {
     await writeFile(config, "export default {\n  plugins: [],\n};\n");
     await installFakeNpm(0);
 
-    const run = await runCli(consumer, initCommand, ["--yes", "--role", "consumer"]);
+    const run = await runCli(initCommand, ["--yes", "--role", "consumer"], { cwd: consumer, flags: [] });
 
     expect(run.stdout).toContain("Detected bundler: Vite (vite.config.ts)");
     expect(run.stdout).toContain("Installed knarr");
@@ -503,7 +503,7 @@ describe("init", () => {
     await writeFile(join(consumer, "vite.config.ts"), "export default {\n  plugins: [],\n};\n");
     await installFakeNpm(1);
 
-    const run = await runCli(consumer, initCommand, ["--yes", "--role", "consumer"]);
+    const run = await runCli(initCommand, ["--yes", "--role", "consumer"], { cwd: consumer, flags: [] });
 
     expect(run.stderr).toContain("Install failed. Run manually: npm install -D knarr");
   });
@@ -514,7 +514,7 @@ describe("init", () => {
     await writeFile(config, content);
     const pkgBefore = await readFile(join(consumer, "package.json"), "utf-8");
 
-    const run = await runCli(consumer, initCommand, ["--yes", "--role", "consumer", "--dry-run"]);
+    const run = await runCli(initCommand, ["--yes", "--role", "consumer"], { cwd: consumer, flags: ["--dry-run"] });
 
     expect(run.stdout).toContain("[dry-run] Would install knarr as devDependency");
     expect(await readFile(config, "utf-8")).toBe(content);
@@ -531,7 +531,7 @@ describe("init", () => {
   ])("explains what to do for %s", async (file, content, message) => {
     await writeFile(join(consumer, file), content);
 
-    const run = await runCli(consumer, initCommand, ["--yes", "--role", "consumer"]);
+    const run = await runCli(initCommand, ["--yes", "--role", "consumer"], { cwd: consumer, flags: [] });
 
     expect(run.stdout).toContain(message);
   });
@@ -539,7 +539,7 @@ describe("init", () => {
   it("refuses a Yarn PnP consumer with exit 1", async () => {
     await writeFile(join(consumer, ".pnp.cjs"), "");
 
-    const run = await runCli(consumer, initCommand, ["--yes", "--role", "consumer"]);
+    const run = await runCli(initCommand, ["--yes", "--role", "consumer"], { cwd: consumer, flags: [] });
 
     expect(run.exitCode).toBe(1);
     expect(await exists(join(consumer, ".knarr"))).toBe(false);
@@ -576,9 +576,9 @@ describe("migrate", () => {
   }
 
   it("reports nothing to migrate without yalc", async () => {
-    const run = await runCli(consumer, migrateCommand, ["--yes", "--json"]);
+    const run = await runCli(migrateCommand, ["--yes"], { cwd: consumer, flags: ["--json"] });
 
-    expect(run.json()).toMatchObject({ migrated: false, packages: [], linkedPackages: [] });
+    expect(run.json).toMatchObject({ migrated: false, packages: [], linkedPackages: [] });
   });
 
   it("keeps yalc files when the user cancels", async () => {
@@ -611,9 +611,9 @@ describe("migrate", () => {
     await writeYalc(["test-lib"]);
     const pkgBefore = await readFile(join(consumer, "package.json"), "utf-8");
 
-    const run = await runCli(consumer, migrateCommand, ["--yes", "--from", lib, "--dry-run", "--json"]);
+    const run = await runCli(migrateCommand, ["--yes", "--from", lib], { cwd: consumer, flags: ["--dry-run", "--json"] });
 
-    expect(run.json()).toMatchObject({
+    expect(run.json).toMatchObject({
       migrated: true,
       linkedPackages: [],
       plannedLinks: [`knarr add test-lib --from ${lib}`],
