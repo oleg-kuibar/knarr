@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import fc from "fast-check";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -154,7 +155,55 @@ describe("vite config rewriting edge cases", () => {
     const mention = '// see knarr/vite docs\nexport default { plugins: [react()] };\n';
     expect(await remove(mention)).toEqual({ result: { modified: false }, out: mention });
   });
+
+  it("adds knarr() to the real plugins array of any commented config (property)", async () => {
+    await fc.assert(
+      fc.asyncProperty(config, async (c) => {
+        const { result, out } = await add(render(c, callsOf(c)));
+        expect(result).toEqual({ modified: true });
+        expect(pluginNames(out)).toEqual([...namesOf(c), "knarr"]);
+      }),
+      { numRuns: 300 }
+    );
+  });
+
+  it("removes knarr() and its import from any position of any commented config (property)", async () => {
+    await fc.assert(
+      fc.asyncProperty(config, fc.nat(), async (c, at) => {
+        const calls = callsOf(c);
+        calls.splice(at % (calls.length + 1), 0, "knarr()");
+        const { result, out } = await remove(render(c, calls, 'import knarr from "knarr/vite";\n'));
+        expect(result).toEqual({ modified: true });
+        expect(pluginNames(out)).toEqual(namesOf(c));
+        expect(out).not.toContain("knarr");
+      }),
+      { numRuns: 300 }
+    );
+  });
 });
+
+const config = fc.record({
+  plugins: fc.array(
+    fc.record({
+      name: fc.constantFrom("react", "vue", "svgr", "legacy"),
+      arg: fc.constantFrom("", '"a),b"', '{ x: [1, "]"] }', "'//'", "`/* ${1} */`", '{ s: "/*" }'),
+    }),
+    { minLength: 1, maxLength: 4 }
+  ),
+  separator: fc.constantFrom(", ", ",\n    ", ", // note\n    ", ", /* c */ ", ",\n    // plugins: [x()],\n    ", ",\n    /* a, b */\n    "),
+  lead: fc.constantFrom("", "// first\n    ", "/* first */ "),
+  tail: fc.constantFrom("", ",", " // last", ",\n    // end"),
+  above: fc.constantFrom("", "  // plugins: [vue()],\n", "  /* plugins: [ */\n"),
+});
+
+type Config = typeof config extends fc.Arbitrary<infer T> ? T : never;
+
+function render({ separator, lead, tail, above }: Config, calls: string[], header = ""): string {
+  return `${header}export default {\n${above}  plugins: [\n    ${lead}${calls.join(separator)}${tail}\n  ],\n};\n`;
+}
+
+const callsOf = (c: Config) => c.plugins.map((p) => `${p.name}(${p.arg})`);
+const namesOf = (c: Config) => c.plugins.map((p) => p.name);
 
 describe("isComplexConfig", () => {
   it("detects ternaries inside defineConfig without scanning with a broad regex", () => {
