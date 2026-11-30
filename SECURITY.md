@@ -73,6 +73,6 @@ Every version published from `.github/workflows/publish.yml` has an npm registry
 npm audit signatures
 ```
 
-The output reports `verified registry signature` and `verified attestation` for `knarr`. To see the provenance statement, run `npm view knarr@<version> dist.attestations`, or open the version on npmjs.com, which links to the source commit and the workflow run.
+The output counts the installed packages with verified registry signatures and verified attestations, and `knarr` is among them. To see the provenance statement, run `npm view knarr@<version> dist.attestations`, or open the version on npmjs.com, which links to the source commit and the workflow run.
 
 Signing is keyless. Sigstore issues a short-lived certificate to the publish job through OIDC, so no long-lived signing key exists to be stored or leaked. The workflow creates no separate GitHub artifact attestations, so `gh attestation verify` does not apply. Git tags (`v<version>`) are created by the workflow and are not signed.

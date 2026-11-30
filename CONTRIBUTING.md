@@ -113,7 +113,7 @@ Every pull request that changes behavior must include tests. A reviewer will not
 - Every security fix gets a regression test too (see [AGENTS.md](AGENTS.md#secure-coding)).
 - Docs-only and tooling-only changes need no tests. Say so in the pull request.
 
-CI runs the full suite on Linux, Windows, and macOS for every pull request (`.github/workflows/ci.yml`).
+CI runs the full suite on Linux, Windows, and macOS for every pull request to `master` (`.github/workflows/ci.yml`).
 
 ## Submitting changes
 
@@ -169,7 +169,7 @@ Maintainers follow [.github/RELEASING.md](.github/RELEASING.md). In Claude Code,
 
 ## Coding standards
 
-Contributions must follow these standards. `pnpm lint` checks most of them, and CI runs it on every pull request, so a change that breaks them can't merge.
+Contributions must follow these standards. `pnpm lint` checks most of them, and CI runs it on every pull request to `master`, so a change that breaks them can't merge.
 
 - The TypeScript compiler settings in `tsconfig.json`, checked by `tsc` in `pnpm lint`.
 - The oxlint rules in `.oxlintrc.json` and the project plugin `lint/knarr-plugin.mjs`, checked by oxlint in `pnpm lint`.

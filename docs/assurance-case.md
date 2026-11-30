@@ -93,10 +93,10 @@ Knarr is written in TypeScript on Node.js, which is memory-safe. The weaknesses 
 
 ## Input validation
 
-Knarr validates untrusted input with allowlists at the boundary, then trusts the types inside.
+Knarr validates untrusted input at the boundary, then trusts the types inside.
 
 - Package names must match npm's lowercase name pattern, and versions must match SemVer 2.0 (`PACKAGE_NAME_RE` and `SEMVER_RE` in `src/utils/validators.ts`). Anything else is rejected before it becomes part of a path.
-- Bin command names and shebang interpreters are allowlisted in `src/utils/bin-linker.ts`. An unsafe interpreter token falls back to `node`.
+- `src/utils/bin-linker.ts` rejects bin command names that are empty, `.` or `..`, or contain separators, `:` or control characters, and allowlists shebang interpreters. An unsafe interpreter token falls back to `node`.
 - Package-manager values in link state must be one of `npm`, `pnpm`, `yarn`, or `bun` (`isLinkEntry()` in `src/utils/validators.ts`).
 - JSON fields are read with typed accessors (`stringField`, `objectField`, `stringRecordField`, `asPackageJson` in `src/utils/json.ts`), so a field of the wrong type reads as missing.
 
