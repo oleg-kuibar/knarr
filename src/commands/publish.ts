@@ -9,6 +9,7 @@ import { suppressHumanOutput, output } from "../utils/output.js";
 import { errorWithSuggestion } from "../utils/errors.js";
 import { isDryRun, verbose } from "../utils/logger.js";
 import { printDryRunReport } from "../utils/dry-run.js";
+import { objectField, readJsonObject, stringField } from "../utils/json.js";
 
 const publishLimit = pLimit(4);
 
@@ -89,6 +90,12 @@ export default defineCommand({
         packages.map((pkgDir) =>
           publishLimit(async () => {
             try {
+              const manifest = await readJsonObject(resolve(pkgDir, "package.json"));
+              const publishesFromDirectory = stringField(objectField(manifest, "publishConfig") ?? {}, "directory") !== undefined;
+              if (manifest["private"] === true && !publishesFromDirectory && !args.private) {
+                consola.info(`Skipping private package ${stringField(manifest, "name") ?? pkgDir}`);
+                return "skipped" as const;
+              }
               const result = await publish(pkgDir, publishOpts);
               return result.skipped ? ("skipped" as const) : ("published" as const);
             } catch (err) {
@@ -107,7 +114,7 @@ export default defineCommand({
       }
 
       consola.success(
-        `Workspace publish: ${published} published, ${skipped} up to date, ${failed} failed`
+        `Workspace publish: ${published} published, ${skipped} skipped, ${failed} failed`
       );
       output({
         recursive: true,
@@ -117,6 +124,7 @@ export default defineCommand({
         failed,
         elapsed: timer.elapsedMs(),
       });
+      if (failed > 0) process.exitCode = 1;
     } else {
       verbose(`[publish] Publishing from ${dir}`);
       try {

@@ -117,6 +117,7 @@ export default defineCommand({
       `Restore complete: ${restored} restored, ${failed} failed in ${timer.elapsed()}`
     );
     output({ restored, failed, failedPackages, elapsed: timer.elapsedMs() } satisfies RestoreOutput);
+    if (failed > 0) process.exitCode = 1;
 
     if (isDryRun()) printDryRunReport();
   },

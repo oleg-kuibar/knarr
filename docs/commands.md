@@ -100,7 +100,7 @@ Included files:
 
 Lifecycle hooks run in this order: `preknarr` → `prepack` → [publish] → `postpack` → `postknarr`. The `prepack`/`postpack` hooks are skipped with `--no-scripts`. Default timeout is 30s (override with `KNARR_HOOK_TIMEOUT` env var).
 
-JSON output: `{ name, version, fileCount, skipped, contentHash, buildId, elapsed }`. With `--recursive`: `{ recursive: true, packages, published, skipped, failed, elapsed }`, where each value after `recursive` is a count.
+JSON output: `{ name, version, fileCount, skipped, contentHash, buildId, elapsed }`. With `--recursive`: `{ recursive: true, packages, published, skipped, failed, elapsed }`, where each value after `recursive` is a count. `skipped` counts packages that were up to date and private packages skipped without `--private` (those with `publishConfig.directory` go to the publisher, which checks the published manifest). A package that fails to publish makes the command exit 1 after printing the document.
 
 ---
 
@@ -271,6 +271,8 @@ Then just edit files in `my-lib` — the build, publish, and push happen automat
 
 JSON output: one push summary (see [`knarr push`](#knarr-push)) per push, each as one compact line, for as long as the watcher runs. Stdout is NDJSON, so a script reads it line by line.
 
+With `--all`, a dependency cycle between workspace packages makes the command exit 1 before building or watching anything, as `push --all` does.
+
 ---
 
 ## `knarr remove <package>`
@@ -293,7 +295,7 @@ Flags:
 
 Removes injected files from `node_modules/` and cleans up `.bin/` entries. Restores the backup (original npm-installed version) if one exists. Also removes the package from `transpilePackages` in next.config and cleans up tracking state. If this was the last Knarr-linked package, removes the Knarr Vite plugin from your Vite config.
 
-JSON output: `{ removed, failed, elapsed }`. `removed` and `failed` are arrays of package names, the same for one package, `--all`, nothing to remove, and a declined confirmation. A removal that fails reports the package in `failed` and exits 1.
+JSON output: `{ removed, failed, elapsed }`. `removed` and `failed` are arrays of package names, the same for one package, `--all`, nothing to remove, and a declined confirmation. A removal that fails reports the package in `failed` and exits 1, with or without `--all`.
 
 ---
 
@@ -314,7 +316,7 @@ Flags:
 
 Reads `.knarr/state.json` and re-copies each linked package from the store. Missing store entries get a warning but don't stop the rest.
 
-JSON output: `{ restored, failed, failedPackages, elapsed }`. `restored` and `failed` are counts; `failedPackages` lists the names that failed.
+JSON output: `{ restored, failed, failedPackages, elapsed }`. `restored` and `failed` are counts; `failedPackages` lists the names that failed. Any failed package makes the command exit 1. The postinstall hook still lets the install succeed and prints a warning that the links were not restored.
 
 ---
 
@@ -390,7 +392,7 @@ For each linked package, checks if the store has a newer content hash. If so, re
 
 Useful when another tool or teammate has published to the store, and you want to pull the changes without re-running `knarr add`.
 
-JSON output: `{ updated, skipped, missing, failed, elapsed }`, all counts. Naming a package that is not linked prints every count as 0 and exits 1, whether or not other packages are linked.
+JSON output: `{ updated, skipped, missing, failed, elapsed }`, all counts. Naming a package that is not linked prints every count as 0 and exits 1, whether or not other packages are linked. A package missing from the store or failing to update also makes the command exit 1.
 
 ---
 
@@ -532,7 +534,7 @@ Flags:
 
 After restoring, Knarr automatically pushes the restored build to all consumers. Use `knarr list --history` to see available builds.
 
-JSON output: `{ rolledBack, buildId, pushed, pushSummary, pushError }`. `pushSummary` is a push summary or `null`.
+JSON output: `{ rolledBack, buildId, pushed, pushSummary, pushError }`. `pushSummary` is a push summary or `null`. The command exits 1 when there is no build history, the `--build-id` is not in history, the restore fails, or the push after it fails.
 
 ---
 
@@ -557,7 +559,7 @@ Checks performed:
 
 Pre-flight checks also run automatically during `knarr publish` (suppress with `--no-check`).
 
-JSON output: `{ issues: [{ code, severity, message }], passed }`.
+JSON output: `{ issues: [{ code, severity, message }], passed }`. When any issue is an error, `passed` is `false` and the command exits 1. Warnings alone exit 0.
 
 ---
 
