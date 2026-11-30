@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Breaking
+
+- Removed internal helpers from the `knarr` API before 1.0: `ringBell`, `Timer`, `isNodeError`, `normalizePath`, `recordMutation`, `printDryRunReport`, `resetMutations`, `isComplexConfig`, `killActiveBuild`, and the types `MutationType` and `DryRunMutation`. They were plumbing for the CLI, not part of Knarr's job, so 1.0 doesn't freeze them.
+
 ### Fixes
 
 - `knarr remove` checks whether a bin shim belongs to the package through a single file handle, so the file can't be swapped between the check and the read.

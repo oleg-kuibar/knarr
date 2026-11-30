@@ -337,14 +337,6 @@ async function runBuildCommand(
 ): Promise<boolean>  // true if exit code 0
 ```
 
-### `killActiveBuild()`
-
-Kill the active build subprocess if one is running.
-
-```typescript
-function killActiveBuild(): void
-```
-
 ## Batch Push
 
 ### `doPushAll(startDir, options?)`
@@ -484,32 +476,6 @@ for (const issue of issues) {
 }
 ```
 
-## Dry-Run
-
-### `recordMutation(mutation)`
-
-Record a mutation that was skipped due to `--dry-run`.
-
-```typescript
-function recordMutation(mutation: DryRunMutation): void
-```
-
-### `printDryRunReport()`
-
-Print a grouped summary of all recorded dry-run mutations. Outputs JSON when `--json` is active.
-
-```typescript
-function printDryRunReport(): void
-```
-
-### `resetMutations()`
-
-Reset recorded mutations (for testing).
-
-```typescript
-function resetMutations(): void
-```
-
 ## Workspace
 
 ### `buildWorkspaceGraph(startDir)`
@@ -564,16 +530,6 @@ async function loadKnarrConfig(
 ): Promise<KnarrConfig>
 ```
 
-### `isComplexConfig(content)`
-
-Heuristic to detect configs that are too complex for automatic rewriting. Used by Vite and Next.js config rewriters.
-
-```typescript
-function isComplexConfig(
-  content: string
-): { complex: boolean; reason?: string }
-```
-
 ## Utilities
 
 ### `detectPackageManager(projectDir)`
@@ -613,41 +569,6 @@ interface PackageManagerDetection {
   dir: string;
   file?: string;
 }
-```
-
-### `Timer`
-
-Simple elapsed-time tracker.
-
-```typescript
-class Timer {
-  elapsedMs(): number    // milliseconds since creation
-  elapsed(): string      // human-readable ("1.2s" or "150ms")
-}
-```
-
-### `normalizePath(p)`
-
-Converts Windows backslashes to forward slashes. Use it before comparing or storing paths that must be stable across platforms.
-
-```typescript
-function normalizePath(p: string): string
-```
-
-### `ringBell(enabled)`
-
-Writes a terminal bell (``) to **stderr** when `enabled` is true, so stdout stays clean in `--json` mode. Watch mode uses it for `--notify`.
-
-```typescript
-function ringBell(enabled: boolean): void
-```
-
-### `isNodeError(err)`
-
-Type guard for Node.js system errors.
-
-```typescript
-function isNodeError(err: unknown): err is NodeJS.ErrnoException
 ```
 
 ## Types
@@ -716,17 +637,6 @@ interface PreflightIssue {
   code: string;
   severity: PreflightSeverity;
   message: string;
-}
-
-type MutationType = "copy" | "remove" | "move" | "mkdir" | "write"
-  | "bin-link" | "bin-unlink" | "cache-invalidate" | "lock-skip"
-  | "lifecycle-skip" | "command-skip";
-
-interface DryRunMutation {
-  type: MutationType;
-  path: string;
-  dest?: string;
-  detail?: string;
 }
 
 interface KnarrConfig {
