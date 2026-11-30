@@ -163,6 +163,7 @@ describe("knarr doctor", () => {
     await writeFile(join(unreadable, ".knarr", "state.json"), "{not json");
     const registryPath = join(sb.home, "consumers.json");
     const registry = await readJson(registryPath);
+    const [registered] = registry["test-lib"];
     registry["test-lib"].push(join(sb.home, "deleted-app"), unlinked, unreadable);
     await writeJson(registryPath, registry);
 
@@ -177,7 +178,7 @@ describe("knarr doctor", () => {
     expect(fixed.find("Stale registry entries").fixes).toEqual(["remove 2 stale consumer registration(s)"]);
     const remaining: string[] = (await readJson(registryPath))["test-lib"];
     expect(remaining.map((p) => p.replace(/\\/g, "/"))).toEqual(
-      [sb.consumer, unreadable].map((p) => p.replace(/\\/g, "/"))
+      [registered, unreadable].map((p) => p.replace(/\\/g, "/"))
     );
   });
 
