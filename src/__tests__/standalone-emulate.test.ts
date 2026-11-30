@@ -194,8 +194,8 @@ describe("standalone E2E: npm-app", { timeout: 120_000 }, () => {
     KNARR(`publish "${UI_KIT_DIR}"`, appDir);
 
     // ── Step 3: knarr add both packages ──
-    KNARR(`add @example/api-client --from "${API_CLIENT_DIR}" --yes`, appDir);
-    KNARR(`add @example/ui-kit --from "${UI_KIT_DIR}" --yes`, appDir);
+    KNARR(`add @example/api-client --from "${API_CLIENT_DIR}" --skip-build --yes`, appDir);
+    KNARR(`add @example/ui-kit --from "${UI_KIT_DIR}" --skip-build --yes`, appDir);
 
     // Verify files were injected
     const apiIndex = join(appDir, "node_modules", "@example", "api-client", "dist", "index.js");
@@ -325,8 +325,8 @@ describe("standalone E2E: bun-app", { timeout: 120_000 }, () => {
     expect(failRun.exitCode, "app should fail without KNARR packages").not.toBe(0);
 
     // ── knarr add ──
-    KNARR(`add @example/api-client --from "${API_CLIENT_DIR}" --yes`, appDir);
-    KNARR(`add @example/ui-kit --from "${UI_KIT_DIR}" --yes`, appDir);
+    KNARR(`add @example/api-client --from "${API_CLIENT_DIR}" --skip-build --yes`, appDir);
+    KNARR(`add @example/ui-kit --from "${UI_KIT_DIR}" --skip-build --yes`, appDir);
 
     // Verify injection
     const apiIndex = join(appDir, "node_modules", "@example", "api-client", "dist", "index.js");
@@ -396,8 +396,8 @@ describe("standalone E2E: pnpm-app (vite build)", { timeout: 120_000 }, () => {
     const originalViteConfig = await readFile(viteConfigPath, "utf-8");
 
     // ── knarr add ──
-    KNARR(`add @example/api-client --from "${API_CLIENT_DIR}" --yes`, appDir);
-    KNARR(`add @example/ui-kit --from "${UI_KIT_DIR}" --yes`, appDir);
+    KNARR(`add @example/api-client --from "${API_CLIENT_DIR}" --skip-build --yes`, appDir);
+    KNARR(`add @example/ui-kit --from "${UI_KIT_DIR}" --skip-build --yes`, appDir);
 
     // Restore original vite.config.ts — knarr add auto-injects the KNARR Vite
     // plugin import, but knarr isn't installed in this temp dir.
@@ -482,12 +482,12 @@ describe("standalone E2E: push to multiple consumers", { timeout: 120_000 }, () 
     run("bun install --ignore-scripts", bunApp);
 
     // Add @example/api-client to both consumers
-    KNARR(`add @example/api-client --from "${API_CLIENT_DIR}" --yes`, npmApp);
-    KNARR(`add @example/api-client --from "${API_CLIENT_DIR}" --yes`, bunApp);
+    KNARR(`add @example/api-client --from "${API_CLIENT_DIR}" --skip-build --yes`, npmApp);
+    KNARR(`add @example/api-client --from "${API_CLIENT_DIR}" --skip-build --yes`, bunApp);
 
     // Also add ui-kit so the apps can run
-    KNARR(`add @example/ui-kit --from "${UI_KIT_DIR}" --yes`, npmApp);
-    KNARR(`add @example/ui-kit --from "${UI_KIT_DIR}" --yes`, bunApp);
+    KNARR(`add @example/ui-kit --from "${UI_KIT_DIR}" --skip-build --yes`, npmApp);
+    KNARR(`add @example/ui-kit --from "${UI_KIT_DIR}" --skip-build --yes`, bunApp);
 
     // Both apps should work
     const npmOutput = run("node --import tsx src/main.ts", npmApp);
