@@ -87,7 +87,7 @@ describe("knarr remove", () => {
   it("skips a package that is not linked with --force", async () => {
     const run = await runCli(removeCommand, ["nope", "--force"], { cwd: sb.consumer });
     expect(run.exitCode).toBeUndefined();
-    expect(run.json).toEqual({ removed: 0 });
+    expect(run.json).toEqual({ removed: [], failed: [], elapsed: expect.any(Number) });
   });
 
   it("removes the injected copy, the link, and the push registration", async () => {
@@ -95,7 +95,7 @@ describe("knarr remove", () => {
     expect((await registry())["test-lib"]).toHaveLength(1);
 
     const run = await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer });
-    expect(run.json).toMatchObject({ removed: 1, package: "test-lib" });
+    expect(run.json).toMatchObject({ removed: ["test-lib"], failed: [] });
     expect(await exists(installed())).toBe(false);
     expect((await readJson(statePath())).links).toEqual({});
     expect((await registry())["test-lib"]).toBeUndefined();
@@ -117,14 +117,14 @@ describe("knarr remove", () => {
     await rm(join(sb.consumer, ".knarr", "backups"), { recursive: true, force: true });
 
     const run = await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer });
-    expect(run.json.removed).toBe(1);
+    expect(run.json.removed).toEqual(["test-lib"]);
     expect(await exists(installed())).toBe(false);
   });
 
   it("changes nothing under --dry-run", async () => {
     await linkLib(sb);
     const run = await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer, flags: ["--json", "--dry-run"] });
-    expect(run.json).toMatchObject({ removed: 1, dryRun: true });
+    expect(run.json).toMatchObject({ removed: ["test-lib"], dryRun: true });
     expect(run.json.mutations.length).toBeGreaterThan(0);
     expect(await exists(join(installed(), "dist", "index.js"))).toBe(true);
     expect((await readJson(statePath())).links["test-lib"]).toBeDefined();
@@ -136,7 +136,7 @@ describe("knarr remove", () => {
 
   it("reports nothing to remove with --all in an unlinked project", async () => {
     const run = await runCli(removeCommand, ["--all"], { cwd: sb.consumer });
-    expect(run.json).toEqual({ removed: 0 });
+    expect(run.json).toEqual({ removed: [], failed: [], elapsed: expect.any(Number) });
   });
 
   it("removes every linked package with --all --yes", async () => {
@@ -144,7 +144,7 @@ describe("knarr remove", () => {
     await linkSecondLib();
 
     const run = await runCli(removeCommand, ["--all", "--yes"], { cwd: sb.consumer });
-    expect(run.json).toMatchObject({ removed: 2, failed: 0 });
+    expect(run.json).toMatchObject({ removed: ["test-lib", "other-lib"], failed: [] });
     expect(await exists(installed())).toBe(false);
     expect(await exists(join(sb.consumer, "node_modules", "other-lib"))).toBe(false);
     expect((await readJson(statePath())).links).toEqual({});
@@ -219,7 +219,7 @@ describe("knarr remove", () => {
 describe("knarr reset", () => {
   it("reports when the project has no Knarr setup", async () => {
     const run = await runCli(resetCommand, ["--yes"], { cwd: sb.consumer });
-    expect(run.json).toEqual({ reset: false });
+    expect(run.json).toEqual({ reset: false, removed: 0, elapsed: expect.any(Number) });
   });
 
   it("restores packages, deletes .knarr/, and removes the postinstall hook", async () => {

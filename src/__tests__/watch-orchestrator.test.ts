@@ -264,6 +264,7 @@ function pushSummary(name: string, failedConsumers = 0): PushSummary {
     version: "1.0.0",
     buildId: "build",
     noChange: false,
+    skippedReason: null,
     consumers: 1,
     updatedConsumers: 1 - failedConsumers,
     failedConsumers,

@@ -1,4 +1,26 @@
 import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
+import { isJsonOutput } from "./logger.js";
+
+type ShellOptions = Omit<SpawnOptions, "shell">;
+
+const STDERR_FD = 2;
+
+/**
+ * Keep a child's stdout off our stdout while `--json` owns it, so the JSON
+ * document stays the only thing a script parses. The child still gets a real
+ * terminal for its own diagnostics, on stderr.
+ */
+export function jsonSafeStdio(options: ShellOptions): ShellOptions {
+  if (!isJsonOutput()) return options;
+  const { stdio } = options;
+  if (stdio === "inherit") {
+    return { ...options, stdio: ["inherit", STDERR_FD, "inherit"] };
+  }
+  if (Array.isArray(stdio) && stdio[1] === "inherit") {
+    return { ...options, stdio: [stdio[0], STDERR_FD, ...stdio.slice(2)] };
+  }
+  return options;
+}
 
 /**
  * Run a user-supplied command line through the platform shell.
@@ -11,9 +33,9 @@ import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process"
  */
 export function spawnShell(
   command: string,
-  options: Omit<SpawnOptions, "shell"> = {}
+  options: ShellOptions = {}
 ): ChildProcess {
-  return spawn(command, { ...options, shell: true });
+  return spawn(command, { ...jsonSafeStdio(options), shell: true });
 }
 
 /** Quote one argument for a cmd.exe command line. */
@@ -33,11 +55,11 @@ export function quoteWindowsArg(arg: string): string {
 export function spawnCommand(
   executable: string,
   args: readonly string[],
-  options: Omit<SpawnOptions, "shell"> = {},
+  options: ShellOptions = {},
   platform: NodeJS.Platform = process.platform
 ): ChildProcess {
   if (platform === "win32") {
     return spawnShell([executable, ...args].map(quoteWindowsArg).join(" "), options);
   }
-  return spawn(executable, args, options);
+  return spawn(executable, args, jsonSafeStdio(options));
 }

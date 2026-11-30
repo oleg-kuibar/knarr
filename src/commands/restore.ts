@@ -14,6 +14,13 @@ import { writeRestoreScript } from "../utils/init-helpers.js";
 
 const restoreLimit = pLimit(4);
 
+export interface RestoreOutput {
+  restored: number;
+  failed: number;
+  failedPackages: string[];
+  elapsed: number;
+}
+
 export default defineCommand({
   meta: {
     name: "restore",
@@ -48,7 +55,7 @@ export default defineCommand({
       if (!args.silent) {
         consola.info("No linked packages in this project");
       }
-      output({ restored: 0, failed: 0 });
+      output({ restored: 0, failed: 0, failedPackages: [], elapsed: timer.elapsedMs() } satisfies RestoreOutput);
       return;
     }
 
@@ -109,7 +116,7 @@ export default defineCommand({
     consola.info(
       `Restore complete: ${restored} restored, ${failed} failed in ${timer.elapsed()}`
     );
-    output({ restored, failed, failedPackages, elapsed: timer.elapsedMs() });
+    output({ restored, failed, failedPackages, elapsed: timer.elapsedMs() } satisfies RestoreOutput);
 
     if (isDryRun()) printDryRunReport();
   },

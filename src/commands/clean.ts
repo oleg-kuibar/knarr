@@ -18,6 +18,15 @@ import { Timer } from "../utils/timer.js";
 
 const RECENT_MS = 5 * 60 * 1000;
 
+export interface CleanOutput {
+  removedConsumers: number;
+  removedPackages: number;
+  removedEntries: number;
+  removedOrphans: number;
+  reclaimedBytes: number;
+  elapsed: number;
+}
+
 export default defineCommand({
   meta: {
     name: "clean",
@@ -138,6 +147,14 @@ export default defineCommand({
       );
       if (!confirmed || typeof confirmed === "symbol") {
         consola.info("Cancelled");
+        output({
+          removedConsumers,
+          removedPackages,
+          removedEntries: 0,
+          removedOrphans: 0,
+          reclaimedBytes: 0,
+          elapsed: timer.elapsedMs(),
+        } satisfies CleanOutput);
         return;
       }
     }
@@ -188,7 +205,7 @@ export default defineCommand({
       removedOrphans,
       reclaimedBytes,
       elapsed: timer.elapsedMs(),
-    });
+    } satisfies CleanOutput);
 
     if (isDryRun()) printDryRunReport();
   },
