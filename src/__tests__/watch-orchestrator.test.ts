@@ -240,7 +240,9 @@ describe("WatchOrchestrator", () => {
       { name: "b", dependencies: { a: "workspace:*" } },
     ]);
 
-    await new WatchOrchestrator(true).start(root, { build: "node build.cjs" }, {});
+    await expect(
+      new WatchOrchestrator(true).start(root, { build: "node build.cjs" }, {})
+    ).rejects.toThrow(/Dependency cycle detected/);
 
     expect(mocks.watchers.size).toBe(0);
     expect(vi.mocked(consola.error).mock.calls[0]?.[0]).toMatch(/^Cannot watch: /);

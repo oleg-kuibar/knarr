@@ -1,6 +1,6 @@
 import { beforeAll, beforeEach, afterEach, describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { exists } from "../utils/fs.js";
@@ -91,6 +91,28 @@ async function makeNodeModulesUnusable(consumerDir: string): Promise<void> {
   await writeFile(join(consumerDir, ".pnp.cjs"), "module.exports = {};\n");
 }
 
+async function linkLibrary(): Promise<{ lib: string; app: string }> {
+  const lib = await writeLibrary(join(fixtures, "lib"), "contract-lib");
+  const app = await writeConsumer(join(fixtures, "app"), "contract-app");
+  const added = knarr(
+    ["add", "contract-lib", "--from", lib, "--skip-build", "--yes", "--json"],
+    app
+  );
+  expect(added.status).toBe(0);
+  return { lib, app };
+}
+
+async function writeWorkspace(): Promise<string> {
+  const root = join(fixtures, "workspace");
+  await mkdir(root, { recursive: true });
+  await writeFile(
+    join(root, "package.json"),
+    JSON.stringify({ name: "contract-ws", version: "1.0.0", private: true })
+  );
+  await writeFile(join(root, "pnpm-workspace.yaml"), "packages:\n  - packages/*\n");
+  return root;
+}
+
 describe("the --json contract on the built CLI", () => {
   it("keeps a lifecycle hook's stdout off the JSON document", async () => {
     const lib = await writeLibrary(join(fixtures, "lib"), "contract-lib", {
@@ -141,13 +163,7 @@ describe("the --json contract on the built CLI", () => {
   });
 
   it("prints one aggregate document for push --all", async () => {
-    const root = join(fixtures, "workspace");
-    await mkdir(root, { recursive: true });
-    await writeFile(
-      join(root, "package.json"),
-      JSON.stringify({ name: "contract-ws", version: "1.0.0", private: true })
-    );
-    await writeFile(join(root, "pnpm-workspace.yaml"), "packages:\n  - packages/*\n");
+    const root = await writeWorkspace();
     await writeLibrary(join(root, "packages", "ws-a"), "ws-a");
     await writeLibrary(join(root, "packages", "ws-b"), "ws-b");
 
@@ -160,13 +176,7 @@ describe("the --json contract on the built CLI", () => {
   });
 
   it("prints only push summaries in workspace watch mode", async () => {
-    const root = join(fixtures, "workspace");
-    await mkdir(root, { recursive: true });
-    await writeFile(
-      join(root, "package.json"),
-      JSON.stringify({ name: "contract-ws", version: "1.0.0", private: true })
-    );
-    await writeFile(join(root, "pnpm-workspace.yaml"), "packages:\n  - packages/*\n");
+    const root = await writeWorkspace();
     await writeLibrary(join(root, "packages", "ws-a"), "ws-a");
     await writeLibrary(join(root, "packages", "ws-b"), "ws-b");
 
@@ -186,5 +196,150 @@ describe("the --json contract on the built CLI", () => {
     expect(run.status).toBe(0);
     expect(run.stdout.trim().split("\n")).toHaveLength(1);
     expect(oneDocument(run)).toMatchObject({ name: "contract-lib", dryRun: true });
+  });
+
+  it("exits 1 when publish -r fails a package, and skips private ones", async () => {
+    const root = await writeWorkspace();
+    await writeLibrary(join(root, "packages", "ws-a"), "ws-a");
+    await mkdir(join(root, "packages", "ws-broken"), { recursive: true });
+    await writeFile(join(root, "packages", "ws-broken", "package.json"), JSON.stringify({ name: "ws-broken" }));
+    await mkdir(join(root, "packages", "ws-app"), { recursive: true });
+    await writeFile(
+      join(root, "packages", "ws-app", "package.json"),
+      JSON.stringify({ name: "ws-app", version: "1.0.0", private: true })
+    );
+
+    const run = knarr(["publish", "-r", "--json"], root);
+
+    expect(run.status).toBe(1);
+    expect(oneDocument(run)).toMatchObject({ packages: 3, published: 1, skipped: 1, failed: 1 });
+  });
+
+  it("exits 0 when publish -r only skips private packages, versioned or not", async () => {
+    const root = await writeWorkspace();
+    await writeLibrary(join(root, "packages", "ws-a"), "ws-a");
+    await mkdir(join(root, "packages", "ws-app"), { recursive: true });
+    await writeFile(
+      join(root, "packages", "ws-app", "package.json"),
+      JSON.stringify({ name: "ws-app", private: true })
+    );
+
+    const run = knarr(["publish", "-r", "--json"], root);
+
+    expect(run.status).toBe(0);
+    expect(oneDocument(run)).toMatchObject({ packages: 2, published: 1, skipped: 1, failed: 0 });
+  });
+
+  it("publish -r publishes a private package whose publishConfig.directory manifest is public", async () => {
+    const root = await writeWorkspace();
+    const dir = join(root, "packages", "ws-dist");
+    await mkdir(join(dir, "dist"), { recursive: true });
+    await writeFile(join(dir, "dist", "index.js"), "module.exports = 1;");
+    await writeFile(
+      join(dir, "dist", "package.json"),
+      JSON.stringify({ name: "ws-dist", version: "1.0.0", main: "index.js" })
+    );
+    await writeFile(
+      join(dir, "package.json"),
+      JSON.stringify({ name: "ws-dist", version: "1.0.0", private: true, publishConfig: { directory: "dist" } })
+    );
+
+    const run = knarr(["publish", "-r", "--json"], root);
+
+    expect(run.status).toBe(0);
+    expect(oneDocument(run)).toMatchObject({ packages: 1, published: 1, skipped: 0, failed: 0 });
+  });
+
+  it("exits 1 when remove --all fails to remove a package", async () => {
+    const { app } = await linkLibrary();
+
+    await makeNodeModulesUnusable(app);
+    const run = knarr(["remove", "--all", "--yes", "--json"], app);
+
+    expect(run.status).toBe(1);
+    expect(oneDocument(run)).toMatchObject({ removed: [], failed: ["contract-lib"] });
+  });
+
+  it("exits 1 when rollback names a build that is not in history", async () => {
+    const lib = await writeLibrary(join(fixtures, "lib"), "contract-lib");
+    expect(knarr(["publish", "--json"], lib).status).toBe(0);
+    await writeFile(join(lib, "dist", "index.js"), "module.exports = 2;\n");
+    expect(knarr(["publish", "--json"], lib).status).toBe(0);
+
+    const run = knarr(["rollback", "--build-id", "deadbeef", "--yes", "--json"], lib);
+
+    expect(run.status).toBe(1);
+    expect(oneDocument(run)).toMatchObject({ rolledBack: false });
+    expect(run.stderr).toContain("Build deadbeef not found in history");
+  });
+
+  it("exits 1 when restore fails a package, and the postinstall hook still succeeds", async () => {
+    const { app } = await linkLibrary();
+    await rm(join(knarrHome, "store"), { recursive: true, force: true });
+
+    const run = knarr(["restore", "--json"], app);
+
+    expect(run.status).toBe(1);
+    expect(oneDocument(run)).toMatchObject({ restored: 0, failed: 1, failedPackages: ["contract-lib"] });
+
+    const manifest = JSON.parse(await readFile(join(app, "package.json"), "utf-8")) as {
+      scripts: { postinstall: string };
+    };
+    const hook = spawnSync(manifest.scripts.postinstall, {
+      cwd: app,
+      shell: true,
+      env: { ...process.env, KNARR_HOME: knarrHome, NO_COLOR: "1", CI: "1" },
+      encoding: "utf-8",
+      timeout: 60_000,
+    });
+
+    expect(hook.status).toBe(0);
+    expect(hook.stderr).toContain("Linked packages were NOT restored after this install");
+  });
+
+  it("exits 1 when check finds an error", async () => {
+    const empty = join(fixtures, "empty");
+    await mkdir(empty, { recursive: true });
+
+    const run = knarr(["check", "--json"], empty);
+
+    expect(run.status).toBe(1);
+    expect(oneDocument(run)).toMatchObject({ passed: false });
+  });
+
+  it("exits 1 from dev --all on a dependency cycle, like push --all", async () => {
+    const root = await writeWorkspace();
+    for (const [name, dep] of [["ws-a", "ws-b"], ["ws-b", "ws-a"]] as const) {
+      const dir = join(root, "packages", name);
+      await writeLibrary(dir, name);
+      await writeFile(
+        join(dir, "package.json"),
+        JSON.stringify({
+          name,
+          version: "1.0.0",
+          main: "dist/index.js",
+          files: ["dist"],
+          dependencies: { [dep]: "workspace:*" },
+        })
+      );
+    }
+
+    const push = knarr(["push", "--all", "--json"], root);
+    const dev = knarr(["dev", "--all", "--json"], root);
+
+    expect(push.status).toBe(1);
+    expect(dev.status).toBe(1);
+    expect(dev.stdout).toBe("");
+    expect(dev.stderr).toContain("Dependency cycle detected");
+  });
+
+  it("exits 1 when update finds a package missing from the store", async () => {
+    const { app } = await linkLibrary();
+    await rm(join(knarrHome, "store"), { recursive: true, force: true });
+
+    const run = knarr(["update", "--json"], app);
+
+    expect(run.status).toBe(1);
+    expect(oneDocument(run)).toMatchObject({ updated: 0, missing: 1 });
   });
 });

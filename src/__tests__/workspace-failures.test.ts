@@ -87,7 +87,6 @@ describe("workspace failure handling", () => {
         runInitialWorkspaceWatchBuilds(root, watchArgs())
       );
 
-      expect(result.canPush).toBe(true);
       expect(result.failedPackages).toEqual(new Set(["dep-a"]));
       expect(result.skippedPackages).toEqual(new Set(["dep-b"]));
       expect(

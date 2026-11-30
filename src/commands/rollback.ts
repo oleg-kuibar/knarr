@@ -70,6 +70,7 @@ export default defineCommand({
     if (entries.length === 0) {
       consola.info("No build history available");
       outputRollback({ rolledBack: false });
+      process.exitCode = 1;
       return;
     }
 
@@ -87,6 +88,7 @@ export default defineCommand({
           );
         }
         outputRollback({ rolledBack: false });
+        process.exitCode = 1;
         return;
       }
     } else {
@@ -118,6 +120,7 @@ export default defineCommand({
     if (!restored) {
       consola.error(`Failed to restore build ${targetBuildId}`);
       outputRollback({ rolledBack: false, buildId: targetBuildId });
+      process.exitCode = 1;
       return;
     }
 
