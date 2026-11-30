@@ -28,10 +28,11 @@ export default defineCommand({
       description: "Allow publishing private packages",
       default: false,
     },
-    "no-scripts": {
+    scripts: {
       type: "boolean",
-      description: "Skip prepack/postpack lifecycle hooks",
-      default: false,
+      description: "Run prepack/postpack lifecycle hooks",
+      negativeDescription: "Skip prepack/postpack lifecycle hooks",
+      default: true,
     },
     recursive: {
       type: "boolean",
@@ -39,10 +40,11 @@ export default defineCommand({
       description: "Publish all packages in the workspace",
       default: false,
     },
-    "no-check": {
+    check: {
       type: "boolean",
-      description: "Skip pre-flight validation checks",
-      default: false,
+      description: "Run pre-flight validation checks",
+      negativeDescription: "Skip pre-flight validation checks",
+      default: true,
     },
   },
   async run({ args }) {
@@ -52,11 +54,10 @@ export default defineCommand({
 
     const publishOpts = {
       allowPrivate: args.private,
-      runScripts: !args["no-scripts"],
+      runScripts: args.scripts,
     };
 
-    // Run pre-flight checks unless --no-check
-    if (!args["no-check"] && !args.recursive) {
+    if (args.check && !args.recursive) {
       const { runPreflightChecks } = await import("../utils/preflight.js");
       const issues = await runPreflightChecks(dir);
       for (const issue of issues) {

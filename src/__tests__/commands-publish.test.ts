@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import publishCommand from "../commands/publish.js";
+import pushCommand from "../commands/push.js";
 import { exists } from "../utils/fs.js";
 import { createSandbox, destroySandbox, linkLib, runCli, writeJson, type Sandbox } from "./helpers/cli.js";
 
@@ -71,7 +73,7 @@ describe("knarr publish", () => {
     expect(run.stderr).toContain("No package.json found");
   });
 
-  it.fails("skips pre-flight checks with --no-check", async () => {
+  it("skips pre-flight checks with --no-check", async () => {
     await writeJson(join(sb.lib, "package.json"), { name: "test-lib", version: "1.0.0", main: "dist/missing.js" });
     const run = await runCli(publishCommand, ["--no-check"], { cwd: sb.lib, flags: [] });
     expect(run.exitCode).toBeNull();
@@ -98,7 +100,7 @@ describe("knarr publish", () => {
     expect(await exists(join(storePackage("test-lib"), "dist", "from-hook.txt"))).toBe(true);
   });
 
-  it.fails("skips lifecycle hooks with --no-scripts", async () => {
+  it("skips lifecycle hooks with --no-scripts", async () => {
     await addHook();
     await runCli(publishCommand, ["--no-scripts"], { cwd: sb.lib });
     expect(await exists(join(storePackage("test-lib"), "dist", "from-hook.txt"))).toBe(false);
@@ -156,5 +158,25 @@ describe("knarr publish", () => {
     const run = await runCli(publishCommand, ["--recursive"], { cwd: sb.lib, flags: [] });
     expect(run.exitCode).toBe(1);
     expect(run.stderr).toContain("No workspace packages found");
+  });
+});
+
+describe("negatable flags", () => {
+  it("skips lifecycle hooks on push with --no-scripts", async () => {
+    await addHook();
+    await runCli(pushCommand, ["--no-scripts"], { cwd: sb.lib });
+    expect(await exists(join(storePackage("test-lib"), "dist", "index.js"))).toBe(true);
+    expect(await exists(join(storePackage("test-lib"), "dist", "from-hook.txt"))).toBe(false);
+  });
+
+  it("declares every --no-X flag as the positive boolean citty negates", async () => {
+    const commandsDir = join(import.meta.dirname, "..", "commands");
+    const negated: string[] = [];
+    for (const file of await readdir(commandsDir)) {
+      const mod: { default?: { args?: object } } = await import(pathToFileURL(join(commandsDir, file)).href);
+      const args = mod.default?.args ?? {};
+      negated.push(...Object.keys(args).filter((name) => /^no[-A-Z]/.test(name)).map((name) => `${file}: ${name}`));
+    }
+    expect(negated).toEqual([]);
   });
 });

@@ -117,7 +117,7 @@ describe("WatchOrchestrator", () => {
   it("pushes only the changed package when cascade is off", async () => {
     root = await createWorkspace(chain);
     const workspaceRoot = root;
-    void startMultiWatchMode(workspaceRoot, { build: "node build.cjs", "no-cascade": true }, {});
+    void startMultiWatchMode(workspaceRoot, { build: "node build.cjs", cascade: false }, {});
     await vi.waitFor(() => expect(mocks.watchers.size).toBe(4));
 
     await watcherFor("a").onChange();
