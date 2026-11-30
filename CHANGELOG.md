@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Breaking
+
+- Removed internal helpers from the `knarr` API before 1.0: `ringBell`, `Timer`, `isNodeError`, `normalizePath`, `recordMutation`, `printDryRunReport`, `resetMutations`, `isComplexConfig`, `killActiveBuild`, `WatchOrchestrator`, and the types `MutationType` and `DryRunMutation`. They were plumbing for the CLI, not part of Knarr's job, so 1.0 doesn't freeze them. Use `knarr dev --all` for cascading workspace watch.
+- `doPush()` is documented as resolving with a `PushSummary`, and `PushSummary`, `PushConsumerResult` and `PushAllOptions` are now exported, so code can name the types that `doPush()` and `doPushAll()` already use.
+
 ### Fixes
 
 - `--no-scripts` (`publish`, `push`, `dev`), `--no-check` (`publish`), and `--no-cascade` (`push`, `dev`) now take effect. citty parses `--no-X` as `X=false`, so the flags declared as `no-X` were always off: hooks and pre-flight checks still ran and cascading rebuilds stayed on.
