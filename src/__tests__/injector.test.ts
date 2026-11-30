@@ -388,6 +388,46 @@ describe("inject into an npm node_modules link", () => {
     expect(await readFile(join(outside, "lib", "dist", "index.js"), "utf-8")).toBe("source");
   });
 
+  it("refuses a linked package inside a scope directory that links outside node_modules", async () => {
+    await npmConsumer();
+    await dirLink(outside, join(consumer, "node_modules", "@scope"));
+    await writePackage(join(outside, "real-lib"), { name: "@scope/lib", version: "1.0.0" }, "source");
+    await dirLink(join(outside, "real-lib"), join(outside, "lib"));
+    await writePackage(lib, { name: "@scope/lib", version: "1.0.0", files: ["dist"] }, "linked");
+    await publish(lib);
+    const entry = await getStoreEntry("@scope/lib", "1.0.0");
+    if (!entry) throw new Error("@scope/lib was not published");
+
+    await expect(inject(entry, consumer, "npm")).rejects.toThrow("through a linked parent directory");
+
+    expect((await lstat(join(outside, "lib"))).isSymbolicLink()).toBe(true);
+    expect(await readFile(join(outside, "real-lib", "dist", "index.js"), "utf-8")).toBe("source");
+  });
+
+  it("reports a dry run over a link as a fresh copy without touching the linked source", async () => {
+    await npmConsumer();
+    await writePackage(outside, { name: "lib", version: "1.0.0" }, "source");
+    await mkdir(join(outside, "src"), { recursive: true });
+    await writeFile(join(outside, "src", "index.ts"), "export {}");
+    await dirLink(outside, directLink());
+    const entry = await publishLib();
+    process.argv = ["node", "knarr", "--dry-run"];
+    initFlags();
+    resetMutations();
+
+    const result = await inject(entry, consumer, "npm");
+
+    const removedOutsideLink = getMutations().filter(
+      (m) => m.type === "remove" && m.path.startsWith(directLink()) && m.path !== directLink()
+    );
+    expect(removedOutsideLink).toEqual([]);
+    expect(result.copied).toBeGreaterThan(0);
+    expect(result.removed).toBe(0);
+    expect(consola.warn).toHaveBeenCalledWith(expect.stringContaining("Knarr would replace the link"));
+    expect((await lstat(directLink())).isSymbolicLink()).toBe(true);
+    expect(await readFile(join(outside, "src", "index.ts"), "utf-8")).toBe("export {}");
+  });
+
   it("skips bin links when node_modules/.bin leaves node_modules", async () => {
     await npmConsumer();
     await dirLink(outside, join(consumer, "node_modules", ".bin"));
