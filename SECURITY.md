@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Only the latest published version of `knarr` on npm receives security fixes. Fixes ship as patch releases; a fix that needs a breaking change ships in the next minor release while Knarr is 0.x.
+Only the latest 1.x minor release of `knarr` on npm receives security fixes. Fixes ship as patch releases. A fix that needs a breaking change ships in a new major release, and the advisory says so. Prereleases, such as those under the `canary` dist-tag, get no fixes. Upgrade to the stable release. See the [stability policy](docs/adr/0005-stability-policy-for-1-0.md).
 
 ## Reporting a vulnerability
 
