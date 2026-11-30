@@ -6,6 +6,8 @@ export interface KnarrMeta {
   sourcePath: string;
   /** 8-char hex ID derived from content hash. Missing in pre-buildId store entries. */
   buildId?: string;
+  /** When this build stopped being live. Set on history entries only. */
+  replacedAt?: string;
 }
 
 /** A store entry representing a published package */
@@ -56,6 +58,8 @@ export interface HistoryEntry {
   buildId: string;
   contentHash: string;
   publishedAt: string;
+  /** When this build stopped being live. History is ordered by this, newest first. */
+  replacedAt: string;
   sourcePath: string;
   /** Path to the history entry's package directory */
   packageDir: string;

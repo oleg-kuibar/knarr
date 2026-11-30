@@ -407,7 +407,7 @@ Checks performed:
 | .gitignore | `.knarr/` is listed |
 | Postinstall restore | `package.json` restores links after installs |
 
-Each check reports PASS, WARN, or FAIL with an actionable message. By default, `doctor` is read-only. With `--fix`, Knarr repairs safe setup issues such as stale consumer registrations, missing `.knarr/` ignores, missing restore hooks, missing state files, and supported bundler integration gaps. Corrupt state files are never rewritten automatically; Knarr prints the recovery commands instead.
+Each check reports PASS, WARN, or FAIL with an actionable message. By default, `doctor` is read-only. With `--fix`, Knarr repairs safe setup issues such as stale consumer registrations, missing `.knarr/` ignores, missing restore hooks, missing state files, and supported bundler integration gaps. Corrupt state files are never rewritten automatically; Knarr prints the recovery commands instead. `doctor` exits with code 1 when any check fails and `--fix` did not repair it, so CI can gate on it.
 
 Use `--json` for machine-readable output. JSON results include `fixable`, `fixed`, `fixes`, and `unfixableReason` fields for repair-aware tooling.
 

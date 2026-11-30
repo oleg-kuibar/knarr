@@ -115,8 +115,9 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
     published = await publish(fromPath);
   }
 
-  const entry = pinnedVersion
-    ? await getStoreEntry(packageName, pinnedVersion)
+  const linkVersion = pinnedVersion ?? (published?.name === packageName ? published.version : undefined);
+  const entry = linkVersion
+    ? await getStoreEntry(packageName, linkVersion)
     : await findStoreEntry(packageName);
   const previewable =
     published?.name === packageName && (!pinnedVersion || published.version === pinnedVersion);

@@ -6,7 +6,7 @@ import { consola } from "../utils/console.js";
 import pLimit from "../utils/concurrency.js";
 import { availableParallelism } from "node:os";
 import type { PackageJson, KnarrMeta } from "../types.js";
-import { getStoreEntryPath } from "../utils/paths.js";
+import { getStoreEntryPath, getStoreHistoryPath } from "../utils/paths.js";
 import { resolvePackFiles } from "../utils/pack-list.js";
 import { computeContentHash } from "../utils/hash.js";
 import { copyWithCoW, ensureDir, ensurePrivateDir, removeDir, moveDir, exists, atomicWriteFile } from "../utils/fs.js";
@@ -18,6 +18,7 @@ import { recordMutation } from "../utils/dry-run.js";
 import { validatePackageIdentity } from "../utils/validators.js";
 import { inspectProjectPackageManager } from "../utils/package-manager.js";
 import { asPackageJson, parseJsonObject, readJsonObject } from "../utils/json.js";
+import { loadKnarrConfig } from "../utils/config.js";
 
 export interface PublishOptions {
   allowPrivate?: boolean;
@@ -25,7 +26,7 @@ export interface PublishOptions {
   runScripts?: boolean;
   /** Force publish, bypassing hash comparison */
   force?: boolean;
-  /** Max historical builds to keep (default: 3). Set to 0 to disable. */
+  /** Max historical builds to keep (default: package.json#knarr.historyLimit, else 3). Set to 0 to disable. */
   historyLimit?: number;
 }
 
@@ -265,8 +266,13 @@ export async function publish(
         // We read from `oldDir` (the renamed aside) so the live entry is never mutated.
         if (hadOld && !isDryRun()) {
           try {
+            const oldHistoryDir = join(oldDir, "history");
+            if (await exists(oldHistoryDir)) {
+              await moveDir(oldHistoryDir, getStoreHistoryPath(filePkg.name, filePkg.version));
+            }
             const { captureHistory } = await import("./history.js");
-            await captureHistory(filePkg.name, filePkg.version, oldDir, options.historyLimit);
+            const historyLimit = options.historyLimit ?? (await loadKnarrConfig(packageDir)).historyLimit;
+            await captureHistory(filePkg.name, filePkg.version, oldDir, historyLimit);
           } catch (err) {
             verbose(`[publish] History capture failed: ${err instanceof Error ? err.message : String(err)}`);
           }

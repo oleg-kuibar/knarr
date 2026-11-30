@@ -32,8 +32,9 @@ const consumerPkg = () => join(sb.consumer, "package.json");
 
 async function doctor(args: string[] = [], flags: string[] = ["--json"]) {
   const run = await runCli(doctorCommand, args, { cwd: sb.consumer, flags });
-  expect(run.exitCode).toBeUndefined();
   const checks: Check[] = run.json.results;
+  const unresolved = checks.some((c) => c.status === "fail" && !c.fixed);
+  expect(run.exitCode).toBe(unresolved ? 1 : undefined);
   const find = (name: string) => {
     const found = checks.find((c) => c.name === name);
     if (!found) throw new Error(`no check named ${name}: ${checks.map((c) => c.name).join(", ")}`);
@@ -143,6 +144,7 @@ describe("knarr doctor", () => {
     const human = await runCli(doctorCommand, [], { cwd: sb.consumer, flags: [] });
     expect(human.stdout).toMatch(/FAIL.*Store: test-lib/);
     expect(human.stderr).toContain("issue(s) found that need attention");
+    expect(human.exitCode).toBe(1);
   });
 
   it("reports a corrupt global registry without touching it", async () => {

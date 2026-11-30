@@ -1,9 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import publishCommand from "../commands/publish.js";
 import pushCommand from "../commands/push.js";
+import devCommand from "../commands/dev.js";
+import rollbackCommand from "../commands/rollback.js";
+import { parseArgs } from "citty";
 import { exists } from "../utils/fs.js";
+import { listHistory } from "../core/history.js";
 import { createSandbox, destroySandbox, linkLib, runCli, writeJson, type Sandbox } from "./helpers/cli.js";
 
 let sb: Sandbox;
@@ -152,6 +156,58 @@ describe("knarr publish", () => {
     expect(await exists(storePackage("pkg-b"))).toBe(false);
   });
 
+  it("keeps up to package.json#knarr.historyLimit old builds across publishes", async () => {
+    await writeJson(join(sb.lib, "package.json"), {
+      name: "test-lib",
+      version: "1.0.0",
+      main: "dist/index.js",
+      files: ["dist"],
+      knarr: { historyLimit: 2 },
+    });
+    for (const build of ["one", "two", "three", "four"]) {
+      await writeFile(join(sb.lib, "dist", "index.js"), `module.exports = ${JSON.stringify(build)};`);
+      await runCli(publishCommand, [], { cwd: sb.lib });
+    }
+    expect(await listHistory("test-lib", "1.0.0")).toHaveLength(2);
+  });
+
+  async function publishBuilds(...builds: string[]): Promise<void> {
+    for (const build of builds) {
+      await writeFile(join(sb.lib, "dist", "index.js"), `module.exports = ${JSON.stringify(build)};`);
+      await runCli(publishCommand, [], { cwd: sb.lib });
+    }
+  }
+
+  async function rollbackTarget(): Promise<string> {
+    const [newest] = await listHistory("test-lib", "1.0.0");
+    if (!newest) throw new Error("expected history");
+    return readFile(join(newest.packageDir, "dist", "index.js"), "utf-8");
+  }
+
+  it.each([
+    ["a build already in history", ["A", "B", "A", "C"], [], "A"],
+    ["a build restored by rollback", ["A", "B", "C"], ["D"], "B"],
+    ["a build replaced by rollback and then republished", ["A", "B", "A"], ["A"], "B"],
+  ])("makes the build a publish just replaced the rollback target, for %s", async (_case, before, after, expected) => {
+    await publishBuilds(...before);
+    if (after.length > 0) {
+      await runCli(rollbackCommand, ["--yes"], { cwd: sb.lib });
+      await publishBuilds(...after);
+    }
+    expect(await rollbackTarget()).toContain(JSON.stringify(expected));
+  });
+
+  it("honors each workspace package's historyLimit on push --all", async () => {
+    const root = await makeWorkspace({
+      a: { name: "pkg-a", version: "1.0.0", main: "dist/index.js", files: ["dist"], knarr: { historyLimit: 0 } },
+    });
+    for (const build of ["one", "two"]) {
+      await writeFile(join(root, "packages", "a", "dist", "index.js"), `module.exports = ${JSON.stringify(build)};`);
+      await runCli(pushCommand, ["--all"], { cwd: root });
+    }
+    expect(await listHistory("pkg-a", "1.0.0")).toHaveLength(0);
+  });
+
   it("fails --recursive outside a workspace", async () => {
     await writeJson(join(sb.lib, "package.json"), { name: "root", version: "1.0.0", workspaces: [] });
     const run = await runCli(publishCommand, ["--recursive"], { cwd: sb.lib, flags: [] });
@@ -166,5 +222,18 @@ describe("negatable flags", () => {
     await runCli(pushCommand, ["--no-scripts"], { cwd: sb.lib });
     expect(await exists(join(storePackage("test-lib"), "dist", "index.js"))).toBe(true);
     expect(await exists(join(storePackage("test-lib"), "dist", "from-hook.txt"))).toBe(false);
+  });
+});
+
+describe("--notify", () => {
+  it.each([
+    ["push", pushCommand],
+    ["dev", devCommand],
+  ])("is unset on %s without the flag, so package.json#knarr.notify applies", (_name, command) => {
+    const args = command.args;
+    if (!args || typeof args === "function" || args instanceof Promise) throw new Error("expected static args");
+    expect(parseArgs([], args)["notify"]).toBeUndefined();
+    expect(parseArgs(["--notify"], args)["notify"]).toBe(true);
+    expect(parseArgs(["--no-notify"], args)["notify"]).toBe(false);
   });
 });
