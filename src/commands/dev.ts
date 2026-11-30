@@ -57,7 +57,6 @@ export default defineCommand({
     notify: {
       type: "boolean",
       description: "Ring terminal bell on push completion",
-      default: false,
     },
     cascade: {
       type: "boolean",
@@ -73,7 +72,6 @@ export default defineCommand({
     const pushOptions = {
       runScripts: args.scripts,
       force: args.force,
-      historyLimit: config.historyLimit,
     };
 
     if (args.all) {

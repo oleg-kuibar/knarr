@@ -45,9 +45,13 @@ export async function captureHistory(
   const historyDir = getStoreHistoryPath(name, version);
   const entryDir = getHistoryEntryPath(name, version, buildId);
 
-  // Don't re-capture the same buildId
+  const limit = historyLimit ?? DEFAULT_HISTORY_LIMIT;
+  const historyMeta = JSON.stringify({ ...meta, replacedAt: new Date().toISOString() }, null, 2);
+
   if (await exists(entryDir)) {
-    verbose(`[history] Build ${buildId} already in history, skipping`);
+    await atomicWriteFile(join(entryDir, ".knarr-meta.json"), historyMeta);
+    verbose(`[history] Build ${buildId} already in history, marked it as just replaced`);
+    await pruneHistory(name, version, limit);
     return;
   }
 
@@ -68,7 +72,7 @@ export async function captureHistory(
     // Copy meta
     await atomicWriteFile(
       join(tmpHistoryEntry, ".knarr-meta.json"),
-      JSON.stringify(meta, null, 2)
+      historyMeta
     );
 
     await moveDir(tmpHistoryEntry, entryDir);
@@ -78,13 +82,11 @@ export async function captureHistory(
     await removeDir(tmpHistoryEntry);
   }
 
-  // Prune excess history entries
-  const limit = historyLimit ?? DEFAULT_HISTORY_LIMIT;
   await pruneHistory(name, version, limit);
 }
 
 /**
- * List all history entries for a package, sorted by publishedAt (newest first).
+ * List all history entries for a package, newest replacedAt first, then newest publishedAt.
  */
 export async function listHistory(
   name: string,
@@ -110,6 +112,7 @@ export async function listHistory(
         buildId: meta.buildId ?? buildId,
         contentHash: meta.contentHash,
         publishedAt: meta.publishedAt,
+        replacedAt: meta.replacedAt ?? meta.publishedAt,
         sourcePath: meta.sourcePath,
         packageDir: join(entryDir, "package"),
       });
@@ -119,7 +122,10 @@ export async function listHistory(
   }
 
   // Sort newest first
-  result.sort((a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime());
+  const time = (iso: string): number => new Date(iso).getTime();
+  result.sort(
+    (a, b) => time(b.replacedAt) - time(a.replacedAt) || time(b.publishedAt) - time(a.publishedAt)
+  );
   return result;
 }
 
@@ -140,6 +146,7 @@ export async function getHistoryEntry(
       buildId: meta.buildId ?? buildId,
       contentHash: meta.contentHash,
       publishedAt: meta.publishedAt,
+      replacedAt: meta.replacedAt ?? meta.publishedAt,
       sourcePath: meta.sourcePath,
       packageDir: join(entryDir, "package"),
     };
@@ -168,7 +175,7 @@ export async function restoreHistoryEntry(
   const historyMeta = join(historyEntryDir, ".knarr-meta.json");
 
   // Read the history meta first (before any mutations) so failure is clean
-  const metaContent = await readFile(historyMeta, "utf-8");
+  const metaContent = JSON.stringify({ ...(await readMetaFile(historyMeta)), replacedAt: undefined }, null, 2);
 
   const storePkg = join(storeEntryDir, "package");
   const storeMeta = join(storeEntryDir, ".knarr-meta.json");
