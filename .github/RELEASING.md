@@ -23,6 +23,10 @@ Releases go out only through the **Publish** workflow (`.github/workflows/publis
 
 5. Open a PR titled `chore: release <version>` and merge it after CI passes.
 
+### Prereleases
+
+A version with a prerelease identifier, such as `1.0.0-canary.0` or `1.0.0-rc.1`, publishes under the npm dist-tag named by that identifier (`canary`, `rc`) and creates a GitHub prerelease. `latest` doesn't move, so `npm install knarr` keeps resolving to the last stable release. A prerelease without a named identifier, such as `1.0.0-0`, or with one npm can't use as a tag (`latest`, `x`, `v1`), fails the verify job. A stable version publishes without `--tag`, so npm still refuses to move `latest` to a lower version. Give a prerelease its own `## <version>` section in `CHANGELOG.md`, and keep `## Unreleased` for the entries that follow it.
+
 ## 2. Run the dry run
 
 Run **Actions → Publish** on `master` with **Dry run** checked, or:
@@ -49,7 +53,7 @@ The workflow runs three jobs:
 Afterwards, check:
 
 ```bash
-npm view knarr version dist-tags
+npm view knarr dist-tags
 npx knarr@<version> --help
 ```
 

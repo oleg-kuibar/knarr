@@ -1,74 +1,272 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { basename } from "node:path";
+import { rm } from "node:fs/promises";
 import type { PushSummary } from "../core/push-engine.js";
+import type { WatchOptions } from "../types.js";
+import { consola } from "../utils/console.js";
+import { createWorkspace } from "./helpers/workspace.js";
+import type { WorkspacePackageSpec } from "./helpers/workspace.js";
 
-const pushMocks = vi.hoisted(() => ({
-  doPush: vi.fn(),
+interface FakeWatcher {
+  dir: string;
+  options: WatchOptions;
+  onChange: () => Promise<void>;
+  closed: boolean;
+  closeError?: Error;
+}
+
+const mocks = vi.hoisted(() => ({
+  doPush: vi.fn<(dir: string) => Promise<PushSummary>>(),
+  runBuildCommand: vi.fn<(cmd: string, cwd: string, label?: string) => Promise<boolean>>(),
+  watchers: new Map<string, FakeWatcher>(),
 }));
 
 vi.mock("../core/push-engine.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../core/push-engine.js")>();
+  return { ...actual, doPush: mocks.doPush };
+});
+
+vi.mock("../core/watcher.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../core/watcher.js")>();
   return {
     ...actual,
-    doPush: pushMocks.doPush,
+    runBuildCommand: mocks.runBuildCommand,
+    startWatcher: async (dir: string, options: WatchOptions, onChange: () => Promise<void>) => {
+      const watcher: FakeWatcher = { dir, options, onChange, closed: false };
+      mocks.watchers.set(options.label ?? basename(dir), watcher);
+      return {
+        close: async () => {
+          watcher.closed = true;
+          if (watcher.closeError) throw watcher.closeError;
+        },
+      };
+    },
   };
 });
 
-import { WatchOrchestrator } from "../core/watch-orchestrator.js";
+const { WatchOrchestrator } = await import("../core/watch-orchestrator.js");
+const { startMultiWatchMode } = await import("../core/push-engine.js");
 
-type TestPackageEntry = {
-  dir: string;
-  buildCmd?: string;
-  state: "idle" | "building" | "queued";
-  watcher: { close: () => Promise<void> };
-};
-
-/** The private internals these tests drive (reached through an unknown cast). */
-type TestWatchOrchestrator = {
-  packages: Map<string, TestPackageEntry>;
-  dependents: Map<string, Set<string>>;
-  requestRebuild(name: string): Promise<void>;
-};
+let root: string | null = null;
+let pushed: string[];
+let built: string[];
+let signalBaseline: Map<NodeJS.Signals, Function[]>;
+const signals: NodeJS.Signals[] = ["SIGINT", "SIGTERM"];
 
 beforeEach(() => {
-  pushMocks.doPush.mockReset();
+  signalBaseline = new Map(signals.map((signal) => [signal, process.rawListeners(signal)]));
+  pushed = [];
+  built = [];
+  mocks.watchers.clear();
+  mocks.doPush.mockReset();
+  mocks.doPush.mockImplementation(async (dir) => {
+    pushed.push(basename(dir));
+    return pushSummary(basename(dir));
+  });
+  mocks.runBuildCommand.mockReset();
+  mocks.runBuildCommand.mockImplementation(async (_cmd, cwd) => {
+    built.push(basename(cwd));
+    return true;
+  });
+  for (const level of ["info", "warn", "error", "success"] as const) {
+    vi.spyOn(consola, level).mockImplementation(() => {});
+  }
 });
 
+afterEach(async () => {
+  for (const signal of signals) {
+    const baseline = signalBaseline.get(signal) ?? [];
+    for (const listener of process.rawListeners(signal)) {
+      if (baseline.includes(listener)) continue;
+      process.removeListener(signal, listener as NodeJS.SignalsListener);
+      if (signal === "SIGINT") (listener as NodeJS.SignalsListener)(signal);
+    }
+  }
+  vi.restoreAllMocks();
+  if (root) await rm(root, { recursive: true, force: true });
+  root = null;
+});
+
+const chain: WorkspacePackageSpec[] = [
+  { name: "a" },
+  { name: "b", dependencies: { a: "workspace:*" } },
+  { name: "c", dependencies: { b: "workspace:*" } },
+  { name: "d" },
+];
+
+async function startWatching(
+  specs: WorkspacePackageSpec[],
+  cascade = true,
+  args: Record<string, string | boolean> = { build: "node build.cjs" }
+): Promise<{ running: Promise<void> }> {
+  root = await createWorkspace(specs);
+  const running = new WatchOrchestrator(cascade).start(root, args, {});
+  const publishable = specs.filter((s) => !s.private).length;
+  await vi.waitFor(() => expect(mocks.watchers.size).toBe(publishable));
+  return { running };
+}
+
+function watcherFor(name: string): FakeWatcher {
+  const watcher = mocks.watchers.get(name);
+  if (!watcher) throw new Error(`no watcher for ${name}`);
+  return watcher;
+}
+
 describe("WatchOrchestrator", () => {
-  it("does not cascade rebuilds after partial push failures", async () => {
-    pushMocks.doPush.mockResolvedValue(pushSummary({ failedConsumers: 1 }));
+  it("pushes the changed package, then rebuilds and pushes its dependents in dependency order", async () => {
+    await startWatching(chain);
 
-    const orchestrator = new WatchOrchestrator(true) as unknown as TestWatchOrchestrator;
-    orchestrator.packages.set("dep-a", packageEntry("/tmp/dep-a"));
-    orchestrator.packages.set("dep-b", packageEntry("/tmp/dep-b"));
-    orchestrator.dependents.set("dep-a", new Set(["dep-b"]));
-    orchestrator.dependents.set("dep-b", new Set());
+    await watcherFor("a").onChange();
 
-    await orchestrator.requestRebuild("dep-a");
+    expect(pushed).toEqual(["a", "b", "c"]);
+    expect(built).toEqual(["b", "c"]);
+  });
 
-    expect(pushMocks.doPush).toHaveBeenCalledTimes(1);
-    expect(pushMocks.doPush).toHaveBeenCalledWith("/tmp/dep-a", {});
+  it("pushes only the changed package when cascade is off", async () => {
+    root = await createWorkspace(chain);
+    const workspaceRoot = root;
+    void startMultiWatchMode(workspaceRoot, { build: "node build.cjs", cascade: false }, {});
+    await vi.waitFor(() => expect(mocks.watchers.size).toBe(4));
+
+    await watcherFor("a").onChange();
+
+    expect(pushed).toEqual(["a"]);
+    expect(built).toEqual([]);
+  });
+
+  it("stops the cascade at a dependent whose build fails", async () => {
+    await startWatching(chain);
+    mocks.runBuildCommand.mockImplementation(async (_cmd, cwd) => {
+      built.push(basename(cwd));
+      return basename(cwd) !== "b";
+    });
+
+    await watcherFor("a").onChange();
+
+    expect(pushed).toEqual(["a"]);
+    expect(built).toEqual(["b"]);
+  });
+
+  it("does not cascade after a push that failed for some consumers", async () => {
+    await startWatching(chain);
+    mocks.doPush.mockImplementation(async (dir) => {
+      pushed.push(basename(dir));
+      return pushSummary(basename(dir), 1);
+    });
+
+    await expect(watcherFor("a").onChange()).rejects.toThrow("Push for a failed for 1 consumer(s)");
+
+    expect(pushed).toEqual(["a"]);
+    expect(built).toEqual([]);
+  });
+
+  it("reports a dependent's push error without rebuilding further dependents", async () => {
+    await startWatching(chain);
+    mocks.doPush.mockImplementation(async (dir) => {
+      pushed.push(basename(dir));
+      if (basename(dir) === "b") throw new Error("disk full");
+      return pushSummary(basename(dir));
+    });
+
+    await watcherFor("a").onChange();
+
+    expect(pushed).toEqual(["a", "b"]);
+    expect(consola.warn).toHaveBeenCalledWith("[cascade] Push failed for b: disk full");
+  });
+
+  it("coalesces changes that arrive during a build into one follow-up rebuild", async () => {
+    await startWatching(chain, false);
+    let release: () => void = () => {};
+    mocks.doPush.mockImplementationOnce(async (dir) => {
+      pushed.push(basename(dir));
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return pushSummary(basename(dir));
+    });
+
+    const first = watcherFor("a").onChange();
+    await vi.waitFor(() => expect(pushed).toEqual(["a"]));
+    await watcherFor("a").onChange();
+    await watcherFor("a").onChange();
+    expect(pushed).toEqual(["a"]);
+
+    release();
+    await first;
+
+    expect(pushed).toEqual(["a", "a"]);
+    expect(built).toEqual(["a"]);
+  });
+
+  it("passes each package's watch settings to its watcher", async () => {
+    await startWatching(
+      [
+        { name: "a", knarr: { cooldown: 900, debounce: 50, notify: true } },
+        { name: "b" },
+      ],
+      true,
+      { build: "node build.cjs", debounce: "250", cooldown: "soon" }
+    );
+
+    expect(watcherFor("a").options).toMatchObject({
+      buildCmd: "node build.cjs",
+      debounce: 250,
+      cooldown: 900,
+      notify: true,
+      label: "a",
+    });
+    expect(watcherFor("b").options).toMatchObject({ notify: false, label: "b" });
+  });
+
+  it("skips private packages", async () => {
+    await startWatching([{ name: "a" }, { name: "internal", private: true }]);
+
+    expect([...mocks.watchers.keys()]).toEqual(["a"]);
+    expect(consola.info).toHaveBeenCalledWith("Skipping 1 private workspace package(s)");
+  });
+
+  it("returns without watching when no package is publishable", async () => {
+    root = await createWorkspace([{ name: "internal", private: true }]);
+
+    await new WatchOrchestrator(true).start(root, { build: "node build.cjs" }, {});
+
+    expect(mocks.watchers.size).toBe(0);
+    expect(consola.warn).toHaveBeenCalledWith("No publishable workspace packages found");
+  });
+
+  it("refuses to watch a workspace with a dependency cycle", async () => {
+    root = await createWorkspace([
+      { name: "a", dependencies: { b: "workspace:*" } },
+      { name: "b", dependencies: { a: "workspace:*" } },
+    ]);
+
+    await new WatchOrchestrator(true).start(root, { build: "node build.cjs" }, {});
+
+    expect(mocks.watchers.size).toBe(0);
+    expect(vi.mocked(consola.error).mock.calls[0]?.[0]).toMatch(/^Cannot watch: /);
+  });
+
+  it("closes every watcher on SIGINT and resolves even when one close fails", async () => {
+    const { running } = await startWatching(chain);
+    watcherFor("b").closeError = new Error("busy");
+
+    process.emit("SIGINT");
+    await running;
+
+    expect([...mocks.watchers.values()].every((w) => w.closed)).toBe(true);
+    expect(consola.warn).toHaveBeenCalledWith("Watchers did not close cleanly: busy");
   });
 });
 
-function packageEntry(dir: string): TestPackageEntry {
+function pushSummary(name: string, failedConsumers = 0): PushSummary {
   return {
-    dir,
-    state: "idle",
-    watcher: { close: async () => {} },
-  };
-}
-
-function pushSummary(
-  overrides: Partial<PushSummary> = {}
-): PushSummary {
-  return {
-    name: "dep-a",
+    name,
     version: "1.0.0",
     buildId: "build",
     noChange: false,
     consumers: 1,
-    updatedConsumers: 0,
-    failedConsumers: 0,
+    updatedConsumers: 1 - failedConsumers,
+    failedConsumers,
     skippedConsumers: 0,
     copied: 0,
     removed: 0,
@@ -77,6 +275,5 @@ function pushSummary(
     cacheInvalidations: 0,
     elapsed: 0,
     consumerResults: [],
-    ...overrides,
   };
 }
