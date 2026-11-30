@@ -2,6 +2,137 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stdin } from "node:process";
 import { consola } from "../console.js";
 
+const terminal = vi.hoisted(() => ({ answers: [] as string[], questions: [] as string[], closed: 0 }));
+
+vi.mock("node:readline/promises", () => ({
+  createInterface: () => ({
+    question: (query: string) => {
+      terminal.questions.push(query);
+      return Promise.resolve(terminal.answers.shift() ?? "");
+    },
+    close: () => {
+      terminal.closed++;
+    },
+  }),
+}));
+
+describe("consola.prompt in a TTY", () => {
+  const originalIsTTY = stdin.isTTY;
+  let logged: string[];
+
+  async function ask<T>(answer: string, run: () => Promise<T>): Promise<T> {
+    terminal.answers.push(answer);
+    return run();
+  }
+
+  beforeEach(() => {
+    Object.defineProperty(stdin, "isTTY", { value: true, configurable: true });
+    terminal.answers = [];
+    terminal.questions = [];
+    terminal.closed = 0;
+    logged = [];
+    vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+      logged.push(args.join(" "));
+    });
+  });
+
+  afterEach(() => {
+    Object.defineProperty(stdin, "isTTY", { value: originalIsTTY, configurable: true });
+    vi.restoreAllMocks();
+  });
+
+  it("answers confirms from y/yes/n and the default for an empty answer", async () => {
+    await expect(ask("y", () => consola.prompt("Go?", { type: "confirm" }))).resolves.toBe(true);
+    await expect(ask(" YES ", () => consola.prompt("Go?", { type: "confirm" }))).resolves.toBe(true);
+    await expect(ask("n", () => consola.prompt("Go?", { type: "confirm", initial: true }))).resolves.toBe(false);
+    await expect(ask("", () => consola.prompt("Go?", { type: "confirm" }))).resolves.toBe(true);
+    await expect(ask("", () => consola.prompt("Go?", { type: "confirm", initial: false }))).resolves.toBe(false);
+    expect(terminal.questions[0]).toContain("Y/n");
+    expect(terminal.questions[4]).toContain("y/N");
+    expect(terminal.closed).toBe(5);
+  });
+
+  it("returns typed text, trimmed, or the default", async () => {
+    await expect(ask("  tsup  ", () => consola.prompt("Build:", { type: "text", default: "tsc" }))).resolves.toBe("tsup");
+    await expect(ask("", () => consola.prompt("Build:", { type: "text", default: "tsc" }))).resolves.toBe("tsc");
+    await expect(ask("", () => consola.prompt("Name:", { type: "text" }))).resolves.toBe("");
+    expect(terminal.questions[0]).toContain("tsc");
+  });
+
+  it("lists select options and returns the chosen value, falling back to the first", async () => {
+    const options = [
+      { label: "Consumer app", value: "consumer" },
+      { label: "Library", value: "library" },
+    ];
+    await expect(ask("2", () => consola.prompt("Role?", { type: "select", options }))).resolves.toBe("library");
+    expect(logged.join("\n")).toMatch(/Role\?[\s\S]*1\.[\s\S]*Consumer app[\s\S]*2\.[\s\S]*Library/);
+    await expect(ask("9", () => consola.prompt("Role?", { type: "select", options }))).resolves.toBe("consumer");
+    await expect(ask("x", () => consola.prompt("Role?", { type: "select", options }))).resolves.toBe("consumer");
+  });
+
+  it("rejects a select with no options and still closes the terminal", async () => {
+    await expect(ask("1", () => consola.prompt("Pick", { type: "select", options: [] }))).rejects.toThrow("No options");
+    expect(terminal.closed).toBe(1);
+  });
+});
+
+describe("consola log levels", () => {
+  const originalLevel = consola.level;
+  let lines: { stream: string; text: string }[];
+
+  beforeEach(() => {
+    lines = [];
+    for (const stream of ["log", "warn", "error", "debug"] as const) {
+      vi.spyOn(console, stream).mockImplementation((...args: unknown[]) => {
+        lines.push({ stream, text: args.join(" ") });
+      });
+    }
+  });
+
+  afterEach(() => {
+    consola.level = originalLevel;
+    vi.restoreAllMocks();
+  });
+
+  function emitAll(): void {
+    consola.info("info-msg");
+    consola.success("success-msg");
+    consola.warn("warn-msg");
+    consola.error("error-msg");
+    consola.start("start-msg");
+    consola.debug("debug-msg");
+    consola.log("log-msg", "extra");
+  }
+
+  const shown = () => lines.map((l) => l.text.match(/(\w+)-msg/)?.[1]);
+
+  it("shows everything but debug at the default level, on the right streams", () => {
+    consola.level = 3;
+    emitAll();
+    expect(shown()).toEqual(["info", "success", "warn", "error", "start", "log"]);
+    expect(lines.find((l) => l.text.includes("warn-msg"))?.stream).toBe("warn");
+    expect(lines.find((l) => l.text.includes("error-msg"))?.stream).toBe("error");
+    expect(lines.find((l) => l.text.includes("log-msg"))?.text).toBe("log-msg extra");
+  });
+
+  it("adds debug at level 4 and keeps only errors at level 1", () => {
+    consola.level = 4;
+    emitAll();
+    expect(shown()).toContain("debug");
+    lines = [];
+    consola.level = 1;
+    emitAll();
+    expect(shown()).toEqual(["error"]);
+  });
+
+  it("is silent at level -1", () => {
+    consola.level = -1;
+    emitAll();
+    expect(lines).toEqual([]);
+    expect(consola.level).toBe(-1);
+  });
+});
+
 // Under vitest stdin is not a TTY: exactly the CI / script / agent case.
 describe("consola.prompt without a TTY", () => {
   let stderr: string[];

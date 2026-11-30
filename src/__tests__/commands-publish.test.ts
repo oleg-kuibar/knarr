@@ -1,0 +1,170 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import publishCommand from "../commands/publish.js";
+import pushCommand from "../commands/push.js";
+import { exists } from "../utils/fs.js";
+import { createSandbox, destroySandbox, linkLib, runCli, writeJson, type Sandbox } from "./helpers/cli.js";
+
+let sb: Sandbox;
+
+beforeEach(async () => {
+  sb = await createSandbox();
+});
+
+afterEach(async () => {
+  await destroySandbox(sb);
+});
+
+const storePackage = (name: string) => join(sb.home, "store", `${name}@1.0.0`, "package");
+
+async function addHook(): Promise<void> {
+  await writeFile(
+    join(sb.lib, "hook.cjs"),
+    'require("node:fs").writeFileSync(require("node:path").join(__dirname, "dist", "from-hook.txt"), "hook");'
+  );
+  await writeJson(join(sb.lib, "package.json"), {
+    name: "test-lib",
+    version: "1.0.0",
+    main: "dist/index.js",
+    files: ["dist"],
+    scripts: { prepack: "node hook.cjs" },
+  });
+}
+
+async function makeWorkspace(packages: Record<string, object>): Promise<string> {
+  await writeJson(join(sb.lib, "package.json"), { name: "root", private: true, workspaces: ["packages/*"] });
+  for (const [dir, manifest] of Object.entries(packages)) {
+    await mkdir(join(sb.lib, "packages", dir, "dist"), { recursive: true });
+    await writeJson(join(sb.lib, "packages", dir, "package.json"), manifest);
+    await writeFile(join(sb.lib, "packages", dir, "dist", "index.js"), `module.exports = ${JSON.stringify(dir)};`);
+  }
+  return sb.lib;
+}
+
+describe("knarr publish", () => {
+  it("publishes the package in the given directory to the store", async () => {
+    const run = await runCli(publishCommand, [sb.lib], { cwd: sb.consumer });
+    expect(run.exitCode).toBeUndefined();
+    expect(run.json).toMatchObject({ name: "test-lib", version: "1.0.0", skipped: false });
+    expect(run.json.elapsed).toEqual(expect.any(Number));
+    expect(await exists(join(storePackage("test-lib"), "dist", "index.js"))).toBe(true);
+  });
+
+  it("publishes the current directory and skips unchanged content", async () => {
+    await runCli(publishCommand, [], { cwd: sb.lib });
+    const again = await runCli(publishCommand, [], { cwd: sb.lib });
+    expect(again.json).toMatchObject({ name: "test-lib", skipped: true });
+  });
+
+  it("prints pre-flight warnings before publishing", async () => {
+    await writeJson(join(sb.lib, "package.json"), { name: "test-lib", version: "1.0.0", main: "dist/missing.js" });
+    const run = await runCli(publishCommand, [], { cwd: sb.lib, flags: [] });
+    expect(run.exitCode).toBeUndefined();
+    expect(run.stderr).toContain("[MISSING_PATH]");
+    expect(run.stderr).toContain("[EMPTY_FILES]");
+  });
+
+  it("prints pre-flight errors and then fails on a directory without package.json", async () => {
+    const run = await runCli(publishCommand, [join(sb.lib, "dist")], { cwd: sb.consumer, flags: [] });
+    expect(run.exitCode).toBe(1);
+    expect(run.stderr).toContain("[NO_PACKAGE_JSON]");
+    expect(run.stderr).toContain("No package.json found");
+  });
+
+  it("skips pre-flight checks with --no-check", async () => {
+    await writeJson(join(sb.lib, "package.json"), { name: "test-lib", version: "1.0.0", main: "dist/missing.js" });
+    const run = await runCli(publishCommand, ["--no-check"], { cwd: sb.lib, flags: [] });
+    expect(run.exitCode).toBeUndefined();
+    expect(run.stderr).not.toContain("[MISSING_PATH]");
+  });
+
+  it("refuses a private package unless --private is passed", async () => {
+    await writeJson(join(sb.lib, "package.json"), { name: "test-lib", version: "1.0.0", private: true, files: ["dist"] });
+
+    const refused = await runCli(publishCommand, [], { cwd: sb.lib, flags: [] });
+    expect(refused.exitCode).toBe(1);
+    expect(refused.stderr).toContain("--private");
+    expect(await exists(storePackage("test-lib"))).toBe(false);
+
+    const allowed = await runCli(publishCommand, ["--private"], { cwd: sb.lib });
+    expect(allowed.exitCode).toBeUndefined();
+    expect(allowed.json.skipped).toBe(false);
+    expect(await exists(storePackage("test-lib"))).toBe(true);
+  });
+
+  it("runs the prepack hook by default", async () => {
+    await addHook();
+    await runCli(publishCommand, [], { cwd: sb.lib });
+    expect(await exists(join(storePackage("test-lib"), "dist", "from-hook.txt"))).toBe(true);
+  });
+
+  it("skips lifecycle hooks with --no-scripts", async () => {
+    await addHook();
+    await runCli(publishCommand, ["--no-scripts"], { cwd: sb.lib });
+    expect(await exists(join(storePackage("test-lib"), "dist", "from-hook.txt"))).toBe(false);
+  });
+
+  it("writes nothing under --dry-run and lists the planned mutations", async () => {
+    const run = await runCli(publishCommand, [], { cwd: sb.lib, flags: ["--json", "--dry-run"] });
+    expect(run.json).toMatchObject({ name: "test-lib", dryRun: true });
+    expect(run.json.mutations.length).toBeGreaterThan(0);
+    expect(await exists(join(sb.home, "store"))).toBe(false);
+
+    const human = await runCli(publishCommand, [], { cwd: sb.lib, flags: ["--dry-run"] });
+    expect(human.stdout).toContain("[dry-run]");
+    expect(await exists(join(sb.home, "store"))).toBe(false);
+  });
+
+  it("tells the user that linked projects still have the previous build", async () => {
+    await linkLib(sb);
+    await writeFile(join(sb.lib, "dist", "index.js"), 'module.exports = "v2";');
+
+    const run = await runCli(publishCommand, [], { cwd: sb.lib, flags: [] });
+    expect(run.stdout).toContain("1 linked project(s) still have the previous build");
+    expect(run.stdout).toContain("knarr push");
+  });
+
+  it("publishes every workspace package with --recursive", async () => {
+    const root = await makeWorkspace({
+      a: { name: "pkg-a", version: "1.0.0", main: "dist/index.js", files: ["dist"] },
+      b: { name: "pkg-b", version: "1.0.0", main: "dist/index.js", files: ["dist"] },
+    });
+
+    const run = await runCli(publishCommand, ["--recursive"], { cwd: root });
+    expect(run.json).toMatchObject({ recursive: true, packages: 2, published: 2, skipped: 0, failed: 0 });
+    expect(await exists(join(storePackage("pkg-a"), "dist", "index.js"))).toBe(true);
+    expect(await exists(join(storePackage("pkg-b"), "dist", "index.js"))).toBe(true);
+
+    const again = await runCli(publishCommand, ["-r"], { cwd: root });
+    expect(again.json).toMatchObject({ published: 0, skipped: 2, failed: 0 });
+  });
+
+  it("counts a workspace package that fails to publish without stopping the others", async () => {
+    const root = await makeWorkspace({
+      a: { name: "pkg-a", version: "1.0.0", main: "dist/index.js", files: ["dist"] },
+      b: { name: "pkg-b", version: "1.0.0", private: true, files: ["dist"] },
+    });
+
+    const run = await runCli(publishCommand, ["--recursive"], { cwd: root, flags: ["--json"] });
+    expect(run.json).toMatchObject({ packages: 2, published: 1, failed: 1 });
+    expect(await exists(storePackage("pkg-a"))).toBe(true);
+    expect(await exists(storePackage("pkg-b"))).toBe(false);
+  });
+
+  it("fails --recursive outside a workspace", async () => {
+    await writeJson(join(sb.lib, "package.json"), { name: "root", version: "1.0.0", workspaces: [] });
+    const run = await runCli(publishCommand, ["--recursive"], { cwd: sb.lib, flags: [] });
+    expect(run.exitCode).toBe(1);
+    expect(run.stderr).toContain("No workspace packages found");
+  });
+});
+
+describe("negatable flags", () => {
+  it("skips lifecycle hooks on push with --no-scripts", async () => {
+    await addHook();
+    await runCli(pushCommand, ["--no-scripts"], { cwd: sb.lib });
+    expect(await exists(join(storePackage("test-lib"), "dist", "index.js"))).toBe(true);
+    expect(await exists(join(storePackage("test-lib"), "dist", "from-hook.txt"))).toBe(false);
+  });
+});

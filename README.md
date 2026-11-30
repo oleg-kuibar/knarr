@@ -115,7 +115,8 @@ See [Migrating from yalc](docs/migrating-from-yalc.md).
 - [Troubleshooting](docs/troubleshooting.md) and [FAQ](docs/faq.md)
 - [CI/CD](docs/ci-cd.md): Knarr is for local development; use canary releases in CI.
 - [Programmatic API](docs/api.md) (experimental)
-- [Contributing](CONTRIBUTING.md)
+- [Contributing](CONTRIBUTING.md), [governance](GOVERNANCE.md), and [roadmap](ROADMAP.md)
+- [Security policy](SECURITY.md) and [assurance case](docs/assurance-case.md)
 
 ## Acknowledgments
 
