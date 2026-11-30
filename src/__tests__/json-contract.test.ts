@@ -123,6 +123,23 @@ describe("the --json contract on the built CLI", () => {
     expect(run.stderr).toContain("Failed to remove contract-lib");
   });
 
+  it("exits 1 when a single push fails to update a consumer", async () => {
+    const lib = await writeLibrary(join(fixtures, "lib"), "contract-lib");
+    const app = await writeConsumer(join(fixtures, "app"), "contract-app");
+
+    const added = knarr(
+      ["add", "contract-lib", "--from", lib, "--skip-build", "--yes", "--json"],
+      app
+    );
+    expect(added.status).toBe(0);
+
+    await makeNodeModulesUnusable(app);
+    const run = knarr(["push", "--json"], lib);
+
+    expect(run.status).toBe(1);
+    expect(oneDocument(run)).toMatchObject({ name: "contract-lib", failedConsumers: 1 });
+  });
+
   it("prints one aggregate document for push --all", async () => {
     const root = join(fixtures, "workspace");
     await mkdir(root, { recursive: true });

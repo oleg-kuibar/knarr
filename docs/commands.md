@@ -170,7 +170,7 @@ Without `--watch`, it runs once: publish, then copy changed files to all consume
 
 `{ name, version, buildId, noChange, skippedReason, consumers, updatedConsumers, failedConsumers, skippedConsumers, copied, removed, skipped, binLinks, cacheInvalidations, elapsed, consumerResults: [{ consumerPath, status, copied, removed, skipped, binLinks, cacheInvalidations, reason, error }] }`
 
-`skippedReason`, `reason`, and `error` are `null` when they don't apply.
+`skippedReason`, `reason`, and `error` are `null` when they don't apply. A consumer that fails makes the command exit 1 after printing the summary.
 
 With `--all`, `--json` prints one aggregate document instead of a summary per package:
 
