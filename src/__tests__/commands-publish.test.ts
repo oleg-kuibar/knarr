@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import publishCommand from "../commands/publish.js";
 import pushCommand from "../commands/push.js";
@@ -168,6 +168,16 @@ describe("knarr publish", () => {
       await runCli(publishCommand, [], { cwd: sb.lib });
     }
     expect(await listHistory("test-lib", "1.0.0")).toHaveLength(2);
+  });
+
+  it("lists the build a publish just replaced first, even when that build was in history already", async () => {
+    for (const build of ["A", "B", "A", "C"]) {
+      await writeFile(join(sb.lib, "dist", "index.js"), `module.exports = ${JSON.stringify(build)};`);
+      await runCli(publishCommand, [], { cwd: sb.lib });
+    }
+    const [newest] = await listHistory("test-lib", "1.0.0");
+    if (!newest) throw new Error("expected history");
+    expect(await readFile(join(newest.packageDir, "dist", "index.js"), "utf-8")).toContain('"A"');
   });
 
   it("honors each workspace package's historyLimit on push --all", async () => {

@@ -45,9 +45,12 @@ export async function captureHistory(
   const historyDir = getStoreHistoryPath(name, version);
   const entryDir = getHistoryEntryPath(name, version, buildId);
 
-  // Don't re-capture the same buildId
+  const limit = historyLimit ?? DEFAULT_HISTORY_LIMIT;
+
   if (await exists(entryDir)) {
-    verbose(`[history] Build ${buildId} already in history, skipping`);
+    await atomicWriteFile(join(entryDir, ".knarr-meta.json"), JSON.stringify(meta, null, 2));
+    verbose(`[history] Build ${buildId} already in history, refreshed its timestamp`);
+    await pruneHistory(name, version, limit);
     return;
   }
 
@@ -78,8 +81,6 @@ export async function captureHistory(
     await removeDir(tmpHistoryEntry);
   }
 
-  // Prune excess history entries
-  const limit = historyLimit ?? DEFAULT_HISTORY_LIMIT;
   await pruneHistory(name, version, limit);
 }
 
