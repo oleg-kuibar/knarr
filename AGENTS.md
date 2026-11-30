@@ -106,6 +106,7 @@ When a rule here is broken twice, move it up this table: architecture, then type
 | No `any`, floating promises, `!`, `eval`, `Math.random()` | lint: typescript and eslint rules in `.oxlintrc.json` |
 | Unchecked indexing handled | type: `noUncheckedIndexedAccess` |
 | Names and versions validated before building paths | runtime check: `validatePackageIdentity()`; tests |
+| Vite config rewriter ignores strings and comments | test: fast-check properties in `src/utils/__tests__/vite-config.test.ts` |
 | `--json` stdout only through `output()` | lint: `no-console` and `knarr/no-stdout-write` (allowlisted files only) |
 | Suppressions say why | lint: `knarr/require-suppression-reason` |
 | Tests isolate `KNARR_HOME` | docs only |
