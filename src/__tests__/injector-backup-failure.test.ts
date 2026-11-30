@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { mkdir, readdir, rm } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { copyFile, mkdir, readdir, rm, writeFile } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
+import { copyBackupIntoPlace } from "../core/injector.js";
 import { publish } from "../core/publisher.js";
 import { getStoreEntry } from "../core/store.js";
 import { createSandbox, destroySandbox, linkLib, readJson, runCli, writeJson, type Sandbox } from "./helpers/cli.js";
@@ -8,6 +9,7 @@ import restoreCommand from "../commands/restore.js";
 import removeCommand from "../commands/remove.js";
 
 const stagingMove = vi.hoisted(() => ({ armed: false, failed: false }));
+const restoreCopy = vi.hoisted(() => ({ armed: false, failed: false, markedWhileCopying: false }));
 
 vi.mock("../utils/fs.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../utils/fs.js")>();
@@ -19,6 +21,15 @@ vi.mock("../utils/fs.js", async (importOriginal) => {
         throw new Error("simulated rename failure");
       }
       return actual.moveDir(src, dest);
+    },
+    copyDir: async (src: string, dest: string) => {
+      if (restoreCopy.armed && !restoreCopy.failed && basename(dirname(src)) === "backups") {
+        restoreCopy.failed = true;
+        restoreCopy.markedWhileCopying = await actual.exists(join(dest, actual.INJECTED_MARKER));
+        await copyFile(join(src, "package.json"), join(dest, "package.json"));
+        throw new Error("simulated crash partway through the restore");
+      }
+      return actual.copyDir(src, dest);
     },
   };
 });
@@ -32,6 +43,9 @@ beforeEach(async () => {
   sb = await createSandbox();
   stagingMove.armed = false;
   stagingMove.failed = false;
+  restoreCopy.armed = false;
+  restoreCopy.failed = false;
+  restoreCopy.markedWhileCopying = false;
 });
 
 afterEach(async () => {
@@ -73,4 +87,22 @@ it("still refreshes the backup when the move succeeds", async () => {
 
   expect((await readJson(join(backupDir(), "package.json"))).version).toBe("0.6.0");
   expect(await readdir(join(sb.consumer, ".knarr", "backups"))).toEqual(["test-lib"]);
+});
+
+it("keeps a restore that stopped partway marked as Knarr's, so a retried remove restores the whole original", async () => {
+  await mkdir(installed(), { recursive: true });
+  await writeJson(join(installed(), "package.json"), { name: "test-lib", version: "0.5.0" });
+  await writeFile(join(installed(), "index.js"), "module.exports = 'original';");
+  await linkLib(sb);
+  restoreCopy.armed = true;
+
+  await expect(copyBackupIntoPlace(sb.consumer, "test-lib", "npm")).rejects.toThrow("simulated crash");
+  expect(restoreCopy.failed).toBe(true);
+  expect(restoreCopy.markedWhileCopying).toBe(true);
+
+  const retry = await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer });
+
+  expect(retry.json).toMatchObject({ removed: ["test-lib"], failed: [] });
+  expect((await readJson(join(installed(), "package.json"))).version).toBe("0.5.0");
+  expect(await readdir(installed())).toEqual(["index.js", "package.json"]);
 });

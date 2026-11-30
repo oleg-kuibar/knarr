@@ -142,7 +142,10 @@ function predatesMarker(link: { marked?: boolean }): boolean {
  * The answer is the `.knarr-injected` marker `inject()` writes, so a reinstall reads as
  * fresh even when the registry ships the same bytes Knarr published. A link entry with
  * `marked` unset was made by a Knarr that wrote no marker, so its installed copy counts
- * as Knarr's until the next inject records one.
+ * as Knarr's until the next inject records one. A missing directory also counts as
+ * Knarr's, so the backup is restored rather than dropped after `node_modules` was wiped.
+ * `copyBackupIntoPlace` keeps the marker until the restored copy is complete, so a
+ * restore that was interrupted partway is retried instead of kept.
  */
 export async function linkedTargetIsKnarrCopy(
   consumerPath: string,
@@ -157,6 +160,7 @@ export async function linkedTargetIsKnarrCopy(
     link.version,
     { warnOnFallback: false }
   );
+  if (!(await exists(installedDir))) return true;
   return isInjectedCopy(installedDir);
 }
 
@@ -294,7 +298,13 @@ export async function copyBackupIntoPlace(
     await removeBinLinks(consumerPath, currentPkg);
   }
   await removeDir(targetDir);
+  const restoresDirectory = (await lstat(backupDir)).isDirectory();
+  if (restoresDirectory) {
+    await ensureDir(targetDir);
+    await ensureInjectedMarker(targetDir, packageName);
+  }
   await copyDir(backupDir, targetDir);
+  if (restoresDirectory) await removeDir(join(targetDir, INJECTED_MARKER));
   const restoredPkg = await readPackageJson(isDryRun() ? backupDir : targetDir);
   if (restoredPkg) {
     const binLinks = await createBinLinks(consumerPath, packageName, restoredPkg);

@@ -77,7 +77,6 @@ async function leavePartialInject(): Promise<void> {
 async function makeLinkPreMarker(): Promise<void> {
   const state = await readJson(statePath());
   delete state.links["test-lib"].marked;
-  delete state.links["test-lib"].manifestHash;
   await writeJson(statePath(), state);
   await rm(marker(), { force: true });
 }
@@ -346,6 +345,19 @@ describe("backup lifecycle", () => {
     await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer });
 
     expect(await installedVersion()).toBe("0.7.0");
+  });
+
+  it("restores the original when node_modules was wiped after the link", async () => {
+    await installOriginal();
+    await linkLib(sb);
+    await rm(installed(), { recursive: true, force: true });
+
+    const run = await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer });
+
+    expect(run.json).toMatchObject({ removed: ["test-lib"], failed: [] });
+    expect(await installedVersion()).toBe("0.5.0");
+    expect(await exists(marker())).toBe(false);
+    expect(await exists(backupDir())).toBe(false);
   });
 
   it("drops an orphan backup when nothing is installed to replace it", async () => {

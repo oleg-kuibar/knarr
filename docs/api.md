@@ -598,7 +598,7 @@ interface LinkEntry {
   backupExists: boolean;
   packageManager: PackageManager;
   buildId?: string;          // 8-char hex ID; missing in pre-buildId state files
-  marked?: boolean;          // true once the injected copy carries .knarr-injected; unset by pre-1.0.0 Knarr
+  marked?: boolean;          // true once the injected copy carries .knarr-injected; unset on links made by 1.0.0-canary.2 and earlier
 }
 
 // Null-prototype map: keys like "constructor" or "__proto__" are plain data.
