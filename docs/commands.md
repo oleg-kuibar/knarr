@@ -1,5 +1,9 @@
 # Commands
 
+## The `--json` contract
+
+Every command prints exactly one JSON document on stdout under `--json`, including when there is nothing to do and when a confirmation is declined. Watch modes (`knarr push --watch` and `knarr dev`) print one compact JSON line per push, so their stdout is NDJSON. Everything else goes to stderr: child-process output from build commands, installs and lifecycle hooks, and every warning and error. Progress lines are dropped. When a command exits non-zero, stdout holds either the one document that reports the failure or nothing at all, never a partial document.
+
 ## `knarr init`
 
 Set up Knarr in the current project. Interactive — detects your package manager and bundler, and auto-configures where possible. Idempotent, safe to run repeatedly.
@@ -166,7 +170,15 @@ Without `--watch`, it runs once: publish, then copy changed files to all consume
 
 `{ name, version, buildId, noChange, skippedReason, consumers, updatedConsumers, failedConsumers, skippedConsumers, copied, removed, skipped, binLinks, cacheInvalidations, elapsed, consumerResults: [{ consumerPath, status, copied, removed, skipped, binLinks, cacheInvalidations, reason, error }] }`
 
-`skippedReason`, `reason`, and `error` are `null` when they don't apply. `--all` and `--watch` print one summary per package push.
+`skippedReason`, `reason`, and `error` are `null` when they don't apply.
+
+With `--all`, `--json` prints one aggregate document instead of a summary per package:
+
+`{ packages, pushed, failed, skipped, elapsed, summaries }`
+
+`packages` is how many publishable workspace packages were ordered, and `pushed` how many of them succeeded. `failed` and `skipped` are arrays of package names, the skipped ones being those whose dependency failed first. `summaries` holds the push summary of each package that ran, in dependency order. A failed package makes the command exit 1 after printing the document.
+
+With `--watch`, each push prints its summary as one compact line, so stdout is NDJSON for as long as the watcher runs.
 
 With `--watch`, Knarr resolves the build command, runs it once before the initial publish + push, then enters continuous watch mode. If that initial build fails, Knarr skips the initial push so stale output is not published, but the watcher still starts. File changes are detected immediately, then coalesced — rapid saves within the debounce window collapse into a single push. If new changes arrive while a push is in progress, Knarr automatically re-pushes after it finishes so the final state is always pushed.
 
@@ -257,7 +269,7 @@ If Knarr is not installed globally, use `npx knarr dev`.
 
 Then just edit files in `my-lib` — the build, publish, and push happen automatically.
 
-JSON output: one push summary (see [`knarr push`](#knarr-push)) per push, for as long as the watcher runs.
+JSON output: one push summary (see [`knarr push`](#knarr-push)) per push, each as one compact line, for as long as the watcher runs. Stdout is NDJSON, so a script reads it line by line.
 
 ---
 
@@ -281,7 +293,7 @@ Flags:
 
 Removes injected files from `node_modules/` and cleans up `.bin/` entries. Restores the backup (original npm-installed version) if one exists. Also removes the package from `transpilePackages` in next.config and cleans up tracking state. If this was the last Knarr-linked package, removes the Knarr Vite plugin from your Vite config.
 
-JSON output: `{ removed, failed, elapsed }`. `removed` and `failed` are arrays of package names, the same for one package, `--all`, and nothing to remove.
+JSON output: `{ removed, failed, elapsed }`. `removed` and `failed` are arrays of package names, the same for one package, `--all`, nothing to remove, and a declined confirmation. A removal that fails reports the package in `failed` and exits 1.
 
 ---
 
@@ -378,7 +390,7 @@ For each linked package, checks if the store has a newer content hash. If so, re
 
 Useful when another tool or teammate has published to the store, and you want to pull the changes without re-running `knarr add`.
 
-JSON output: `{ updated, skipped, missing, failed, elapsed }`, all counts.
+JSON output: `{ updated, skipped, missing, failed, elapsed }`, all counts. Naming a package that is not linked prints every count as 0 and exits 1, whether or not other packages are linked.
 
 ---
 
@@ -405,7 +417,7 @@ Performs three cleanup passes:
 
 Safe to run at any time. Does not affect packages that are actively linked. Reports reclaimed disk space after cleanup. If `~/.knarr/consumers.json` is corrupt, `clean` exits with an error and deletes nothing.
 
-JSON output: `{ removedConsumers, removedPackages, removedEntries, removedOrphans, reclaimedBytes, elapsed }`, all numbers.
+JSON output: `{ removedConsumers, removedPackages, removedEntries, removedOrphans, reclaimedBytes, elapsed }`, all numbers. A declined confirmation prints the same shape, reporting the stale consumer registrations already cleaned and zero for the rest.
 
 ---
 
@@ -497,7 +509,7 @@ What it does:
 2. Deletes the `.knarr/` directory
 3. Removes the `postinstall` hook from `package.json`
 
-JSON output: `{ reset, removed, elapsed }`. `reset` is `false` and `removed` is `0` when the project has no `.knarr/` directory.
+JSON output: `{ reset, removed, elapsed }`. `reset` is `false` and `removed` is `0` when the project has no `.knarr/` directory, and likewise when the confirmation is declined.
 
 ---
 

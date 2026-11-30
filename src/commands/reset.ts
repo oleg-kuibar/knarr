@@ -59,6 +59,7 @@ export default defineCommand({
       );
       if (!confirmed || typeof confirmed === "symbol") {
         consola.info("Cancelled");
+        output({ reset: false, removed: 0, elapsed: timer.elapsedMs() } satisfies ResetOutput);
         return;
       }
     }

@@ -26,6 +26,7 @@ export interface PushOptions {
   force?: boolean;
   /** Max historical builds to keep per package */
   historyLimit?: number;
+  emitOutput?: boolean;
 }
 
 export interface PushConsumerResult {
@@ -87,6 +88,7 @@ export async function doPush(
       return pushStoreEntry(entry, {
         force: options.force,
         timer,
+        emitOutput: options.emitOutput,
         noConsumersStatus: "available",
         noChange: true,
         skippedReason: "content unchanged",
@@ -99,7 +101,7 @@ export async function doPush(
         `No changes to push for ${result.name}@${result.version}` +
           (result.buildId ? ` [${result.buildId}]` : "")
       );
-      output(summary);
+      if (options.emitOutput !== false) output(summary);
       return summary;
     }
   }
@@ -126,7 +128,7 @@ export async function doPush(
         (result.buildId ? ` [${result.buildId}]` : "") +
         ". Skipping consumer injection preview because the store entry was not written."
     );
-    output(summary);
+    if (options.emitOutput !== false) output(summary);
     return summary;
   }
 
@@ -151,12 +153,14 @@ export async function doPush(
         reason: null,
       },
     ];
+    if (options.emitOutput !== false) output(summary);
     return summary;
   }
 
   return pushStoreEntry(entry, {
     force: options.force,
     timer,
+    emitOutput: options.emitOutput,
     noConsumersStatus: "published",
   });
 }

@@ -6,9 +6,10 @@ import {
 } from "../utils/workspace.js";
 import { topoSort, CycleError } from "../utils/topo-sort.js";
 import { doPush } from "./push-engine.js";
-import type { PushOptions } from "./push-engine.js";
+import type { PushOptions, PushSummary } from "./push-engine.js";
 import { Timer } from "../utils/timer.js";
 import { verbose } from "../utils/logger.js";
+import { output } from "../utils/output.js";
 
 export interface PushAllOptions extends PushOptions {
   /**
@@ -16,6 +17,15 @@ export interface PushAllOptions extends PushOptions {
    * builds so a failed build does not publish stale output.
    */
   skipPackages?: Iterable<string>;
+}
+
+export interface PushAllOutput {
+  packages: number;
+  pushed: number;
+  failed: string[];
+  skipped: string[];
+  elapsed: number;
+  summaries: PushSummary[];
 }
 
 /**
@@ -33,6 +43,14 @@ export async function doPushAll(
   const graph = filterPublishableWorkspaceGraph(discovered);
   if (graph.packages.length === 0) {
     consola.warn("No publishable workspace packages found");
+    output({
+      packages: 0,
+      pushed: 0,
+      failed: [],
+      skipped: [],
+      elapsed: timer.elapsedMs(),
+      summaries: [],
+    } satisfies PushAllOutput);
     return;
   }
   const privateCount = discovered.packages.length - graph.packages.length;
@@ -64,8 +82,9 @@ export async function doPushAll(
   }
 
   let success = 0;
-  let failed = 0;
-  let skipped = 0;
+  const failed: string[] = [];
+  const skipped: string[] = [];
+  const summaries: PushSummary[] = [];
 
   for (const name of ordered) {
     const dir = nameToDir.get(name);
@@ -73,14 +92,15 @@ export async function doPushAll(
 
     if (blocked.has(name)) {
       verbose(`[batch-push] Skipping ${name}: dependency build/push failed`);
-      skipped++;
+      skipped.push(name);
       continue;
     }
 
     try {
-      const summary = await doPush(dir, options);
+      const summary = await doPush(dir, { ...options, emitOutput: false });
+      summaries.push(summary);
       if (summary.failedConsumers > 0) {
-        failed++;
+        failed.push(name);
         markTransitiveDependentsBlocked(name, reverseAdjacency, blocked);
       } else {
         success++;
@@ -89,23 +109,32 @@ export async function doPushAll(
       consola.warn(
         `Failed to push ${name}: ${err instanceof Error ? err.message : String(err)}`
       );
-      failed++;
+      failed.push(name);
       markTransitiveDependentsBlocked(name, reverseAdjacency, blocked);
     }
   }
 
+  output({
+    packages: ordered.length,
+    pushed: success,
+    failed,
+    skipped,
+    elapsed: timer.elapsedMs(),
+    summaries,
+  } satisfies PushAllOutput);
+
   const details = [
-    failed > 0 ? `${failed} failed` : null,
-    skipped > 0 ? `${skipped} skipped` : null,
+    failed.length > 0 ? `${failed.length} failed` : null,
+    skipped.length > 0 ? `${skipped.length} skipped` : null,
   ].filter((part): part is string => part !== null);
   const summaryMessage =
     `Pushed ${success}/${ordered.length} packages in ${timer.elapsed()}` +
     (details.length > 0 ? ` (${details.join(", ")})` : "");
-  if (failed > 0) {
+  if (failed.length > 0) {
     consola.warn(summaryMessage);
-    throw new Error(`Failed to push ${failed} workspace package(s)`);
+    throw new Error(`Failed to push ${failed.length} workspace package(s)`);
   }
-  if (skipped > 0) {
+  if (skipped.length > 0) {
     consola.warn(summaryMessage);
     return;
   }

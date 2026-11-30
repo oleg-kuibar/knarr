@@ -10,9 +10,17 @@ These change `--json` output, so scripts that parse it need updating. Each comma
 - `knarr list --history --json` prints `{ history: {} }` when nothing is linked, instead of `{ packages: [] }`.
 - `knarr restore --json` always includes `failedPackages` and `elapsed`. `knarr update --json` always includes `missing`, `failed`, and `elapsed`. `knarr reset --json` always includes `removed` and `elapsed`.
 - Push summaries (`push`, `dev`, `rollback`) always include `skippedReason`, and each `consumerResults` entry always includes `reason` and `error`, as `null` when they don't apply. `knarr doctor --json` always includes `unfixableReason` on each check, `null` when the check can be repaired. API: `doPush()` returns these as `null` instead of leaving them out.
+- `knarr push --all --json` prints one aggregate document, `{ packages, pushed, failed, skipped, elapsed, summaries }`, instead of one pretty summary per package. The per-package summaries are in `summaries`.
+- `knarr push --watch --json` and `knarr dev --json` print each push summary as one compact line, so their stdout is NDJSON. It used to be a stream of pretty-printed documents, which no JSON parser accepts as a whole.
 
 ### Fixes
 
+- `--json` stdout now carries nothing but the JSON document. Lifecycle hooks, build commands and package-manager installs write their stdout to stderr while `--json` is active, so a `preknarr: "echo HOOK"` hook no longer puts `HOOK` in front of the document.
+- Warnings and error messages reach stderr under `--json`. They were silenced along with the progress output, so a failing command such as `knarr remove missing-pkg --json` exited 1 saying nothing at all, and `knarr push --all --json` never said which package failed.
+- Declining a confirmation prints the command's documented empty shape instead of nothing. Affects `knarr remove --all`, `knarr reset` and `knarr clean`.
+- `knarr remove <package> --json` reports a failed removal as `{ removed: [], failed: [<package>] }` and exits 1. It used to print no document at all, unlike `--all`.
+- `knarr update <package> --json` exits 1 with every count at 0 when the package is not linked. It exited 0 with that payload when nothing was linked and 1 with no payload otherwise.
+- `knarr push --json` prints the summary when the store entry is missing after a publish, instead of reporting the failure only on stderr.
 - `knarr remove` checks whether a bin shim belongs to the package through a single file handle, so the file can't be swapped between the check and the read.
 - Vite config edits keep the config valid when a plugin entry has a trailing `// comment` (the added comma used to land inside the comment), when a plugin's options hold a string with `)` or `,`, when removing `knarr()` from after an entry with a comment or from below its own comment, and when a commented-out `plugins: [...]` line sits above the real one.
 

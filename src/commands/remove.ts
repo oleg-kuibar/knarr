@@ -70,6 +70,7 @@ export default defineCommand({
         );
         if (!confirmed || typeof confirmed === "symbol") {
           consola.info("Cancelled");
+          output({ removed: [], failed: [], elapsed: timer.elapsedMs() } satisfies RemoveOutput);
           return;
         }
       }
@@ -112,7 +113,16 @@ export default defineCommand({
       process.exit(1);
     }
 
-    await removeSinglePackage(consumerPath, packageName, link);
+    try {
+      await removeSinglePackage(consumerPath, packageName, link);
+    } catch (err) {
+      errorWithSuggestion(
+        `Failed to remove ${packageName}: ${err instanceof Error ? err.message : String(err)}`
+      );
+      output({ removed: [], failed: [packageName], elapsed: timer.elapsedMs() } satisfies RemoveOutput);
+      process.exitCode = 1;
+      return;
+    }
 
     consola.success(`Removed Knarr link for ${packageName} in ${timer.elapsed()}`);
     output({ removed: [packageName], failed: [], elapsed: timer.elapsedMs() } satisfies RemoveOutput);

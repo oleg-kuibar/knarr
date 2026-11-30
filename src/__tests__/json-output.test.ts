@@ -4,14 +4,17 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { consola } from "../utils/console.js";
-import { initFlags } from "../utils/logger.js";
+import { initFlags, setNdjsonOutput } from "../utils/logger.js";
+import { output, suppressHumanOutput } from "../utils/output.js";
 import { resetMutations } from "../utils/dry-run.js";
 import { addPackageToConsumer } from "../commands/add-flow.js";
+import { getStorePath } from "../utils/paths.js";
 import list from "../commands/list.js";
 import restore from "../commands/restore.js";
 import update from "../commands/update.js";
 import remove from "../commands/remove.js";
 import reset from "../commands/reset.js";
+import clean from "../commands/clean.js";
 import doctor from "../commands/doctor.js";
 
 const originalArgv = [...process.argv];
@@ -67,25 +70,39 @@ async function linkTestLib(): Promise<void> {
   );
 }
 
-async function runJson<T extends ArgsDef>(
+async function runJsonResult<T extends ArgsDef>(
   command: CommandDef<T>,
   rawArgs: string[]
-): Promise<Record<string, unknown>> {
+): Promise<{ payload: Record<string, unknown>; exitCode: number }> {
   process.argv = ["node", "knarr", ...rawArgs, "--json"];
   initFlags();
   resetMutations();
   const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  const previousExitCode = process.exitCode;
   let printed: unknown[];
+  let exitCode: number;
   try {
     await inConsumer(() => runCommand(command, { rawArgs }));
     printed = log.mock.calls.map(([line]) => line);
+    exitCode = Number(process.exitCode ?? 0);
   } finally {
     log.mockRestore();
+    process.exitCode = previousExitCode;
     process.argv = [...originalArgv];
     initFlags();
   }
   expect(printed).toHaveLength(1);
-  return JSON.parse(String(printed[0])) as Record<string, unknown>;
+  return {
+    payload: JSON.parse(String(printed[0])) as Record<string, unknown>,
+    exitCode,
+  };
+}
+
+async function runJson<T extends ArgsDef>(
+  command: CommandDef<T>,
+  rawArgs: string[]
+): Promise<Record<string, unknown>> {
+  return (await runJsonResult(command, rawArgs)).payload;
 }
 
 function keys(payload: Record<string, unknown>): string[] {
@@ -150,6 +167,18 @@ describe("--json output keeps one shape per command", () => {
     expect(linked).toMatchObject({ reset: true, removed: 1 });
   });
 
+  it("update reports an unlinked package the same way with and without other links", async () => {
+    const withoutLinks = await runJsonResult(update, ["test-lib"]);
+    await linkTestLib();
+    const withOtherLink = await runJsonResult(update, ["other-lib"]);
+
+    expect(withoutLinks.exitCode).toBe(1);
+    expect(withOtherLink.exitCode).toBe(1);
+    expect(withoutLinks.payload).toMatchObject({ updated: 0, skipped: 0, missing: 0, failed: 0 });
+    expect(withOtherLink.payload).toMatchObject({ updated: 0, skipped: 0, missing: 0, failed: 0 });
+    expect(keys(withOtherLink.payload)).toEqual(keys(withoutLinks.payload));
+  });
+
   it("doctor gives every check an unfixableReason", async () => {
     const payload = await runJson(doctor, []);
     const results = payload.results;
@@ -158,5 +187,68 @@ describe("--json output keeps one shape per command", () => {
     for (const result of Array.isArray(results) ? results : []) {
       expect(result).toHaveProperty("unfixableReason");
     }
+  });
+});
+
+describe("--json keeps stdout to one document", () => {
+  function cancelPrompts(): void {
+    vi.spyOn(consola, "prompt").mockImplementation(async () => false as never);
+  }
+
+  it("remove --all prints the empty shape when the confirm is cancelled", async () => {
+    await linkTestLib();
+    cancelPrompts();
+
+    expect(await runJson(remove, ["--all"])).toMatchObject({ removed: [], failed: [] });
+  });
+
+  it("reset prints the empty shape when the confirm is cancelled", async () => {
+    await linkTestLib();
+    cancelPrompts();
+
+    expect(await runJson(reset, [])).toMatchObject({ reset: false, removed: 0 });
+  });
+
+  it("clean prints the same shape whether the confirm is cancelled or accepted", async () => {
+    await mkdir(join(getStorePath(), "test-lib@1.0.0.old-1000000000000"), { recursive: true });
+    cancelPrompts();
+
+    const cancelled = await runJson(clean, []);
+    const accepted = await runJson(clean, ["--yes"]);
+
+    expect(cancelled).toMatchObject({ removedEntries: 0, removedOrphans: 0, reclaimedBytes: 0 });
+    expect(accepted).toMatchObject({ removedOrphans: 1 });
+    expect(keys(accepted)).toEqual(keys(cancelled));
+  });
+
+  it("errors and warnings reach stderr while stdout stays empty", () => {
+    process.argv = ["node", "knarr", "remove", "--json"];
+    initFlags();
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    suppressHumanOutput();
+    consola.error("remove failed");
+    consola.warn("one package could not be removed");
+    consola.info("progress noise");
+    consola.success("progress noise");
+
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it("watch mode prints each document as one compact line", () => {
+    process.argv = ["node", "knarr", "dev", "--json"];
+    initFlags();
+    setNdjsonOutput();
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+
+    output({ name: "test-lib", consumers: 1 });
+
+    const line = String(log.mock.calls[0]?.[0]);
+    expect(line).not.toContain("\n");
+    expect(JSON.parse(line)).toEqual({ name: "test-lib", consumers: 1 });
   });
 });

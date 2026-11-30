@@ -10,7 +10,7 @@ import {
 } from "../core/push-engine.js";
 import { doPushAll } from "../core/batch-push.js";
 import { loadKnarrConfig } from "../utils/config.js";
-import { isDryRun } from "../utils/logger.js";
+import { isDryRun, setNdjsonOutput } from "../utils/logger.js";
 import { printDryRunReport } from "../utils/dry-run.js";
 
 export default defineCommand({
@@ -71,6 +71,7 @@ export default defineCommand({
   },
   async run({ args }) {
     suppressHumanOutput();
+    if (args.watch) setNdjsonOutput();
     const packageDir = resolve(".");
     const config = await loadKnarrConfig(packageDir);
     const pushOptions = {
