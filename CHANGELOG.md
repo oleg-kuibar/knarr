@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Breaking
+
+- Removed internal helpers from the `knarr` API before 1.0: `ringBell`, `Timer`, `isNodeError`, `normalizePath`, `recordMutation`, `printDryRunReport`, `resetMutations`, `isComplexConfig`, `killActiveBuild`, `WatchOrchestrator`, and the types `MutationType` and `DryRunMutation`. They were plumbing for the CLI, not part of Knarr's job, so 1.0 doesn't freeze them. Use `knarr dev --all` for cascading workspace watch.
+- `doPush()` is documented as resolving with a `PushSummary`, and `PushSummary`, `PushConsumerResult` and `PushAllOptions` are now exported, so code can name the types that `doPush()` and `doPushAll()` already use.
+
 ### Documentation
 
 - The [stability policy](docs/adr/0005-stability-policy-for-1-0.md) defines what 1.x keeps stable: commands, flags, exit codes, `--json` shapes, the `knarr`, `knarr/vite` and `knarr/webpack` exports, `package.json#knarr` fields, environment variables, and on-disk state. From 1.0 on, breaking changes need a major release.
