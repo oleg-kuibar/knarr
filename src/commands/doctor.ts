@@ -1,6 +1,6 @@
 import { defineCommand } from "citty";
 import { basename, join, resolve } from "node:path";
-import { readFile, stat } from "node:fs/promises";
+import { lstat, readFile, stat } from "node:fs/promises";
 import { consola } from "../utils/console.js";
 import { pc } from "../utils/colors.js";
 import {
@@ -674,7 +674,7 @@ async function pathKind(path: string): Promise<"missing" | "file" | "dir"> {
     return s.isDirectory() ? "dir" : "file";
   } catch (err) {
     if (isNodeError(err) && err.code === "ENOENT") {
-      return "missing";
+      return (await lstat(path).then(() => true, () => false)) ? "file" : "missing";
     }
     return "file";
   }

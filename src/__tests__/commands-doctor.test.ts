@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import doctorCommand from "../commands/doctor.js";
 import { publish } from "../core/publisher.js";
@@ -201,6 +201,16 @@ describe("knarr doctor", () => {
       unfixableReason: expect.stringContaining("knarr init"),
     });
     expect(await readFile(join(sb.consumer, ".knarr"), "utf-8")).toBe("oops");
+  });
+
+  it("refuses to repair when .knarr is a link to a deleted directory", async () => {
+    const gone = join(sb.home, "gone");
+    await mkdir(gone);
+    await symlink(gone, join(sb.consumer, ".knarr"), "junction");
+    await rm(gone, { recursive: true });
+    const { find } = await doctor(["--fix"]);
+    expect(find("Consumer state")).toMatchObject({ status: "fail", fixable: false });
+    expect((await lstat(join(sb.consumer, ".knarr"))).isSymbolicLink()).toBe(true);
   });
 
   it("refuses to rebuild corrupt consumer state", async () => {
