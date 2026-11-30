@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Documentation
+
+- The [stability policy](docs/adr/0005-stability-policy-for-1-0.md) defines what 1.x keeps stable: commands, flags, exit codes, `--json` shapes, the `knarr`, `knarr/vite` and `knarr/webpack` exports, `package.json#knarr` fields, environment variables, and on-disk state. From 1.0 on, breaking changes need a major release.
+- `docs/commands.md` documents every `package.json#knarr` field and `KNARR_VERBOSE`.
+
 ### Fixes
 
 - `knarr remove` checks whether a bin shim belongs to the package through a single file handle, so the file can't be swapped between the check and the read.

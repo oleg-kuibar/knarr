@@ -4,6 +4,10 @@ This is the direction for December 2026 through November 2027. It is not a commi
 
 The issue tracker had no open issues when this was written. New issues can change the order below.
 
+## Ship 1.0
+
+- Publish `1.0.0-canary.0` under the `canary` dist-tag, then the stable `1.0.0`. From 1.0 on, breaking changes need a major release ([stability policy](docs/adr/0005-stability-policy-for-1-0.md)).
+
 ## Keep the core workflow correct
 
 Knarr's purpose stays the same: copy a package's publishable files into a real app's `node_modules/` and keep them in sync. Most work goes to correctness and data safety in publish, inject, push, and watch.
@@ -21,8 +25,7 @@ Knarr's purpose stays the same: copy a package's publishable files into a real a
 
 ## Open questions
 
-- The programmatic API in [docs/api.md](docs/api.md) is marked experimental in the README. Whether and when to call it stable is undecided.
-- Knarr is 0.x, so breaking changes bump the minor version ([SECURITY.md](SECURITY.md), [.github/RELEASING.md](.github/RELEASING.md)). No 1.0 date exists.
+- None right now. The 1.0 [stability policy](docs/adr/0005-stability-policy-for-1-0.md) settled the API and versioning questions.
 
 ## Not planned
 

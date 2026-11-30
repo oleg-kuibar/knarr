@@ -114,7 +114,8 @@ See [Migrating from yalc](docs/migrating-from-yalc.md).
 - [Bundlers](docs/bundlers.md) and [monorepos](docs/monorepo.md)
 - [Troubleshooting](docs/troubleshooting.md) and [FAQ](docs/faq.md)
 - [CI/CD](docs/ci-cd.md): Knarr is for local development; use canary releases in CI.
-- [Programmatic API](docs/api.md) (experimental)
+- [Programmatic API](docs/api.md)
+- [Stability policy](docs/adr/0005-stability-policy-for-1-0.md): what 1.x keeps stable
 - [Contributing](CONTRIBUTING.md), [governance](GOVERNANCE.md), and [roadmap](ROADMAP.md)
 - [Security policy](SECURITY.md) and [assurance case](docs/assurance-case.md)
 

@@ -6,7 +6,7 @@ Releases go out only through the **Publish** workflow (`.github/workflows/publis
 
 `master` only accepts changes through pull requests, so the version bump goes through one too.
 
-1. Pick the version. A breaking change in a 0.x release bumps the minor version.
+1. Pick the version per the [stability policy](../docs/adr/0005-stability-policy-for-1-0.md). A breaking change bumps the major version, a new feature the minor, and a fix the patch. A prerelease such as `1.1.0-canary.0` publishes under its own dist-tag.
 2. Set `package.json#version`.
 3. Rename `## Unreleased` in `CHANGELOG.md` to `## <version>`. The section becomes the GitHub release notes, so start it with a one-line summary.
 4. Run the local checks:

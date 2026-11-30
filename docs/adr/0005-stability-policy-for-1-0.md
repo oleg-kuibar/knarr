@@ -1,0 +1,33 @@
+# Follow semver for a named public surface from 1.0 on
+
+Knarr 1.0 promises that scripts, configs, and code written against one 1.x release keep working on every later 1.x release. Before 1.0 a breaking change bumped the minor version. From 1.0 on it bumps the major version.
+
+## What the promise covers
+
+A breaking change to any of these needs a new major version:
+
+- **Commands and flags.** The command names, their flags, and what each flag does, as listed in [commands.md](../commands.md) and `knarr <command> --help`. `gc` stays an alias of `clean`.
+- **Exit codes.** `0` means the command did what was asked. Any other code means it did not.
+- **`--json` output.** The shape documented for each command in [commands.md](../commands.md). Every documented key is present on every path, and its type doesn't change. Adding a key is not a breaking change, so parsers must ignore keys they don't know.
+- **The programmatic API.** The exports of `knarr`, `knarr/vite`, and `knarr/webpack`, with the signatures and options documented in [api.md](../api.md) and [bundlers.md](../bundlers.md).
+- **Configuration.** The `package.json#knarr` fields and the environment variables listed in [commands.md](../commands.md).
+- **On-disk state.** A 1.x release reads the store (`~/.knarr/`), the consumer registry, and each consumer's `.knarr/state.json` written by any earlier 1.x release. State files carry a `version` field, and a change to their format must keep reading the old one.
+- **Node.js support.** The floor in `package.json#engines`. Raising it is a breaking change, unless the dropped Node.js line has reached end of life.
+
+## What it does not cover
+
+These can change in a minor or patch release:
+
+- Human-readable output: wording, colors, layout, spinners, and `--verbose` logs. Scripts should use `--json`.
+- Default values for timing, such as the watch debounce and cooldown, and the default history limit.
+- The file layout inside the store and inside `.knarr/`, as long as Knarr still reads what earlier 1.x releases wrote.
+- Anything not exported from the three entry points, and anything documented as internal.
+- Prereleases. Versions such as `1.1.0-canary.0` or `1.1.0-rc.1` publish under a dist-tag named after their identifier (`canary`, `rc`) and carry no promise.
+
+## Deprecation
+
+A feature that will be removed is deprecated first. It keeps working, prints a warning that names the replacement, and is listed under "Deprecated" in `CHANGELOG.md`. It is removed in the next major release, no sooner than one minor release after the deprecation.
+
+## Security fixes
+
+Security fixes ship as patch releases on the latest 1.x minor. A fix that can't be made without a breaking change ships in a new major, and the advisory says so. See [SECURITY.md](../../SECURITY.md).
