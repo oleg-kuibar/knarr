@@ -193,14 +193,7 @@ describe("createBinLinks and removeBinLinks", () => {
     }
   });
 
-  it("removeBinLinks preserves bin entries claimed by another package", async () => {
-    const oldPkg: PackageJson = {
-      name: "my-cli",
-      version: "1.0.0",
-      bin: { "shared-bin": "dist/cli.js" },
-    };
-    await createBinLinks(tempDir, "my-cli", oldPkg);
-
+  it("never claims or removes a bin entry another package owns", async () => {
     await mkdir(join(tempDir, "node_modules", "other-cli", "dist"), {
       recursive: true,
     });
@@ -213,9 +206,16 @@ describe("createBinLinks and removeBinLinks", () => {
       version: "1.0.0",
       bin: { "shared-bin": "dist/cli.js" },
     };
-    await createBinLinks(tempDir, "other-cli", otherPkg);
+    expect(await createBinLinks(tempDir, "other-cli", otherPkg)).toBe(1);
 
-    await removeBinLinks(tempDir, oldPkg);
+    const myPkg: PackageJson = {
+      name: "my-cli",
+      version: "1.0.0",
+      bin: { "shared-bin": "dist/cli.js" },
+    };
+    expect(await createBinLinks(tempDir, "my-cli", myPkg)).toBe(0);
+
+    await removeBinLinks(tempDir, myPkg);
 
     const binDir = join(tempDir, "node_modules", ".bin");
     expect(await exists(join(binDir, "shared-bin"))).toBe(true);
@@ -223,5 +223,8 @@ describe("createBinLinks and removeBinLinks", () => {
       expect(await exists(join(binDir, "shared-bin.cmd"))).toBe(true);
       expect(await exists(join(binDir, "shared-bin.ps1"))).toBe(true);
     }
+
+    await removeBinLinks(tempDir, otherPkg);
+    expect(await exists(join(binDir, "shared-bin"))).toBe(false);
   });
 });

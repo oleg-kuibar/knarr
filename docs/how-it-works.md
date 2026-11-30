@@ -304,6 +304,8 @@ A file lock (`withFileLock()`, using `mkdir` as an atomic lock primitive) preven
 
 If a package has a `bin` field in `package.json`, Knarr creates executables in `node_modules/.bin/`: symlinks on Unix, `.cmd` wrappers on Windows. Cleaned up on `knarr remove`.
 
+An entry is Knarr's to touch only when it points into the package being linked, which is how your package manager's own entry for that package looks. When the name is already taken by another package, Knarr warns and leaves that entry alone, and `knarr remove` leaves it in place too.
+
 ## Why not symlinks?
 
 See [Comparison](comparison.md) for the full picture, but the short version:
