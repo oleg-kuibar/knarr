@@ -86,7 +86,7 @@ export async function captureHistory(
 }
 
 /**
- * List all history entries for a package, sorted by replacedAt (newest first).
+ * List all history entries for a package, newest replacedAt first, then newest publishedAt.
  */
 export async function listHistory(
   name: string,
@@ -122,7 +122,10 @@ export async function listHistory(
   }
 
   // Sort newest first
-  result.sort((a, b) => new Date(b.replacedAt).getTime() - new Date(a.replacedAt).getTime());
+  const time = (iso: string): number => new Date(iso).getTime();
+  result.sort(
+    (a, b) => time(b.replacedAt) - time(a.replacedAt) || time(b.publishedAt) - time(a.publishedAt)
+  );
   return result;
 }
 
