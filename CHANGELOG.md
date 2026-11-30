@@ -5,6 +5,7 @@
 ### Fixes
 
 - Injecting over an `npm link` or `file:` link no longer writes into the linked library. Knarr followed `node_modules/<pkg>` to the library source, copied the store over it, and deleted every source file the package doesn't publish (`src/`, `.git/`). It now replaces the link itself with an injected copy and warns. It refuses when a parent such as `node_modules/@scope` is the link, and leaves bin links alone when `node_modules/.bin` links outside `node_modules`. (#76)
+- `knarr publish` runs `postpack` and `postknarr` when the content is unchanged and when the publish fails after `prepack`, for example on a private package without `--private`. It skipped them after `preknarr` and `prepack` had already run, so a prepack/postpack pair that edits `package.json` (clean-package, for example) left the source manifest stripped. (#77)
 
 ## 1.0.0-canary.1
 
