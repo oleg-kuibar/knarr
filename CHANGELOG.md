@@ -4,6 +4,7 @@
 
 ### Fixes
 
+- Injecting over an `npm link` or `file:` link no longer writes into the linked library. Knarr followed `node_modules/<pkg>` to the library source, copied the store over it, and deleted every source file the package doesn't publish (`src/`, `.git/`). It now replaces the link itself with an injected copy and warns. It refuses when a parent such as `node_modules/@scope` is the link, and leaves bin links alone when `node_modules/.bin` links outside `node_modules`. (#76)
 - These commands now exit 1 when they report a failure, after printing their output (or the `--json` document), so scripts and CI can detect it (#83). They exited 0 before:
   - `knarr publish -r` when a package fails to publish. Private packages without `--private` now count as `skipped`, not `failed`, including ones with no `version`. A private package with `publishConfig.directory` is still handed to the publisher, which checks the published manifest.
   - `knarr remove --all` when a package fails to be removed.
