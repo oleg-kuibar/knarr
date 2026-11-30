@@ -30,6 +30,7 @@ knarr --help
 | `pnpm build` | Build with tsdown |
 | `pnpm dev` | Build in watch mode |
 | `pnpm test` | Run tests |
+| `pnpm test:coverage` | Run tests with v8 coverage and enforce the thresholds in `vitest.config.ts` (CI runs this) |
 | `pnpm test:watch` | Run tests in watch mode |
 | `pnpm bench` | Run benchmarks |
 | `pnpm compat:smoke` | Install the packed CLI into real npm, pnpm, Yarn, and Bun apps plus Vite, Webpack, rspack, and Next builds (run `pnpm build` first) |
@@ -60,7 +61,7 @@ See [How it works](docs/how-it-works.md) for details on the store, injection, an
 
 ## Testing
 
-Tests use [vitest](https://vitest.dev/) with a 70% line coverage threshold (`vitest.config.ts`).
+Tests use [vitest](https://vitest.dev/). `pnpm test:coverage` enforces 90% statement, line, and function coverage and 80% branch coverage (`vitest.config.ts`), and CI runs it on every pull request.
 
 ### Test layers
 
