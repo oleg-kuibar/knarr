@@ -1,0 +1,180 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { consola } from "../utils/console.js";
+import { getMutations, resetMutations } from "../utils/dry-run.js";
+import { initFlags } from "../utils/logger.js";
+import { getStoreEntryPath } from "../utils/paths.js";
+import { createWorkspace, workspacePackageDir } from "./helpers/workspace.js";
+
+const moveFailure = vi.hoisted(() => ({ into: null as string | null }));
+
+vi.mock("../utils/fs.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../utils/fs.js")>();
+  return {
+    ...actual,
+    moveDir: async (src: string, dest: string) => {
+      if (moveFailure.into !== null && resolve(dest) === resolve(moveFailure.into)) {
+        moveFailure.into = null;
+        throw new Error("rename blocked");
+      }
+      return actual.moveDir(src, dest);
+    },
+  };
+});
+
+const { publish } = await import("../core/publisher.js");
+const { listHistory } = await import("../core/history.js");
+const { exists } = await import("../utils/fs.js");
+
+let home: string;
+let lib: string;
+let root: string | null = null;
+const originalArgv = process.argv;
+
+beforeEach(async () => {
+  home = await mkdtemp(join(tmpdir(), "KNARR-pub-home-"));
+  lib = await mkdtemp(join(tmpdir(), "KNARR-pub-lib-"));
+  process.env.KNARR_HOME = home;
+  moveFailure.into = null;
+  for (const level of ["info", "warn", "success"] as const) {
+    vi.spyOn(consola, level).mockImplementation(() => {});
+  }
+});
+
+afterEach(async () => {
+  vi.restoreAllMocks();
+  process.argv = originalArgv;
+  initFlags();
+  resetMutations();
+  delete process.env.KNARR_HOME;
+  await rm(home, { recursive: true, force: true });
+  await rm(lib, { recursive: true, force: true });
+  if (root) await rm(root, { recursive: true, force: true });
+  root = null;
+});
+
+async function writeLib(manifest: Record<string, unknown>, content = "one"): Promise<void> {
+  await mkdir(join(lib, "dist"), { recursive: true });
+  await writeFile(join(lib, "dist", "index.js"), content);
+  await writeFile(join(lib, "package.json"), JSON.stringify(manifest));
+}
+
+const libManifest = { name: "lib", version: "1.0.0", files: ["dist"] };
+
+async function storedFile(rel: string): Promise<string> {
+  return readFile(join(getStoreEntryPath("lib", "1.0.0"), "package", rel), "utf-8");
+}
+
+describe("publish store swap", () => {
+  it("keeps the previous build when moving the new build into place fails", async () => {
+    await writeLib(libManifest, "one");
+    await publish(lib);
+    await writeFile(join(lib, "dist", "index.js"), "two");
+    moveFailure.into = getStoreEntryPath("lib", "1.0.0");
+
+    await expect(publish(lib)).rejects.toThrow("rename blocked");
+
+    expect(await storedFile("dist/index.js")).toBe("one");
+    expect(await listHistory("lib", "1.0.0")).toEqual([]);
+    expect((await readdir(join(home, "store"))).filter((n) => n !== "lib@1.0.0")).toEqual([]);
+  });
+
+  it("publishes again after a failed swap", async () => {
+    await writeLib(libManifest, "one");
+    await publish(lib);
+    await writeFile(join(lib, "dist", "index.js"), "two");
+    moveFailure.into = getStoreEntryPath("lib", "1.0.0");
+    await expect(publish(lib)).rejects.toThrow("rename blocked");
+
+    const result = await publish(lib);
+
+    expect(result.skipped).toBe(false);
+    expect(await storedFile("dist/index.js")).toBe("two");
+    expect(await listHistory("lib", "1.0.0")).toHaveLength(1);
+  });
+});
+
+describe("publish manifest checks", () => {
+  it("rejects a manifest without a name or version", async () => {
+    await writeLib({ version: "1.0.0" });
+    await expect(publish(lib)).rejects.toThrow("package.json missing 'name' field");
+
+    await writeLib({ name: "lib" });
+    await expect(publish(lib)).rejects.toThrow("package.json missing 'version' field");
+  });
+
+  it("refuses a private package unless allowed", async () => {
+    await writeLib({ ...libManifest, private: true });
+
+    await expect(publish(lib)).rejects.toThrow('Package "lib" is private');
+    expect((await publish(lib, { allowPrivate: true })).skipped).toBe(false);
+  });
+
+  it("rejects a publishConfig.directory that is missing or a file", async () => {
+    await writeLib({ ...libManifest, publishConfig: { directory: "out" } });
+    await expect(publish(lib)).rejects.toThrow('publishConfig.directory "out" does not exist');
+
+    await writeFile(join(lib, "out"), "");
+    await expect(publish(lib)).rejects.toThrow('publishConfig.directory "out" is not a directory');
+    expect(await exists(getStoreEntryPath("lib", "1.0.0"))).toBe(false);
+  });
+
+  it("publishes every file of a publishConfig.directory without its own package.json", async () => {
+    await writeLib({ ...libManifest, publishConfig: { directory: "out" } });
+    await mkdir(join(lib, "out"), { recursive: true });
+    await writeFile(join(lib, "out", "bundle.js"), "bundled");
+
+    await publish(lib);
+
+    expect(await storedFile("bundle.js")).toBe("bundled");
+    expect(await storedFile("package.json")).toContain('"name": "lib"');
+  });
+});
+
+describe("publish catalog: specifiers", () => {
+  it("resolves default and named catalogs and keeps unknown ones with a warning", async () => {
+    root = await createWorkspace([
+      {
+        name: "lib",
+        dependencies: { react: "catalog:", lodash: "catalog:legacy", left: "catalog:nope" },
+      },
+    ]);
+    await writeFile(
+      join(root, "pnpm-workspace.yaml"),
+      "packages:\n  - packages/*\ncatalog:\n  react: ^18.2.0\ncatalogs:\n  legacy:\n    lodash: ^3.0.0\n"
+    );
+
+    await publish(workspacePackageDir(root, "lib"));
+
+    const manifest = await storedFile("package.json");
+    expect(manifest).toContain('"react": "^18.2.0"');
+    expect(manifest).toContain('"lodash": "^3.0.0"');
+    expect(manifest).toContain('"left": "catalog:nope"');
+    expect(consola.warn).toHaveBeenCalledWith(expect.stringContaining('catalog: specifier for "left" could not be resolved'));
+  });
+
+  it("leaves catalog: specifiers alone outside a pnpm workspace", async () => {
+    await writeLib({ ...libManifest, dependencies: { react: "catalog:" } });
+
+    await publish(lib);
+
+    expect(await storedFile("package.json")).toContain('"react":"catalog:"');
+  });
+});
+
+describe("publish under --dry-run", () => {
+  it("records skipped lifecycle hooks and writes nothing to the store", async () => {
+    await writeLib({ ...libManifest, scripts: { preknarr: "node -e \"process.exit(1)\"", prepack: "echo prepack" } });
+    process.argv = ["node", "knarr", "--dry-run"];
+    initFlags();
+    resetMutations();
+
+    await publish(lib);
+
+    const skipped = getMutations().filter((m) => m.type === "lifecycle-skip").map((m) => m.detail);
+    expect(skipped).toEqual(['preknarr: node -e "process.exit(1)"', "prepack: echo prepack"]);
+    expect(await exists(getStoreEntryPath("lib", "1.0.0"))).toBe(false);
+  });
+});
