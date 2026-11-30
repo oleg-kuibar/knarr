@@ -81,6 +81,38 @@ export async function publish(
     await runLifecycleHook(packageDir, pkg, "prepack");
   }
 
+  let result: PublishResult;
+  try {
+    result = await storePackedFiles(packageDir, pkg, options);
+  } catch (err) {
+    await runPostHooks(packageDir, pkg, options).catch((hookErr: unknown) => {
+      consola.warn(`Post-publish hooks also failed: ${hookErr instanceof Error ? hookErr.message : String(hookErr)}`);
+    });
+    throw err;
+  }
+  await runPostHooks(packageDir, pkg, options);
+
+  if (!result.skipped) {
+    consola.success(
+      `Published ${result.name}@${result.version} (${result.fileCount} files) [${result.buildId}]`
+    );
+  }
+
+  return result;
+}
+
+async function runPostHooks(packageDir: string, pkg: PackageJson, options: PublishOptions): Promise<void> {
+  if (options.runScripts !== false) {
+    await runLifecycleHook(packageDir, pkg, "postpack");
+  }
+  await runLifecycleHook(packageDir, pkg, "postknarr");
+}
+
+async function storePackedFiles(
+  packageDir: string,
+  pkg: PackageJson,
+  options: PublishOptions
+): Promise<PublishResult> {
   // 2. Resolve publishConfig.directory — determines where to read files from
   let publishDir = packageDir;
   if (pkg.publishConfig?.directory) {
@@ -160,7 +192,7 @@ export async function publish(
     };
   };
 
-  const result = (await unchanged()) ?? await withFileLock(
+  return (await unchanged()) ?? await withFileLock(
     storeEntryDir + ".lock",
     async () => {
       const publishedMeanwhile = await unchanged();
@@ -281,19 +313,6 @@ export async function publish(
     },
     { stale: 60000 }
   );
-
-  if (options.runScripts !== false) {
-    await runLifecycleHook(packageDir, pkg, "postpack");
-  }
-  await runLifecycleHook(packageDir, pkg, "postknarr");
-
-  if (!result.skipped) {
-    consola.success(
-      `Published ${filePkg.name}@${filePkg.version} (${files.length} files) [${result.buildId}]`
-    );
-  }
-
-  return result;
 }
 
 const HOOK_TIMEOUT = parseInt(process.env.KNARR_HOOK_TIMEOUT ?? "30000", 10);

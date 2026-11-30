@@ -165,27 +165,42 @@ describe("publish catalog: specifiers", () => {
 });
 
 describe("publish lifecycle hooks", () => {
-  it("runs postpack and postknarr when the content is unchanged", async () => {
-    await writeLib({
-      ...libManifest,
-      scripts: {
-        preknarr: "node hook.cjs",
-        prepack: "node hook.cjs",
-        postpack: "node hook.cjs",
-        postknarr: "node hook.cjs",
-      },
-    });
+  const loggedHooks = {
+    preknarr: "node hook.cjs",
+    prepack: "node hook.cjs",
+    postpack: "node hook.cjs",
+    postknarr: "node hook.cjs",
+  };
+
+  async function writeHookLogger(): Promise<void> {
     await writeFile(
       join(lib, "hook.cjs"),
       "require('fs').appendFileSync('hooks.log', process.env.npm_lifecycle_event + '\\n');\n"
     );
+  }
+
+  async function hookLog(): Promise<string[]> {
+    return (await readFile(join(lib, "hooks.log"), "utf-8")).trim().split("\n");
+  }
+
+  it("runs postpack and postknarr when the publish fails after prepack", async () => {
+    await writeLib({ ...libManifest, private: true, scripts: loggedHooks });
+    await writeHookLogger();
+
+    await expect(publish(lib)).rejects.toThrow('Package "lib" is private');
+
+    expect(await hookLog()).toEqual(["preknarr", "prepack", "postpack", "postknarr"]);
+  });
+
+  it("runs postpack and postknarr when the content is unchanged", async () => {
+    await writeLib({ ...libManifest, scripts: loggedHooks });
+    await writeHookLogger();
 
     await publish(lib);
     const second = await publish(lib);
 
     expect(second.skipped).toBe(true);
-    const log = (await readFile(join(lib, "hooks.log"), "utf-8")).trim().split("\n");
-    expect(log).toEqual([
+    expect(await hookLog()).toEqual([
       "preknarr", "prepack", "postpack", "postknarr",
       "preknarr", "prepack", "postpack", "postknarr",
     ]);
