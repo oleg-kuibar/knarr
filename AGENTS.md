@@ -73,6 +73,7 @@ src/index.ts               public API (`knarr`); vite-plugin.ts (`knarr/vite`); 
 
 - Tests isolate the store with `process.env.KNARR_HOME` set to a temp dir and clean up in `afterEach`.
 - Tests that create symlinks use `it.skipIf(!canCreateSymlinks)` from `src/__tests__/helpers/symlinks.ts`. On Windows without Developer Mode they are reported as skipped, not failed; CI runs them.
+- Tests that time a real watcher must make every wait longer than the debounce plus chokidar's `awaitWriteFinish` latency (about 250ms), and assert that an event arrives rather than that none does. Slow CI runners spread a burst of writes wider than a laptop does.
 - `src/__tests__/watcher.test.ts` exercises real chokidar. Keep it when you touch watcher options.
 - Coverage threshold: 70% lines (`vitest.config.ts`).
 
