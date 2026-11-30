@@ -61,6 +61,10 @@ jobs:
             dist_tag=latest
           elif [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-([A-Za-z][0-9A-Za-z]*)(\.|$) ]]; then
             dist_tag="${BASH_REMATCH[1]}"
+            if [[ "$dist_tag" =~ ^(latest|[xX]|v[0-9].*)$ ]]; then
+              echo "::error::Prerelease identifier '${dist_tag}' can't be an npm dist-tag. Use a name such as canary, beta or rc."
+              exit 1
+            fi
           else
             echo "::error::Prerelease ${version} needs a named identifier, such as ${version%%-*}-canary.0, to pick its npm dist-tag."
             exit 1
@@ -95,7 +99,10 @@ jobs:
         env:
           TARBALL: ${{ steps.pack.outputs.tarball }}
           DIST_TAG: ${{ steps.release.outputs.dist_tag }}
-        run: npm publish "./$TARBALL" --access public --tag "$DIST_TAG" --dry-run
+        run: |
+          tag=()
+          if [ "$DIST_TAG" != latest ]; then tag=(--tag "$DIST_TAG"); fi
+          npm publish "./$TARBALL" --access public "${tag[@]}" --dry-run
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -163,7 +170,10 @@ jobs:
           TARBALL: ${{ needs.verify.outputs.tarball }}
           DIST_TAG: ${{ needs.verify.outputs.dist_tag }}
         # Trusted publishing: no token secret. --provenance links the package to this run.
-        run: npm publish "./$TARBALL" --provenance --access public --tag "$DIST_TAG"
+        run: |
+          tag=()
+          if [ "$DIST_TAG" != latest ]; then tag=(--tag "$DIST_TAG"); fi
+          npm publish "./$TARBALL" --provenance --access public "${tag[@]}"
 
   github-release:
     name: create GitHub release
