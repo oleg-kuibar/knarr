@@ -614,6 +614,10 @@ export default defineCommand({
 
     output(diagnostics);
 
+    if (diagnostics.results.some((r) => r.status === "fail" && !r.fixed)) {
+      process.exitCode = 1;
+    }
+
     if (args.fix && isDryRun() && !isJsonOutput()) {
       printDryRunReport();
     }
