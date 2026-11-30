@@ -23,8 +23,8 @@ const KNOWN_COMMANDS = [
 const hasSubcommand = args.some(
   (arg) => !arg.startsWith("-") && KNOWN_COMMANDS.includes(arg)
 );
-const hasHelpOrVersion = args.includes("--help") || args.includes("-h")
-  || args.includes("--version");
+const wantsVersion = args.includes("--version");
+const hasHelpOrVersion = args.includes("--help") || args.includes("-h") || wantsVersion;
 
 if (!hasSubcommand && !hasHelpOrVersion && process.stdin.isTTY) {
   showBanner();
@@ -33,7 +33,7 @@ if (!hasSubcommand && !hasHelpOrVersion && process.stdin.isTTY) {
     // Inject the selected subcommand so citty picks it up
     process.argv.splice(2, 0, selected);
   }
-} else if (!hasSubcommand) {
+} else if (!hasSubcommand && !wantsVersion) {
   showBanner();
 }
 

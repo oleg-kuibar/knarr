@@ -22,6 +22,7 @@ These change `--json` output, so scripts that parse it need updating. Each comma
 
 ### Fixes
 
+- `knarr --version` prints only the version. It printed the ASCII banner first, so `$(knarr --version)` captured the banner too.
 - `--json` stdout now carries nothing but the JSON document. Lifecycle hooks, build commands and package-manager installs write their stdout to stderr while `--json` is active, so a `preknarr: "echo HOOK"` hook no longer puts `HOOK` in front of the document.
 - Warnings and error messages reach stderr under `--json`. They were silenced along with the progress output, so a failing command such as `knarr remove missing-pkg --json` exited 1 saying nothing at all, and `knarr push --all --json` never said which package failed.
 - Declining a confirmation prints the command's documented empty shape instead of nothing. Affects `knarr remove --all`, `knarr reset` and `knarr clean`.

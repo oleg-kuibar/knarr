@@ -69,7 +69,7 @@ afterEach(async () => {
 describe("knarr CLI entry", () => {
   it("prints the version for --version", async () => {
     const result = await runCli(["--version"]);
-    expect(result.stdout).toContain("0.0.0-dev");
+    expect(result.stdout).toBe("0.0.0-dev");
     expect(result.exitCodes).toEqual([]);
   });
 
