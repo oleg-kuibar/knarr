@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.0.0-canary.1
+
+Second 1.0 release candidate, published under the `canary` dist-tag. `knarr push` now exits 1 when a consumer fails to update.
 
 ### Fixes
 
