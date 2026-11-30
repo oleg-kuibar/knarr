@@ -144,43 +144,27 @@ export async function publish(
   }
   const contentHash = await computeContentHash(hashFiles, publishDir, contentOverrides);
 
-  // 6. Fast path: check if already up to date (no lock needed)
-  if (!options.force) {
-    const existingMeta = await readMeta(filePkg.name, filePkg.version);
-    if (existingMeta && existingMeta.contentHash === contentHash) {
-      consola.info(`${filePkg.name}@${filePkg.version} already up to date (no changes since last publish)`);
-      return {
-        name: filePkg.name,
-        version: filePkg.version,
-        fileCount: files.length,
-        skipped: true,
-        contentHash,
-        buildId: existingMeta.buildId ?? "",
-      };
-    }
-  }
-
-  // 7. Acquire lock and copy files to store (prevents concurrent publish corruption)
   const storeEntryDir = getStoreEntryPath(filePkg.name, filePkg.version);
+  const unchanged = async (): Promise<PublishResult | null> => {
+    if (options.force) return null;
+    const meta = await readMeta(filePkg.name, filePkg.version);
+    if (meta?.contentHash !== contentHash) return null;
+    consola.info(`${filePkg.name}@${filePkg.version} already up to date (no changes since last publish)`);
+    return {
+      name: filePkg.name,
+      version: filePkg.version,
+      fileCount: files.length,
+      skipped: true,
+      contentHash,
+      buildId: meta.buildId ?? "",
+    };
+  };
 
-  const result = await withFileLock(
+  const result = (await unchanged()) ?? await withFileLock(
     storeEntryDir + ".lock",
     async () => {
-      // Re-check hash under lock — another process may have published while we waited
-      if (!options.force) {
-        const metaUnderLock = await readMeta(filePkg.name, filePkg.version);
-        if (metaUnderLock && metaUnderLock.contentHash === contentHash) {
-          consola.info(`${filePkg.name}@${filePkg.version} already up to date (no changes since last publish)`);
-          return {
-            name: filePkg.name,
-            version: filePkg.version,
-            fileCount: files.length,
-            skipped: true,
-            contentHash,
-            buildId: metaUnderLock.buildId ?? "",
-          } satisfies PublishResult;
-        }
-      }
+      const publishedMeanwhile = await unchanged();
+      if (publishedMeanwhile) return publishedMeanwhile;
 
       const tmpDir = publishTempDir(storeEntryDir, "tmp");
       const tmpPackageDir = join(tmpDir, "package");
@@ -298,19 +282,16 @@ export async function publish(
     { stale: 60000 }
   );
 
-  if (result.skipped) return result;
-
-  // Run postpack lifecycle hook (unless --no-scripts)
   if (options.runScripts !== false) {
     await runLifecycleHook(packageDir, pkg, "postpack");
   }
-
-  // Run knarr lifecycle hook (outside the lock so slow scripts don't hold it).
   await runLifecycleHook(packageDir, pkg, "postknarr");
 
-  consola.success(
-    `Published ${filePkg.name}@${filePkg.version} (${files.length} files) [${result.buildId}]`
-  );
+  if (!result.skipped) {
+    consola.success(
+      `Published ${filePkg.name}@${filePkg.version} (${files.length} files) [${result.buildId}]`
+    );
+  }
 
   return result;
 }

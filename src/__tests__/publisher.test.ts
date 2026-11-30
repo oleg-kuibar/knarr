@@ -164,6 +164,34 @@ describe("publish catalog: specifiers", () => {
   });
 });
 
+describe("publish lifecycle hooks", () => {
+  it("runs postpack and postknarr when the content is unchanged", async () => {
+    await writeLib({
+      ...libManifest,
+      scripts: {
+        preknarr: "node hook.cjs",
+        prepack: "node hook.cjs",
+        postpack: "node hook.cjs",
+        postknarr: "node hook.cjs",
+      },
+    });
+    await writeFile(
+      join(lib, "hook.cjs"),
+      "require('fs').appendFileSync('hooks.log', process.env.npm_lifecycle_event + '\\n');\n"
+    );
+
+    await publish(lib);
+    const second = await publish(lib);
+
+    expect(second.skipped).toBe(true);
+    const log = (await readFile(join(lib, "hooks.log"), "utf-8")).trim().split("\n");
+    expect(log).toEqual([
+      "preknarr", "prepack", "postpack", "postknarr",
+      "preknarr", "prepack", "postpack", "postknarr",
+    ]);
+  });
+});
+
 describe("publish under --dry-run", () => {
   it("records skipped lifecycle hooks and writes nothing to the store", async () => {
     await writeLib({ ...libManifest, scripts: { preknarr: "node -e \"process.exit(1)\"", prepack: "echo prepack" } });
