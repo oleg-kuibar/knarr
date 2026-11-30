@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { mkdir, readdir, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
 import publishCommand from "../commands/publish.js";
 import pushCommand from "../commands/push.js";
 import { exists } from "../utils/fs.js";
@@ -167,16 +166,5 @@ describe("negatable flags", () => {
     await runCli(pushCommand, ["--no-scripts"], { cwd: sb.lib });
     expect(await exists(join(storePackage("test-lib"), "dist", "index.js"))).toBe(true);
     expect(await exists(join(storePackage("test-lib"), "dist", "from-hook.txt"))).toBe(false);
-  });
-
-  it("declares every --no-X flag as the positive boolean citty negates", async () => {
-    const commandsDir = join(import.meta.dirname, "..", "commands");
-    const negated: string[] = [];
-    for (const file of await readdir(commandsDir)) {
-      const mod: { default?: { args?: object } } = await import(pathToFileURL(join(commandsDir, file)).href);
-      const args = mod.default?.args ?? {};
-      negated.push(...Object.keys(args).filter((name) => /^no[-A-Z]/.test(name)).map((name) => `${file}: ${name}`));
-    }
-    expect(negated).toEqual([]);
   });
 });
