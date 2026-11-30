@@ -1,5 +1,9 @@
 # Contributing
 
+Bug reports and feature requests go in [GitHub issues](https://github.com/oleg-kuibar/knarr/issues). Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md). Everyone who takes part follows the [Code of Conduct](CODE_OF_CONDUCT.md).
+
+New to the project? Look for issues labeled [`good first issue`](https://github.com/oleg-kuibar/knarr/labels/good%20first%20issue). [GOVERNANCE.md](GOVERNANCE.md) explains who decides and how, and [ROADMAP.md](ROADMAP.md) shows where the project is heading.
+
 ## Development setup
 
 ```bash
@@ -100,13 +104,49 @@ pnpm test
 - Tests that create symlinks use `it.skipIf(!canCreateSymlinks)` from `src/__tests__/helpers/symlinks.ts`
 - Run one file with `pnpm vitest run <file>`, or one test with `-t "suite > test"`
 
+### Test policy
+
+Every pull request that changes behavior must include tests. A reviewer will not merge it otherwise.
+
+- New functionality comes with tests that exercise it through the code's public behavior: a CLI command, an exported function, or a core module API.
+- Every bug fix comes with a regression test that fails on the code before the fix and passes after it.
+- Every security fix gets a regression test too (see [AGENTS.md](AGENTS.md#secure-coding)).
+- Docs-only and tooling-only changes need no tests. Say so in the pull request.
+
+CI runs the full suite on Linux, Windows, and macOS for every pull request (`.github/workflows/ci.yml`).
+
 ## Submitting changes
 
-1. Fork the repo and create a branch from `master`
-2. Make your changes
-3. Add or update tests as needed
-4. Run `pnpm test` and `pnpm lint` to verify
-5. Open a pull request
+1. Fork the repo and create a branch from `master`.
+2. Make your changes, following the [coding standards](#coding-standards).
+3. Add tests as the [test policy](#test-policy) requires.
+4. Run `pnpm lint && pnpm build && pnpm test`.
+5. Sign off each commit (see [Sign your commits](#sign-your-commits)).
+6. Open a pull request and fill in the template.
+
+### Sign your commits
+
+Sign off each commit to certify the [Developer Certificate of Origin 1.1](https://developercertificate.org/): you wrote the change, or you have the right to submit it under the project's MIT license. Add the sign-off with `git commit -s`, which appends a line like this:
+
+```
+Signed-off-by: Your Name <you@example.com>
+```
+
+To sign off commits you already made on your branch, run `git rebase --signoff master`.
+
+## Code review
+
+Every change reaches `master` through a pull request that the maintainer reviews. The branch ruleset and `.github/CODEOWNERS` enforce this (see [.github/repo-settings.md](.github/repo-settings.md)). Required CI checks must pass before a merge.
+
+Reviewers check that:
+
+- The change does what the pull request says, and nothing else.
+- It follows the [test policy](#test-policy). Bug fixes include a regression test.
+- It follows the [coding standards](#coding-standards), with no new lint suppression that lacks a reason.
+- It doesn't risk the problems in the [review guidelines](AGENTS.md#review-guidelines): data loss, stale state, writes outside the intended roots, broken `--dry-run`, Windows path handling, or watch-mode loops.
+- Public CLI or API changes update `docs/commands.md` or `docs/api.md` and add a `CHANGELOG.md` "Unreleased" entry.
+
+A change is ready to merge when CI passes, every review thread is resolved, and the maintainer approves it.
 
 ## AI-assisted review
 
@@ -127,7 +167,16 @@ Maintainer setup for Codex: set up Codex cloud for `oleg-kuibar/knarr` and enabl
 
 Maintainers follow [.github/RELEASING.md](.github/RELEASING.md). In Claude Code, `/release <version>` walks through it. Publishing uses npm trusted publishing (OIDC) from the `npm` environment, so no token secret exists.
 
-## Code style
+## Coding standards
+
+Contributions must follow these standards. `pnpm lint` checks most of them, and CI runs it on every pull request, so a change that breaks them can't merge.
+
+- The TypeScript compiler settings in `tsconfig.json`, checked by `tsc` in `pnpm lint`.
+- The oxlint rules in `.oxlintrc.json` and the project plugin `lint/knarr-plugin.mjs`, checked by oxlint in `pnpm lint`.
+- The secure-coding rules in [AGENTS.md](AGENTS.md#secure-coding) and the rules for changes in [AGENTS.md](AGENTS.md#rules-for-changes).
+- The formatting in `.editorconfig`: two-space indents, LF line endings, UTF-8, and a final newline. No tool checks this one, so configure your editor to apply it.
+
+In short:
 
 - TypeScript strict mode plus `noUncheckedIndexedAccess`, `noUnusedLocals`/`Parameters`, `noImplicitReturns`/`Override`. Tests are type-checked too, and the public API uses `isolatedDeclarations` (`tsconfig.dts.json`).
 - Secure-coding rules (untrusted JSON, processes, async safety, and more) are in [AGENTS.md](AGENTS.md#secure-coding) and enforced by `pnpm lint`.
