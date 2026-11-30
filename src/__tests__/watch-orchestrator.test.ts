@@ -50,8 +50,11 @@ const { startMultiWatchMode } = await import("../core/push-engine.js");
 let root: string | null = null;
 let pushed: string[];
 let built: string[];
+let signalBaseline: Map<NodeJS.Signals, Function[]>;
+const signals: NodeJS.Signals[] = ["SIGINT", "SIGTERM"];
 
 beforeEach(() => {
+  signalBaseline = new Map(signals.map((signal) => [signal, process.rawListeners(signal)]));
   pushed = [];
   built = [];
   mocks.watchers.clear();
@@ -71,9 +74,14 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  process.emit("SIGINT");
-  process.removeAllListeners("SIGINT");
-  process.removeAllListeners("SIGTERM");
+  for (const signal of signals) {
+    const baseline = signalBaseline.get(signal) ?? [];
+    for (const listener of process.rawListeners(signal)) {
+      if (baseline.includes(listener)) continue;
+      process.removeListener(signal, listener as NodeJS.SignalsListener);
+      if (signal === "SIGINT") (listener as NodeJS.SignalsListener)(signal);
+    }
+  }
   vi.restoreAllMocks();
   if (root) await rm(root, { recursive: true, force: true });
   root = null;
