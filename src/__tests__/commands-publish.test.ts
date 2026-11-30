@@ -4,6 +4,7 @@ import { join } from "node:path";
 import publishCommand from "../commands/publish.js";
 import pushCommand from "../commands/push.js";
 import devCommand from "../commands/dev.js";
+import rollbackCommand from "../commands/rollback.js";
 import { parseArgs } from "citty";
 import { exists } from "../utils/fs.js";
 import { listHistory } from "../core/history.js";
@@ -170,14 +171,30 @@ describe("knarr publish", () => {
     expect(await listHistory("test-lib", "1.0.0")).toHaveLength(2);
   });
 
-  it("lists the build a publish just replaced first, even when that build was in history already", async () => {
-    for (const build of ["A", "B", "A", "C"]) {
+  async function publishBuilds(...builds: string[]): Promise<void> {
+    for (const build of builds) {
       await writeFile(join(sb.lib, "dist", "index.js"), `module.exports = ${JSON.stringify(build)};`);
       await runCli(publishCommand, [], { cwd: sb.lib });
     }
+  }
+
+  async function rollbackTarget(): Promise<string> {
     const [newest] = await listHistory("test-lib", "1.0.0");
     if (!newest) throw new Error("expected history");
-    expect(await readFile(join(newest.packageDir, "dist", "index.js"), "utf-8")).toContain('"A"');
+    return readFile(join(newest.packageDir, "dist", "index.js"), "utf-8");
+  }
+
+  it.each([
+    ["a build already in history", ["A", "B", "A", "C"], [], "A"],
+    ["a build restored by rollback", ["A", "B", "C"], ["D"], "B"],
+    ["a build replaced by rollback and then republished", ["A", "B", "A"], ["A"], "B"],
+  ])("makes the build a publish just replaced the rollback target, for %s", async (_case, before, after, expected) => {
+    await publishBuilds(...before);
+    if (after.length > 0) {
+      await runCli(rollbackCommand, ["--yes"], { cwd: sb.lib });
+      await publishBuilds(...after);
+    }
+    expect(await rollbackTarget()).toContain(JSON.stringify(expected));
   });
 
   it("honors each workspace package's historyLimit on push --all", async () => {

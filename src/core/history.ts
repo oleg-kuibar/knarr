@@ -46,10 +46,11 @@ export async function captureHistory(
   const entryDir = getHistoryEntryPath(name, version, buildId);
 
   const limit = historyLimit ?? DEFAULT_HISTORY_LIMIT;
+  const historyMeta = JSON.stringify({ ...meta, replacedAt: new Date().toISOString() }, null, 2);
 
   if (await exists(entryDir)) {
-    await atomicWriteFile(join(entryDir, ".knarr-meta.json"), JSON.stringify(meta, null, 2));
-    verbose(`[history] Build ${buildId} already in history, refreshed its timestamp`);
+    await atomicWriteFile(join(entryDir, ".knarr-meta.json"), historyMeta);
+    verbose(`[history] Build ${buildId} already in history, marked it as just replaced`);
     await pruneHistory(name, version, limit);
     return;
   }
@@ -71,7 +72,7 @@ export async function captureHistory(
     // Copy meta
     await atomicWriteFile(
       join(tmpHistoryEntry, ".knarr-meta.json"),
-      JSON.stringify(meta, null, 2)
+      historyMeta
     );
 
     await moveDir(tmpHistoryEntry, entryDir);
@@ -85,7 +86,7 @@ export async function captureHistory(
 }
 
 /**
- * List all history entries for a package, sorted by publishedAt (newest first).
+ * List all history entries for a package, sorted by replacedAt (newest first).
  */
 export async function listHistory(
   name: string,
@@ -111,6 +112,7 @@ export async function listHistory(
         buildId: meta.buildId ?? buildId,
         contentHash: meta.contentHash,
         publishedAt: meta.publishedAt,
+        replacedAt: meta.replacedAt ?? meta.publishedAt,
         sourcePath: meta.sourcePath,
         packageDir: join(entryDir, "package"),
       });
@@ -120,7 +122,7 @@ export async function listHistory(
   }
 
   // Sort newest first
-  result.sort((a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime());
+  result.sort((a, b) => new Date(b.replacedAt).getTime() - new Date(a.replacedAt).getTime());
   return result;
 }
 
@@ -141,6 +143,7 @@ export async function getHistoryEntry(
       buildId: meta.buildId ?? buildId,
       contentHash: meta.contentHash,
       publishedAt: meta.publishedAt,
+      replacedAt: meta.replacedAt ?? meta.publishedAt,
       sourcePath: meta.sourcePath,
       packageDir: join(entryDir, "package"),
     };

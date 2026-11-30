@@ -64,6 +64,7 @@ export function isKnarrMeta(value: unknown): value is KnarrMeta {
     typeof v.publishedAt === "string" &&
     typeof v.sourcePath === "string" &&
     (v.buildId === undefined || typeof v.buildId === "string") &&
+    (v.replacedAt === undefined || typeof v.replacedAt === "string") &&
     (v.schemaVersion === undefined || typeof v.schemaVersion === "number")
   );
 }

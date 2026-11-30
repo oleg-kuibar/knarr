@@ -9,6 +9,7 @@
 - `knarr add <pkg> --from <path> --dry-run` (and `knarr use --dry-run`) previews the link for a package that was never published, instead of exiting 1 with "not found in store". It still fails, like the real run, when the source is a different package or version than the one asked for.
 - Rollback history keeps up to `historyLimit` builds (default 3). Each publish used to drop every older history entry, so `knarr rollback` could only go back one build.
 - `knarr publish`, `push --all`, and `dev --all` honor each package's own `package.json#knarr.historyLimit`. `publish` ignored it, and the `--all` modes used the workspace root's value for every package.
+- `knarr rollback` with no `--build-id` restores the build that was live just before the current one. History is now ordered by when each build was replaced (a new `replacedAt` field on `HistoryEntry`), not when it was first published, so a republished or rolled-back build is no longer skipped.
 - `knarr add <pkg> --from <path>` links the version it just published. When the store held a newer-published version of the same package, it linked that one instead, and `--dry-run` previewed it.
 - `package.json#knarr.notify` takes effect in `push --watch` and `dev`. The `--notify` flag defaulted to off, which always overrode the config value.
 - `knarr doctor` exits 1 when a check fails and `--fix` did not fix it, so scripts and CI can rely on its exit code.
