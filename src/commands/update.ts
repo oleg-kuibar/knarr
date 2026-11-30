@@ -135,5 +135,6 @@ export default defineCommand({
     if (failed > 0) parts.push(`${failed} failed`);
     consola.info(`Update complete: ${parts.join(", ")} in ${timer.elapsed()}`);
     output({ updated, skipped, missing, failed, elapsed: timer.elapsedMs() } satisfies UpdateOutput);
+    if (missing > 0 || failed > 0) process.exitCode = 1;
   },
 });

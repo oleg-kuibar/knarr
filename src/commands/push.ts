@@ -84,7 +84,6 @@ export default defineCommand({
       const initialBuild = args.watch
         ? await runInitialWorkspaceWatchBuilds(packageDir, args)
         : {
-            canPush: true,
             failedPackages: new Set<string>(),
             skippedPackages: new Set<string>(),
           };
@@ -92,10 +91,7 @@ export default defineCommand({
         ...initialBuild.failedPackages,
         ...initialBuild.skippedPackages,
       ]);
-      if (initialBuild.canPush) {
-        // Push all workspace packages
-        await doPushAll(packageDir, { ...pushOptions, skipPackages });
-      }
+      await doPushAll(packageDir, { ...pushOptions, skipPackages });
       if (isDryRun()) { printDryRunReport(); return; }
 
       if (args.watch) {

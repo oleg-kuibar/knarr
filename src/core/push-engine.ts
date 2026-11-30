@@ -61,7 +61,6 @@ export interface PushSummary {
 }
 
 export interface WorkspaceWatchBuildResult {
-  canPush: boolean;
   failedPackages: Set<string>;
   skippedPackages: Set<string>;
 }
@@ -506,7 +505,6 @@ export async function runInitialWorkspaceWatchBuilds(
   const graph = filterPublishableWorkspaceGraph(discovered);
   if (graph.packages.length === 0) {
     return {
-      canPush: true,
       failedPackages: new Set(),
       skippedPackages: new Set(),
     };
@@ -518,11 +516,6 @@ export async function runInitialWorkspaceWatchBuilds(
   } catch (err) {
     if (err instanceof CycleError) {
       consola.error(`Cannot build workspace before watch: ${err.message}`);
-      return {
-        canPush: false,
-        failedPackages: new Set(graph.packages.map((pkg) => pkg.name)),
-        skippedPackages: new Set(),
-      };
     }
     throw err;
   }
@@ -548,7 +541,7 @@ export async function runInitialWorkspaceWatchBuilds(
       markTransitiveDependentsBlocked(name, reverseAdjacency, blocked);
     }
   }
-  return { canPush: true, failedPackages, skippedPackages };
+  return { failedPackages, skippedPackages };
 }
 
 function markTransitiveDependentsBlocked(

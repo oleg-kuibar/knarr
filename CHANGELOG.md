@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- These commands now exit 1 when they report a failure, after printing their output (or the `--json` document), so scripts and CI can detect it (#83). They exited 0 before:
+  - `knarr publish -r` when a package fails to publish. Private packages skipped without `--private` now count as `skipped`, not `failed`, as in `push --all`.
+  - `knarr remove --all` when a package fails to be removed.
+  - `knarr rollback` when there is no build history, the `--build-id` is not in history, or the restore fails.
+  - `knarr restore` when a package fails to restore. The postinstall hook still lets the install succeed and now prints its "NOT restored" warning.
+  - `knarr check` when an issue is an error (`passed: false`).
+  - `knarr dev --all` and `knarr push --all --watch` on a dependency cycle, as `push --all` already did.
+  - `knarr update` when a package is missing from the store or fails to update.
+
 ## 1.0.0-canary.1
 
 Second 1.0 release candidate, published under the `canary` dist-tag. `knarr push` now exits 1 when a consumer fails to update.

@@ -49,5 +49,6 @@ export default defineCommand({
     }
 
     output({ issues, passed: errors.length === 0 });
+    if (errors.length > 0) process.exitCode = 1;
   },
 });

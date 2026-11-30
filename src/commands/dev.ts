@@ -81,10 +81,7 @@ export default defineCommand({
         ...initialBuild.failedPackages,
         ...initialBuild.skippedPackages,
       ]);
-      if (initialBuild.canPush) {
-        // Initial push all workspace packages in topo order
-        await doPushAll(packageDir, { ...pushOptions, skipPackages });
-      }
+      await doPushAll(packageDir, { ...pushOptions, skipPackages });
       if (isDryRun()) { printDryRunReport(); return; }
 
       // Watch all workspace packages
