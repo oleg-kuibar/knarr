@@ -160,12 +160,12 @@ function watchArgs(): {
   debounce?: string;
   cooldown?: string;
   notify?: boolean;
-  "no-cascade"?: boolean;
+  cascade?: boolean;
 } {
   return {
     build: "node build.cjs",
     "skip-build": false,
     notify: false,
-    "no-cascade": false,
+    cascade: true,
   };
 }

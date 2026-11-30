@@ -125,11 +125,59 @@ const requireSuppressionReason = {
   },
 };
 
+const NEGATED_ARG = /^no[-A-Z]/;
+
+function keyName(key) {
+  if (key.type === "Identifier") return key.name;
+  if (key.type === "Literal" && typeof key.value === "string") return key.value;
+  return undefined;
+}
+
+function positiveName(name) {
+  const rest = name.replace(/^no-?/, "");
+  return rest.charAt(0).toLowerCase() + rest.slice(1);
+}
+
+function isBooleanArg(node) {
+  return (
+    node.type === "ObjectExpression" &&
+    node.properties.some(
+      (prop) =>
+        prop.type === "Property" &&
+        keyName(prop.key) === "type" &&
+        prop.value.type === "Literal" &&
+        prop.value.value === "boolean"
+    )
+  );
+}
+
+const positiveBooleanFlags = {
+  meta: {
+    type: "problem",
+    docs: { description: "Declare negatable CLI flags as the positive boolean citty negates." },
+    schema: [],
+  },
+  create(context) {
+    return {
+      Property(node) {
+        const name = keyName(node.key);
+        if (name === undefined || !NEGATED_ARG.test(name) || !isBooleanArg(node.value)) return;
+        const positive = positiveName(name);
+        context.report({
+          node: node.key,
+          message: `Boolean arg "${name}" is never set: citty parses --${name} as ${positive}=false. Declare \`${positive}: { type: "boolean", default: true, negativeDescription: "..." }\` and check args.${positive} === false.`,
+        });
+      },
+    };
+  },
+};
+
 export default {
   meta: { name: "knarr" },
   rules: {
     "no-direct-fs-write": noDirectFsWrite,
     "no-stdout-write": noStdoutWrite,
     "require-suppression-reason": requireSuppressionReason,
+    "positive-boolean-flags": positiveBooleanFlags,
   },
 };
