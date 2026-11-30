@@ -1,16 +1,19 @@
 import { lstat, readFile, readdir, realpath, rm, symlink } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { platform } from "node:os";
 import { consola } from "../utils/console.js";
 import type { PackageJson, PackageManager, StoreEntry } from "../types.js";
 import { getNodeModulesPackagePath, getConsumerBackupPath } from "../utils/paths.js";
 import {
+  INJECTED_MARKER,
+  atomicWriteFile,
   incrementalCopy,
   removeDir,
   ensureDir,
   exists,
   copyDir,
   isNodeError,
+  moveDir,
   isPathInside,
   resolvesInside,
 } from "../utils/fs.js";
@@ -61,6 +64,7 @@ export async function inject(
   const detached = await detachOutsideLink(consumerPath, targetDir, storeEntry.name);
   await ensureDir(targetDir);
   const previousPkg = detached ? null : await readPackageJson(targetDir);
+  await ensureInjectedMarker(targetDir, storeEntry.name);
   const { copied, removed, skipped } = await incrementalCopy(
     storeEntry.packageDir,
     targetDir,
@@ -111,28 +115,166 @@ async function detachOutsideLink(
   return true;
 }
 
+async function ensureInjectedMarker(targetDir: string, packageName: string): Promise<void> {
+  const markerPath = join(targetDir, INJECTED_MARKER);
+  if (await exists(markerPath)) return;
+  await atomicWriteFile(
+    markerPath,
+    `Knarr injected this directory from a local build of ${packageName}.\n` +
+    `Run \`knarr remove ${packageName}\` to put your package manager's copy back.\n`
+  );
+}
+
+async function isRealDirectory(path: string): Promise<boolean> {
+  return lstat(path).then((stats) => stats.isDirectory(), () => false);
+}
+
+async function isInjectedCopy(targetDir: string): Promise<boolean> {
+  return exists(join(targetDir, INJECTED_MARKER));
+}
+
+function predatesMarker(link: { marked?: boolean }): boolean {
+  return link.marked !== true;
+}
+
 /**
- * Back up the existing installed version of a package before overwriting.
+ * Whether the package installed for a link is still the copy Knarr injected.
+ * `false` means the package manager reinstalled it since the link was made, so that
+ * directory holds the user's own package and callers must neither overwrite it nor
+ * trust the backup taken before it.
+ *
+ * The answer is the `.knarr-injected` marker `inject()` writes, so a reinstall reads as
+ * fresh even when the registry ships the same bytes Knarr published. A link entry with
+ * `marked` unset was made by a Knarr that wrote no marker, so its installed copy counts
+ * as Knarr's until the next inject records one. A directory without a `package.json`,
+ * or no directory at all, is never a package manager's install, so it also counts as
+ * Knarr's and the backup is restored rather than dropped after `node_modules` was wiped.
+ * `copyBackupIntoPlace` writes the marker before it deletes anything and removes it once
+ * the restored copy is complete, so a restore that stopped partway is retried instead of kept.
+ */
+export async function linkedTargetIsKnarrCopy(
+  consumerPath: string,
+  packageName: string,
+  link: { packageManager: PackageManager; version?: string; marked?: boolean }
+): Promise<boolean> {
+  if (predatesMarker(link)) return true;
+  const installedDir = await resolveInjectionTarget(
+    consumerPath,
+    packageName,
+    link.packageManager,
+    link.version,
+    { warnOnFallback: false }
+  );
+  if (!(await exists(join(installedDir, "package.json")))) return true;
+  return isInjectedCopy(installedDir);
+}
+
+/**
+ * Back up the installed version of a package before overwriting it, for a package that
+ * is not linked yet.
+ *
+ * A directory carrying the `.knarr-injected` marker is Knarr's own, so it is never backed
+ * up and an existing backup is kept. That keeps the original through a retried link whose
+ * first attempt copied only part of the package. Anything else is what the package manager
+ * installed, and it replaces any existing backup, so an orphan backup from an abandoned
+ * link never outranks what is installed now. With nothing installed at all, a leftover
+ * backup is dropped rather than carried into the new link, because restoring it would put
+ * back a package the package manager never installed.
+ *
+ * A backup left aside by a replacement that was interrupted partway is moved back into
+ * place first, so a failed call never costs you the backup.
  */
 export async function backupExisting(
   consumerPath: string,
   packageName: string,
   pm: PackageManager
 ): Promise<boolean> {
+  const backupDir = getConsumerBackupPath(consumerPath, packageName);
   const installedDir = await resolveInjectionTarget(consumerPath, packageName, pm, undefined, {
     // inject() resolves the same target right after and owns the fallback warning.
     warnOnFallback: false,
   });
-  if (!(await exists(installedDir))) return false;
-
-  const backupDir = getConsumerBackupPath(consumerPath, packageName);
-  await removeDir(backupDir);
-  await copyDir(installedDir, backupDir);
+  await recoverInterruptedBackup(backupDir);
+  if (!(await exists(installedDir))) {
+    await removeDir(backupDir);
+    return false;
+  }
+  if (await isInjectedCopy(installedDir)) return exists(backupDir);
+  await writeBackup(installedDir, backupDir);
   return true;
 }
 
 /**
- * Restore a backed-up package to node_modules.
+ * Back up a package the user's package manager reinstalled over a Knarr link, so that
+ * `remove` restores that install rather than an older one. A no-op while the installed
+ * copy still carries the `.knarr-injected` marker, and for a link made by a Knarr that
+ * wrote no marker, whose installed copy cannot be told apart from its own.
+ */
+export async function refreshBackupFromInstall(
+  consumerPath: string,
+  storeEntry: StoreEntry,
+  pm: PackageManager,
+  link: { marked?: boolean }
+): Promise<boolean> {
+  if (predatesMarker(link)) return false;
+  const installedDir = await resolveInjectionTarget(consumerPath, storeEntry.name, pm, storeEntry.version, {
+    warnOnFallback: false,
+  });
+  if (!(await exists(installedDir))) return false;
+  if (await isInjectedCopy(installedDir)) return false;
+  await writeBackup(installedDir, getConsumerBackupPath(consumerPath, storeEntry.name));
+  verbose(`[restore] Backed up the freshly installed ${storeEntry.name}`);
+  return true;
+}
+
+export async function discardBackup(consumerPath: string, packageName: string): Promise<void> {
+  const backupDir = getConsumerBackupPath(consumerPath, packageName);
+  await removeDir(backupDir);
+  await removeDir(interruptedBackupPath(backupDir));
+}
+
+function interruptedBackupPath(backupDir: string): string {
+  return join(dirname(backupDir), `.previous-${basename(backupDir)}`);
+}
+
+async function recoverInterruptedBackup(backupDir: string): Promise<void> {
+  const previousDir = interruptedBackupPath(backupDir);
+  if (!(await exists(previousDir))) return;
+  if (await exists(backupDir)) {
+    verbose(`[backup] Dropping ${previousDir}, superseded by the backup that replaced it`);
+    await removeDir(previousDir);
+    return;
+  }
+  verbose(`[backup] Restoring the backup left at ${previousDir} by an interrupted run`);
+  await moveDir(previousDir, backupDir);
+}
+
+async function writeBackup(installedDir: string, backupDir: string): Promise<void> {
+  await recoverInterruptedBackup(backupDir);
+  const stagingDir = join(dirname(backupDir), `.staging-${basename(backupDir)}`);
+  const previousDir = interruptedBackupPath(backupDir);
+  await removeDir(stagingDir);
+  await ensureDir(dirname(backupDir));
+  await copyDir(installedDir, stagingDir);
+
+  const hadBackup = await exists(backupDir);
+  if (hadBackup) await moveDir(backupDir, previousDir);
+  try {
+    await moveDir(stagingDir, backupDir);
+  } catch (err) {
+    await removeDir(stagingDir);
+    throw new Error(
+      hadBackup
+        ? `Failed to replace the backup at ${backupDir}. The package it held is at ${previousDir}, and Knarr puts it back on the next run.`
+        : `Failed to write the backup at ${backupDir}.`,
+      { cause: err }
+    );
+  }
+  await removeDir(previousDir);
+}
+
+/**
+ * Restore a backed-up package to node_modules and delete the backup.
  */
 export async function restoreBackup(
   consumerPath: string,
@@ -140,7 +282,19 @@ export async function restoreBackup(
   pm: PackageManager,
   version?: string
 ): Promise<boolean> {
+  if (!(await copyBackupIntoPlace(consumerPath, packageName, pm, version))) return false;
+  await discardBackup(consumerPath, packageName);
+  return true;
+}
+
+export async function copyBackupIntoPlace(
+  consumerPath: string,
+  packageName: string,
+  pm: PackageManager,
+  version?: string
+): Promise<boolean> {
   const backupDir = getConsumerBackupPath(consumerPath, packageName);
+  await recoverInterruptedBackup(backupDir);
   if (!(await exists(backupDir))) return false;
 
   const targetDir = await resolveInjectionTarget(consumerPath, packageName, pm, version);
@@ -148,8 +302,22 @@ export async function restoreBackup(
   if (currentPkg) {
     await removeBinLinks(consumerPath, currentPkg);
   }
-  await removeDir(targetDir);
+  const restoresDirectory = (await lstat(backupDir)).isDirectory();
+  if (await isRealDirectory(targetDir)) {
+    await ensureInjectedMarker(targetDir, packageName);
+    for (const entry of await readdir(targetDir)) {
+      if (entry !== INJECTED_MARKER) await removeDir(join(targetDir, entry));
+    }
+    if (!restoresDirectory) await removeDir(targetDir);
+  } else {
+    await removeDir(targetDir);
+    if (restoresDirectory) {
+      await ensureDir(targetDir);
+      await ensureInjectedMarker(targetDir, packageName);
+    }
+  }
   await copyDir(backupDir, targetDir);
+  if (restoresDirectory) await removeDir(join(targetDir, INJECTED_MARKER));
   const restoredPkg = await readPackageJson(isDryRun() ? backupDir : targetDir);
   if (restoredPkg) {
     const binLinks = await createBinLinks(consumerPath, packageName, restoredPkg);
@@ -157,7 +325,6 @@ export async function restoreBackup(
       verbose(`[restore] Restored ${binLinks} original bin link(s) for ${packageName}`);
     }
   }
-  await removeDir(backupDir);
   return true;
 }
 

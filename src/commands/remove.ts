@@ -1,7 +1,7 @@
 import { defineCommand } from "citty";
 import { resolve, basename } from "node:path";
 import { consola } from "../utils/console.js";
-import { removeInjected, restoreBackup } from "../core/injector.js";
+import { copyBackupIntoPlace, discardBackup, linkedTargetIsKnarrCopy, removeInjected } from "../core/injector.js";
 import { getLink, removeLink, readConsumerState } from "../core/tracker.js";
 import { unregisterConsumer, warnOnCorruptRegistry } from "../core/tracker.js";
 import { detectBundler } from "../utils/bundler-detect.js";
@@ -139,33 +139,40 @@ export async function removeSinglePackage(
     backupExists: boolean;
     packageManager: "npm" | "pnpm" | "yarn" | "bun";
     version?: string;
+    marked?: boolean;
   }
 ): Promise<void> {
   verbose(`[remove] Removing ${packageName}`);
 
-  // Restore backup if it exists
+  const reinstalled = !(await linkedTargetIsKnarrCopy(consumerPath, packageName, link));
+
   let restored = false;
-  if (link.backupExists) {
+  if (reinstalled) {
+    consola.info(
+      `${packageName} was reinstalled since it was linked, so Knarr kept the installed copy and dropped its older backup.`
+    );
+  } else if (link.backupExists) {
     try {
-      restored = await restoreBackup(
+      restored = await copyBackupIntoPlace(
         consumerPath,
         packageName,
         link.packageManager,
         link.version
       );
-      if (restored) {
-        consola.success(`Restored original ${packageName} from backup`);
-      }
     } catch (err) {
-      consola.warn(
-        `Failed to restore backup for ${packageName}: ${err instanceof Error ? err.message : String(err)}. ` +
-        `Run your package manager's install command to restore it.`
+      throw new Error(
+        `Failed to restore the backup of ${packageName}: ${err instanceof Error ? err.message : String(err)}. ` +
+        `The link and its backup are kept, so run \`knarr remove ${packageName}\` again once the cause is fixed.`,
+        { cause: err }
       );
+    }
+    if (restored) {
+      consola.success(`Restored original ${packageName} from backup`);
     }
   }
 
   // Remove from node_modules when there is no original package to restore.
-  if (!restored) {
+  if (!restored && !reinstalled) {
     await removeInjected(consumerPath, packageName, link.packageManager, link.version);
   }
 
@@ -190,6 +197,7 @@ export async function removeSinglePackage(
 
   // Update state (removeLink deletes entry before we check remaining links)
   await removeLink(consumerPath, packageName);
+  if (restored || reinstalled) await discardBackup(consumerPath, packageName);
   await unregisterConsumer(packageName, consumerPath).catch(warnOnCorruptRegistry);
 
   // Remove Vite plugin if this was the last linked package

@@ -4,7 +4,7 @@ import { consola } from "../utils/console.js";
 import pLimit from "../utils/concurrency.js";
 import { readConsumerState, addLink } from "../core/tracker.js";
 import { findStoreEntry } from "../core/store.js";
-import { inject } from "../core/injector.js";
+import { inject, refreshBackupFromInstall } from "../core/injector.js";
 import { Timer } from "../utils/timer.js";
 import { suppressHumanOutput, output } from "../utils/output.js";
 import { errorWithSuggestion } from "../utils/errors.js";
@@ -93,17 +93,25 @@ export default defineCommand({
           }
 
           try {
+            const backedUp = await refreshBackupFromInstall(
+              consumerPath,
+              entry,
+              packageManager,
+              link
+            );
             // Inject the updated version
             const result = await inject(entry, consumerPath, packageManager);
 
             // Update link entry
             const updatedLink: LinkEntry = {
               ...link,
+              backupExists: link.backupExists || backedUp,
               version: entry.version,
               contentHash: entry.meta.contentHash,
               buildId: entry.meta.buildId ?? "",
               linkedAt: new Date().toISOString(),
               packageManager,
+              marked: true,
             };
             await addLink(consumerPath, packageName, updatedLink);
 
