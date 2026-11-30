@@ -101,9 +101,22 @@ describe("vite config rewriting edge cases", () => {
     expect(pluginNames(out)).toEqual(["react", "knarr"]);
   });
 
-  it.fails("keeps the config valid when the last plugin has a trailing line comment", async () => {
+  it("keeps the config valid when the last plugin has a trailing line comment", async () => {
     const { out } = await add('import react from "@vitejs/plugin-react";\nexport default {\n  plugins: [\n    react() // the app\n  ],\n};\n');
     expect(pluginNames(out)).toEqual(["react", "knarr"]);
+  });
+
+  it("splits plugin entries only at commas outside strings", async () => {
+    const { out } = await add('export default {\n  plugins: [react({ jsxImportSource: "),(" }), vue()],\n};\n');
+    expect(pluginNames(out)).toEqual(["react", "vue", "knarr"]);
+    expect(out).toContain('react({ jsxImportSource: "),(" }),');
+  });
+
+  it("removes the plugin after an entry with a trailing comment, keeping the comment", async () => {
+    const { out } = await remove(
+      'import knarr from "knarr/vite";\nexport default {\n  plugins: [\n    react(), // the app\n    knarr(),\n  ],\n};\n',
+    );
+    expect(out).toBe("export default {\n  plugins: [\n    react(), // the app\n  ],\n};\n");
   });
 
   it("removes the import and the plugin call, keeping other plugins", async () => {

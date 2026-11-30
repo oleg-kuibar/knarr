@@ -30,149 +30,18 @@ export async function hasKnarrVitePlugin(
   }
 }
 
-function defineConfigUsesTernary(content: string): boolean {
-  const callRegex = /(^|[^A-Za-z0-9_$])defineConfig\s*\(/g;
-  let match: RegExpExecArray | null;
-
-  while ((match = callRegex.exec(content)) !== null) {
-    const parenStart = match.index + match[0].length - 1;
-
-    let depth = 1;
-    let i = parenStart + 1;
-    let inString: string | false = false;
-    let escaped = false;
-
-    while (i < content.length && depth > 0) {
-      const ch = content[i];
-
-      if (escaped) {
-        escaped = false;
-        i++;
-        continue;
-      }
-
-      if (ch === "\\") {
-        escaped = true;
-        i++;
-        continue;
-      }
-
-      if (inString) {
-        if (ch === inString) inString = false;
-        i++;
-        continue;
-      }
-
-      if (ch === '"' || ch === "'" || ch === "`") {
-        inString = ch;
-        i++;
-        continue;
-      }
-
-      if (ch === "/" && content[i + 1] === "/") {
-        const newline = content.indexOf("\n", i);
-        i = newline === -1 ? content.length : newline + 1;
-        continue;
-      }
-
-      if (ch === "/" && content[i + 1] === "*") {
-        const end = content.indexOf("*/", i + 2);
-        i = end === -1 ? content.length : end + 2;
-        continue;
-      }
-
-      if (ch === "?") {
-        const next = content[i + 1];
-        if (next === "." || next === "?") {
-          i += 2;
-          continue;
-        }
-        return true;
-      }
-      if (ch === "(") depth++;
-      if (ch === ")") depth--;
-
-      i++;
-    }
-    callRegex.lastIndex = i;
-  }
-
-  return false;
-}
-
-/**
- * Parse comma-separated plugin entries, handling nested parentheses.
- * e.g. "react(), svelte({ hot: true })" → ["react()", "svelte({ hot: true })"]
- */
-function parsePluginItems(str: string): string[] {
-  const items: string[] = [];
-  let current = "";
-  let depth = 0;
-
-  for (const ch of str) {
-    if (ch === "(") depth++;
-    if (ch === ")") depth--;
-
-    if (ch === "," && depth === 0) {
-      const trimmed = current.trim();
-      if (trimmed) items.push(trimmed);
-      current = "";
-    } else {
-      current += ch;
-    }
-  }
-
-  const trimmed = current.trim();
-  if (trimmed) items.push(trimmed);
-
-  return items;
-}
-
-/**
- * Format plugin items into a plugins array literal.
- */
-function formatPlugins(items: string[], indent: string): string {
-  if (items.length === 0) return "[]";
-  if (items.length === 1) return `[${items[0]}]`;
-  const inner = items.map((i) => `${indent}${indent}${i},`).join("\n");
-  return `[\n${inner}\n${indent}]`;
-}
-
-/**
- * Find the `plugins: [...]` array in config content using balanced bracket
- * scanning. Handles nested `[]`, `()`, `{}`, string literals, and comments.
- * Returns the start index of `[`, end index after `]`, and the inner content.
- */
-function findPluginsArray(
-  content: string
-): { start: number; end: number; inner: string } | null {
-  // Find "plugins" followed by ":" and then "["
-  const keyRegex = /plugins\s*:\s*\[/g;
-  const match = keyRegex.exec(content);
-  if (!match) return null;
-
-  const bracketStart = match.index + match[0].length - 1; // index of '['
-  let depth = 1;
-  let i = bracketStart + 1;
+function* codeChars(source: string, start = 0): Generator<[number, string]> {
+  let i = start;
   let inString: string | false = false;
-  let escaped = false;
 
-  while (i < content.length && depth > 0) {
-    const ch = content[i];
-
-    if (escaped) {
-      escaped = false;
-      i++;
-      continue;
-    }
+  while (i < source.length) {
+    const ch = source.charAt(i);
 
     if (ch === "\\") {
-      escaped = true;
-      i++;
+      i += 2;
       continue;
     }
 
-    // Handle string literals
     if (inString) {
       if (ch === inString) inString = false;
       i++;
@@ -185,34 +54,112 @@ function findPluginsArray(
       continue;
     }
 
-    // Skip line comments
-    if (ch === "/" && content[i + 1] === "/") {
-      const newline = content.indexOf("\n", i);
-      i = newline === -1 ? content.length : newline + 1;
+    if (ch === "/" && source[i + 1] === "/") {
+      const newline = source.indexOf("\n", i);
+      i = newline === -1 ? source.length : newline + 1;
       continue;
     }
 
-    // Skip block comments
-    if (ch === "/" && content[i + 1] === "*") {
-      const end = content.indexOf("*/", i + 2);
-      i = end === -1 ? content.length : end + 2;
+    if (ch === "/" && source[i + 1] === "*") {
+      const end = source.indexOf("*/", i + 2);
+      i = end === -1 ? source.length : end + 2;
       continue;
     }
 
-    // Track bracket depth (all types)
-    if (ch === "[" || ch === "(" || ch === "{") depth++;
-    if (ch === "]" || ch === ")" || ch === "}") depth--;
-
+    yield [i, ch];
     i++;
   }
+}
 
-  if (depth !== 0) return null;
+function bracketDelta(ch: string): number {
+  if (ch === "[" || ch === "(" || ch === "{") return 1;
+  if (ch === "]" || ch === ")" || ch === "}") return -1;
+  return 0;
+}
 
-  return {
-    start: bracketStart,
-    end: i,
-    inner: content.slice(bracketStart + 1, i - 1),
-  };
+function defineConfigUsesTernary(content: string): boolean {
+  const callRegex = /(^|[^A-Za-z0-9_$])defineConfig\s*\(/g;
+
+  while (callRegex.exec(content) !== null) {
+    let depth = 1;
+    for (const [i, ch] of codeChars(content, callRegex.lastIndex)) {
+      if (ch === "?" && content[i - 1] !== "?" && content[i + 1] !== "?" && content[i + 1] !== ".") {
+        return true;
+      }
+      if (ch === "(") depth++;
+      if (ch === ")") depth--;
+      if (depth === 0) {
+        callRegex.lastIndex = i + 1;
+        break;
+      }
+    }
+  }
+
+  return false;
+}
+
+function parsePluginItems(str: string): string[] {
+  const items: string[] = [];
+  let depth = 0;
+  let itemStart = 0;
+
+  for (const [i, ch] of codeChars(str)) {
+    depth += bracketDelta(ch);
+    if (ch === "," && depth === 0) {
+      const lineEnd = str.indexOf("\n", i);
+      const next = lineEnd === -1 ? str.length : lineEnd;
+      const tail = str.slice(i + 1, next);
+      const ownsTail = /^\s*(?:\/\/|$)/.test(tail);
+      items.push(str.slice(itemStart, i) + (ownsTail ? tail : ""));
+      itemStart = ownsTail ? next : i + 1;
+    }
+  }
+  items.push(str.slice(itemStart));
+
+  return items.map((item) => item.trim()).filter(Boolean);
+}
+
+function codeEnd(item: string): number {
+  let end = 0;
+  for (const [i, ch] of codeChars(item)) {
+    if (ch.trim()) end = i + 1;
+  }
+  return end;
+}
+
+function formatPlugins(items: string[], indent: string): string {
+  const [only] = items;
+  if (only === undefined) return "[]";
+  if (items.length === 1 && codeEnd(only) === only.length) return `[${only}]`;
+  const lines = items.map((item) => {
+    const end = codeEnd(item);
+    const entry = end === 0 ? item : `${item.slice(0, end)},${item.slice(end)}`;
+    return `${indent}${indent}${entry}`;
+  });
+  return `[\n${lines.join("\n")}\n${indent}]`;
+}
+
+/**
+ * Find the `plugins: [...]` array in config content using balanced bracket
+ * scanning. Handles nested `[]`, `()`, `{}`, string literals, and comments.
+ * Returns the start index of `[`, end index after `]`, and the inner content.
+ */
+function findPluginsArray(
+  content: string
+): { start: number; end: number; inner: string } | null {
+  const match = /plugins\s*:\s*\[/.exec(content);
+  if (!match) return null;
+
+  const bracketStart = match.index + match[0].length - 1;
+  let depth = 1;
+  for (const [i, ch] of codeChars(content, bracketStart + 1)) {
+    depth += bracketDelta(ch);
+    if (depth === 0) {
+      return { start: bracketStart, end: i + 1, inner: content.slice(bracketStart + 1, i) };
+    }
+  }
+
+  return null;
 }
 
 /**
