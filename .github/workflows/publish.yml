@@ -30,6 +30,7 @@ jobs:
       tarball: ${{ steps.pack.outputs.tarball }}
       sha256: ${{ steps.pack.outputs.sha256 }}
       version: ${{ steps.release.outputs.version }}
+      dist_tag: ${{ steps.release.outputs.dist_tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -56,7 +57,21 @@ jobs:
             echo "::error::CHANGELOG.md has no '## ${version}' section. Rename '## Unreleased' to '## ${version}'."
             exit 1
           fi
+          if [[ "$version" != *-* ]]; then
+            dist_tag=latest
+          elif [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-([A-Za-z][0-9A-Za-z]*)(\.|$) ]]; then
+            dist_tag="${BASH_REMATCH[1]}"
+            if [[ "$dist_tag" =~ ^(latest|v*[xX]|v*[0-9].*)$ ]]; then
+              echo "::error::Prerelease identifier '${dist_tag}' can't be an npm dist-tag. Use a name such as canary, beta or rc."
+              exit 1
+            fi
+          else
+            echo "::error::Prerelease ${version} needs a named identifier, such as ${version%%-*}-canary.0, to pick its npm dist-tag."
+            exit 1
+          fi
           echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "dist_tag=${dist_tag}" >> "$GITHUB_OUTPUT"
+          echo "Releasing ${version} under the '${dist_tag}' dist-tag"
 
       - run: pnpm install --frozen-lockfile
       - run: pnpm audit --audit-level=low
@@ -83,7 +98,11 @@ jobs:
       - name: Publish dry run
         env:
           TARBALL: ${{ steps.pack.outputs.tarball }}
-        run: npm publish "./$TARBALL" --access public --dry-run
+          DIST_TAG: ${{ steps.release.outputs.dist_tag }}
+        run: |
+          tag=()
+          if [ "$DIST_TAG" != latest ]; then tag=(--tag "$DIST_TAG"); fi
+          npm publish "./$TARBALL" --access public "${tag[@]}" --dry-run
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -149,8 +168,12 @@ jobs:
       - name: Publish
         env:
           TARBALL: ${{ needs.verify.outputs.tarball }}
+          DIST_TAG: ${{ needs.verify.outputs.dist_tag }}
         # Trusted publishing: no token secret. --provenance links the package to this run.
-        run: npm publish "./$TARBALL" --provenance --access public
+        run: |
+          tag=()
+          if [ "$DIST_TAG" != latest ]; then tag=(--tag "$DIST_TAG"); fi
+          npm publish "./$TARBALL" --provenance --access public "${tag[@]}"
 
   github-release:
     name: create GitHub release
@@ -170,4 +193,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ needs.verify.outputs.version }}
-        run: gh release create "v${VERSION}" --target "$GITHUB_SHA" --title "v${VERSION}" --notes-file release-notes.md
+          DIST_TAG: ${{ needs.verify.outputs.dist_tag }}
+        run: |
+          prerelease=()
+          if [ "$DIST_TAG" != latest ]; then prerelease=(--prerelease); fi
+          gh release create "v${VERSION}" --target "$GITHUB_SHA" --title "v${VERSION}" --notes-file release-notes.md "${prerelease[@]}"
