@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- `knarr push` exits 1 when a consumer fails to update, after printing the summary (or the `--json` document). It exited 0, unlike `push --all` and `rollback`, so scripts saw a failed push as a success.
+
 ## 1.0.0-canary.0
 
 First 1.0 release candidate, published under the `canary` dist-tag. It fixes the `--json` output shapes, history and rollback ordering, and `--no-X` flags, stops exporting CLI plumbing from the `knarr` API, and defines what 1.x keeps stable.
