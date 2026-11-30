@@ -9,6 +9,22 @@ import { publish } from "../core/publisher.js";
 import { exists } from "../utils/fs.js";
 import { createSandbox, destroySandbox, linkLib, readJson, runCli, writeJson, type Sandbox } from "./helpers/cli.js";
 
+const installs = vi.hoisted(() => [] as string[][]);
+
+vi.mock("../utils/shell.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../utils/shell.js")>();
+  const { EventEmitter } = await import("node:events");
+  return {
+    ...actual,
+    spawnCommand: (executable: string, args: readonly string[]) => {
+      installs.push([executable, ...args]);
+      const child = new EventEmitter();
+      setImmediate(() => child.emit("close", 0));
+      return child;
+    },
+  };
+});
+
 let sb: Sandbox;
 
 beforeEach(async () => {
@@ -170,6 +186,7 @@ describe("knarr remove", () => {
     await linkLib(sb);
     await linkSecondLib();
     expect(await readFile(config, "utf-8")).toContain("knarr/vite");
+    expect(installs).toContainEqual(expect.arrayContaining(["knarr"]));
 
     await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer });
     expect(await readFile(config, "utf-8")).toContain("knarr/vite");
