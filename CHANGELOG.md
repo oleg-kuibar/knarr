@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- `new KnarrWebpackPlugin()` no longer breaks webpack's snapshot cache. The `snapshot.managedPaths` pattern it added had no capture group, so webpack 5.105 threw `TypeError: Cannot read properties of undefined (reading 'length')`, and newer webpack warned `Managed item ... isn't a directory or doesn't contain a package.json` and cached the wrong directory as a package. The pattern now captures the `node_modules` directory webpack asks for, and it excludes a scoped linked package on Windows paths as well as POSIX ones. The Vite plugin now merges its `node_modules` rule into the watcher's ignore list instead of replacing it, so your own `server.watch.ignored` patterns and Vite's cache and output directories stay ignored. (#87)
+
 ## 1.0.0-canary.2
 
 Third 1.0 release candidate, published under the `canary` dist-tag. Injecting over an `npm link` no longer touches the linked library, failing commands now exit 1, and `postpack` hooks always run after `prepack`.

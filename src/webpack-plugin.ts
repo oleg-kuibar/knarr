@@ -22,7 +22,7 @@ interface Compiler {
 }
 
 interface Compilation {
-  contextDependencies: Set<string>;
+  contextDependencies: { add(item: string): unknown };
 }
 
 /** Synchronously read linked package names from state.json */
@@ -98,16 +98,13 @@ export class KnarrWebpackPlugin {
       const snapshot = compiler.options.snapshot ??= {};
       const managedPaths = snapshot.managedPaths ??= [];
 
-      // Build a regex that matches node_modules but excludes linked packages
       const escaped = [...watchedPackages]
         .sort((a, b) => b.length - a.length)
-        .map((p) => p.replace(/[/\\.*+?^${}()|[\]]/g, "\\$&"))
+        .map((p) => p.replace(/[\\.*+?^${}()|[\]]/g, "\\$&").replace(/\//g, "[\\\\/]"))
         .join("|");
 
-      // Remove the default managed paths that would match our linked packages
-      // and add a more specific one that excludes them
       const excludeRegex = new RegExp(
-        `node_modules[\\\\/](?!(?:${escaped})(?:[\\\\/]|$))`
+        String.raw`^(?<managedDirectory>.+?[\\/]node_modules[\\/])(?!(?:${escaped})(?:[\\/]|$))`
       );
 
       // Replace any broad node_modules matcher with our more specific one
