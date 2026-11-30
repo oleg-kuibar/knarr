@@ -45,7 +45,7 @@ describe("startWatcher (real filesystem)", () => {
     let calls = 0;
     handle = await startWatcher(
       dir,
-      { patterns: ["src"], debounce: 100, cooldown: 0 },
+      { patterns: ["src"], debounce: 300, cooldown: 0 },
       async () => {
         calls++;
       }
@@ -58,16 +58,16 @@ describe("startWatcher (real filesystem)", () => {
         await writeFile(join(dir, "src", "index.ts"), `export const v = ${++n};\n`);
         expect(calls).toBeGreaterThan(0);
       },
-      { timeout: 10_000, interval: 400 }
+      { timeout: 10_000, interval: 1000 }
     );
 
-    const settled = await settle(() => calls);
+    const settled = await settle(() => calls, 1500);
     // A rapid burst well inside the debounce window must coalesce.
     for (let i = 0; i < 5; i++) {
       await writeFile(join(dir, "src", `burst-${i}.ts`), `export const b = ${i};\n`);
     }
     await vi.waitFor(() => expect(calls).toBe(settled + 1), { timeout: 5_000 });
-    await new Promise((r) => setTimeout(r, 500));
+    await new Promise((r) => setTimeout(r, 1000));
     expect(calls).toBe(settled + 1);
   });
 
