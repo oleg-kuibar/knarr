@@ -78,7 +78,6 @@ export default defineCommand({
     const pushOptions = {
       runScripts: args.scripts,
       force: args.force,
-      historyLimit: config.historyLimit,
     };
 
     if (args.all) {

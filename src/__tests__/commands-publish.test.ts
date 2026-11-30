@@ -4,6 +4,7 @@ import { join } from "node:path";
 import publishCommand from "../commands/publish.js";
 import pushCommand from "../commands/push.js";
 import { exists } from "../utils/fs.js";
+import { listHistory } from "../core/history.js";
 import { createSandbox, destroySandbox, linkLib, runCli, writeJson, type Sandbox } from "./helpers/cli.js";
 
 let sb: Sandbox;
@@ -150,6 +151,32 @@ describe("knarr publish", () => {
     expect(run.json).toMatchObject({ packages: 2, published: 1, failed: 1 });
     expect(await exists(storePackage("pkg-a"))).toBe(true);
     expect(await exists(storePackage("pkg-b"))).toBe(false);
+  });
+
+  it("keeps up to package.json#knarr.historyLimit old builds across publishes", async () => {
+    await writeJson(join(sb.lib, "package.json"), {
+      name: "test-lib",
+      version: "1.0.0",
+      main: "dist/index.js",
+      files: ["dist"],
+      knarr: { historyLimit: 2 },
+    });
+    for (const build of ["one", "two", "three", "four"]) {
+      await writeFile(join(sb.lib, "dist", "index.js"), `module.exports = ${JSON.stringify(build)};`);
+      await runCli(publishCommand, [], { cwd: sb.lib });
+    }
+    expect(await listHistory("test-lib", "1.0.0")).toHaveLength(2);
+  });
+
+  it("honors each workspace package's historyLimit on push --all", async () => {
+    const root = await makeWorkspace({
+      a: { name: "pkg-a", version: "1.0.0", main: "dist/index.js", files: ["dist"], knarr: { historyLimit: 0 } },
+    });
+    for (const build of ["one", "two"]) {
+      await writeFile(join(root, "packages", "a", "dist", "index.js"), `module.exports = ${JSON.stringify(build)};`);
+      await runCli(pushCommand, ["--all"], { cwd: root });
+    }
+    expect(await listHistory("pkg-a", "1.0.0")).toHaveLength(0);
   });
 
   it("fails --recursive outside a workspace", async () => {
