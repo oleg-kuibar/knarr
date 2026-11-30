@@ -67,7 +67,6 @@ export class WatchOrchestrator {
     } catch (err) {
       if (err instanceof CycleError) {
         consola.error(`Cannot watch: ${err.message}`);
-        return;
       }
       throw err;
     }

@@ -171,6 +171,13 @@ function expectMarker(appDir, expected, label) {
   }
 }
 
+function expectLinkedSourceUntouched(label) {
+  const source = readFileSync(join(oldLib, "dist", "index.js"), "utf8");
+  if (!source.includes("old-marker")) {
+    throw new Error(`${label} injection wrote into the file: dependency source at ${oldLib}`);
+  }
+}
+
 function test(name, fn) {
   log(`\n== ${name} ==`);
   try {
@@ -219,6 +226,7 @@ test("npm injection", () => {
   run(app, "npm", ["install", fileSpec(app, oldLib), fileSpec(app, tarball)]);
   run(app, binPath(app, "knarr"), ["use", newLib, "--yes"]);
   expectMarker(app, "new-marker", "npm");
+  expectLinkedSourceUntouched("npm");
 });
 
 test("pnpm virtual-store injection", () => {
@@ -233,6 +241,7 @@ test("pnpm virtual-store injection", () => {
   run(app, "pnpm", ["add", "-D", fileSpec(app, tarball)]);
   run(app, binPath(app, "knarr"), ["use", newLib, "--yes"]);
   expectMarker(app, "new-marker", "pnpm");
+  expectLinkedSourceUntouched("pnpm");
 });
 
 test("Yarn 4 node-modules injection", () => {
@@ -248,6 +257,7 @@ test("Yarn 4 node-modules injection", () => {
   run(app, "yarn", ["add", "-D", `knarr@${fileSpec(app, tarball)}`]);
   run(app, binPath(app, "knarr"), ["use", newLib, "--yes"]);
   expectMarker(app, "new-marker", "Yarn");
+  expectLinkedSourceUntouched("Yarn");
 });
 
 test("Bun injection", () => {
@@ -262,6 +272,7 @@ test("Bun injection", () => {
   run(app, "bun", ["add", "-d", fileSpec(app, tarball)]);
   run(app, binPath(app, "knarr", "bun"), ["use", newLib, "--yes"]);
   expectMarker(app, "new-marker", "Bun");
+  expectLinkedSourceUntouched("Bun");
 });
 
 test("Vite latest build", () => {

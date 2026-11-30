@@ -4,9 +4,22 @@
 
 ### Fixes
 
-- Backups of the originally installed package now survive retries and reinstalls (#81).
-  - `knarr restore`, which the postinstall hook runs, backs up a copy your package manager just installed before it puts the Knarr copy back. `knarr remove` then restores the version from your latest install, not the one from link time.
-  - A link retried after a failed one keeps the first backup instead of replacing it with the partial copy. `backupExisting()` keeps a backup that already exists.
+- Injecting over an `npm link` or `file:` link no longer writes into the linked library. Knarr followed `node_modules/<pkg>` to the library source, copied the store over it, and deleted every source file the package doesn't publish (`src/`, `.git/`). It now replaces the link itself with an injected copy and warns. It refuses when a parent such as `node_modules/@scope` is the link, and leaves bin links alone when `node_modules/.bin` links outside `node_modules`. (#76)
+- These commands now exit 1 when they report a failure, after printing their output (or the `--json` document), so scripts and CI can detect it (#83). They exited 0 before:
+  - `knarr publish -r` when a package fails to publish. Private packages without `--private` now count as `skipped`, not `failed`, including ones with no `version`. A private package with `publishConfig.directory` is still handed to the publisher, which checks the published manifest.
+  - `knarr remove --all` when a package fails to be removed.
+  - `knarr rollback` when there is no build history, the `--build-id` is not in history, or the restore fails.
+  - `knarr restore` when a package fails to restore. The postinstall hook still lets the install succeed and now prints its "NOT restored" warning.
+  - `knarr check` when an issue is an error (`passed: false`).
+  - `knarr dev --all` and `knarr push --all --watch` on a dependency cycle, as `push --all` already did.
+  - `knarr update` when a package is missing from the store or fails to update.
+- `knarr publish` runs `postpack` and `postknarr` when the content is unchanged and when the publish fails after `prepack`, for example on a private package without `--private`. It skipped them after `preknarr` and `prepack` had already run, so a prepack/postpack pair that edits `package.json` (clean-package, for example) left the source manifest stripped. (#77)
+- Backups of the originally installed package now track what is installed, so `knarr remove` restores the copy your package manager last put there and never a Knarr build (#81).
+  - Each link records the sha256 of the `package.json` Knarr injected (`manifestHash` in `.knarr/state.json`). Comparing it with what is installed tells a Knarr copy apart from a fresh install.
+  - `knarr remove` now checks what is installed. When your package manager reinstalled the package since you linked it, for instance through `npm install my-lib@1.2.3`, which skips the root `postinstall` hook, `remove` keeps that install and drops the older backup instead of restoring over it.
+  - `knarr restore`, which the postinstall hook runs on every install, backs up a fresh install before re-injecting, and leaves the backup alone when what is installed is still a Knarr copy. It used to back up the Knarr copy itself whenever the store had moved on, which a `knarr publish` without a push is enough to cause.
+  - A link retried after a failed one keeps the first backup, and an orphan backup left by an abandoned link is replaced by what is installed now.
+  - Replacing a backup now renames the old one aside, moves the new one in, and only then deletes it, rolling back if the move fails. A failed replacement used to leave the link claiming a backup that was gone, so the next `knarr remove` deleted the package. It also no longer leaves an empty `.knarr/backup-staging/` directory behind.
   - `knarr remove` deletes the backup only after the link is gone, so retrying a remove that failed partway restores the original again instead of deleting it.
   - `knarr reset` refuses to run when `.knarr/state.json` is unreadable, and keeps `.knarr/` and its backups when a package can't be removed. Both cases exit 1. It used to delete every backup and exit 0.
 

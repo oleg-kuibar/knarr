@@ -147,7 +147,7 @@ describe("knarr publish", () => {
   it("counts a workspace package that fails to publish without stopping the others", async () => {
     const root = await makeWorkspace({
       a: { name: "pkg-a", version: "1.0.0", main: "dist/index.js", files: ["dist"] },
-      b: { name: "pkg-b", version: "1.0.0", private: true, files: ["dist"] },
+      b: { name: "pkg-b", files: ["dist"] },
     });
 
     const run = await runCli(publishCommand, ["--recursive"], { cwd: root, flags: ["--json"] });
