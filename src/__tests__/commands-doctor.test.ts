@@ -186,12 +186,17 @@ describe("knarr doctor", () => {
     expect((await doctor()).find("Consumer state")).toMatchObject({ status: "fail", fixable: false });
   });
 
-  it.fails("refuses to repair when .knarr is a file", async () => {
+  it("refuses to repair when .knarr is a file", async () => {
     await writeFile(join(sb.consumer, ".knarr"), "oops");
     const { find } = await doctor(["--fix"]);
     expect(find("Consumer state")).toMatchObject({
       status: "fail",
       fixable: false,
+      unfixableReason: expect.stringContaining("knarr init"),
+    });
+    expect(find("Postinstall restore")).toMatchObject({
+      fixable: false,
+      fixed: false,
       unfixableReason: expect.stringContaining("knarr init"),
     });
     expect(await readFile(join(sb.consumer, ".knarr"), "utf-8")).toBe("oops");

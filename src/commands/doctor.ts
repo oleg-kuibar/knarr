@@ -165,13 +165,19 @@ export async function runDoctorDiagnostics(
   const knarrDirKind = await pathKind(knarrDir);
   let stateExists = await exists(statePath);
   let { state, reliable } = await readConsumerStateSafe(consumerPath);
+  const knarrDirBlockedReason =
+    knarrDirKind === "file" ? `Move or delete ${knarrDir}, then run 'knarr init'.` : undefined;
+  const restoreHookBlockedReason = isPnpProject ? pnpFixBlockedReason : knarrDirBlockedReason;
+  const restoreHookFix = restoreHookBlockedReason
+    ? { fixable: false, unfixableReason: restoreHookBlockedReason }
+    : { fixable: true };
 
-  if (knarrDirKind === "file") {
+  if (knarrDirBlockedReason) {
     await addCheck({
       name: "Consumer state",
       status: "fail",
       message: `${knarrDir} exists but is not a directory.`,
-      unfixableReason: `Move or delete ${knarrDir}, then run 'knarr init'.`,
+      unfixableReason: knarrDirBlockedReason,
     });
     reliable = false;
   } else if (!stateExists) {
@@ -448,8 +454,7 @@ export async function runDoctorDiagnostics(
             name: "Postinstall restore",
             status: "warn",
             message: ".knarr/restore.cjs is missing, so installs won't re-apply links.",
-            fixable: canFixConsumerSetup,
-            ...(!canFixConsumerSetup ? { unfixableReason: pnpFixBlockedReason } : {}),
+            ...restoreHookFix,
           },
           async () => {
             await writeRestoreScript(consumerPath);
@@ -473,8 +478,7 @@ export async function runDoctorDiagnostics(
             status: "warn",
             message:
               "postinstall runs knarr restore, but no local knarr dependency or binary was found, so installs silently drop links.",
-            fixable: canFixConsumerSetup,
-            ...(!canFixConsumerSetup ? { unfixableReason: pnpFixBlockedReason } : {}),
+            ...restoreHookFix,
           },
           async () => {
             await ensureRestoreHook(consumerPath);
@@ -502,8 +506,7 @@ export async function runDoctorDiagnostics(
           name: "Postinstall restore",
           status: "warn",
           message: "postinstall restore hook is missing.",
-          fixable: canFixConsumerSetup,
-          ...(!canFixConsumerSetup ? { unfixableReason: pnpFixBlockedReason } : {}),
+          ...restoreHookFix,
         },
         async () => {
           await ensureRestoreHook(consumerPath);
