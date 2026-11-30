@@ -596,12 +596,36 @@ Pass `--yes` (and `--role` for `init`) to make scripted runs explicit.
 
 ---
 
+## Configuration
+
+Set these in the linked package's `package.json` under `knarr`. A command-line flag overrides the matching field. Knarr ignores a field with the wrong type.
+
+| Field | Type | Used by | Description |
+|---|---|---|---|
+| `buildCmd` | string | `push --watch`, `dev` | Build command to run before each push. `init` saves the detected one here. |
+| `watchPatterns` | string[] | `push --watch`, `dev` | Paths to watch instead of the detected source directories. |
+| `debounce` | number | `push --watch`, `dev` | Coalesce delay in milliseconds (default: `500`). `--debounce` overrides it. |
+| `cooldown` | number | `push --watch`, `dev` | Minimum time between builds in milliseconds (default: `500`). `--cooldown` overrides it. |
+| `notify` | boolean | `push --watch`, `dev` | Ring the terminal bell after each push. `--notify` overrides it. |
+| `historyLimit` | number | `publish`, `push`, `dev`, `rollback` | How many earlier builds to keep per version for `rollback` (default: `3`, `0` keeps none). |
+
+```json
+{
+  "knarr": {
+    "buildCmd": "tsup",
+    "watchPatterns": ["src"],
+    "historyLimit": 5
+  }
+}
+```
+
 ## Environment
 
 | Variable | Description |
 |---|---|
 | `KNARR_HOME` | Override the store location (default: `~/.knarr/`) |
 | `KNARR_HOOK_TIMEOUT` | Lifecycle hook timeout in milliseconds (default: `30000`) |
+| `KNARR_VERBOSE` | Set to `1` to make the Vite plugin log its watcher setup, like `knarr({ verbose: true })` |
 
 ```bash
 KNARR_HOME=/tmp/my-store knarr publish
