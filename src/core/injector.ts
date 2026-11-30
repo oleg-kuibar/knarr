@@ -303,11 +303,12 @@ export async function copyBackupIntoPlace(
     await removeBinLinks(consumerPath, currentPkg);
   }
   const restoresDirectory = (await lstat(backupDir)).isDirectory();
-  if (restoresDirectory && (await isRealDirectory(targetDir))) {
+  if (await isRealDirectory(targetDir)) {
     await ensureInjectedMarker(targetDir, packageName);
     for (const entry of await readdir(targetDir)) {
       if (entry !== INJECTED_MARKER) await removeDir(join(targetDir, entry));
     }
+    if (!restoresDirectory) await removeDir(targetDir);
   } else {
     await removeDir(targetDir);
     if (restoresDirectory) {

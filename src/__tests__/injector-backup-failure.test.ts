@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { copyFile, mkdir, readdir, rm, writeFile } from "node:fs/promises";
+import { copyFile, lstat, mkdir, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { copyBackupIntoPlace } from "../core/injector.js";
 import { publish } from "../core/publisher.js";
@@ -156,4 +156,24 @@ it("restores the original on retry when a locked file stopped the restore from c
   expect(first.json).toMatchObject({ removed: [], failed: ["test-lib"] });
   lockedInstall.armed = false;
   await expectOriginalRestoredByRetry();
+});
+
+it("restores a linked original on retry when a locked file stopped the restore from clearing the install", async () => {
+  const linkedSource = join(sb.consumer, "linked-src");
+  await mkdir(linkedSource, { recursive: true });
+  await writeJson(join(linkedSource, "package.json"), { name: "test-lib", version: "0.5.0" });
+  await mkdir(dirname(installed()), { recursive: true });
+  await symlink(linkedSource, installed(), "junction");
+  await linkLib(sb);
+  lockedInstall.armed = true;
+
+  const first = await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer });
+
+  expect(lockedInstall.failed).toBe(true);
+  expect(first.json).toMatchObject({ removed: [], failed: ["test-lib"] });
+  lockedInstall.armed = false;
+  const retry = await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer });
+  expect(retry.json).toMatchObject({ removed: ["test-lib"], failed: [] });
+  expect((await lstat(installed())).isSymbolicLink()).toBe(true);
+  expect((await readJson(join(installed(), "package.json"))).version).toBe("0.5.0");
 });
