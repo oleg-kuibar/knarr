@@ -1,8 +1,8 @@
 # Changelog
 
-## 1.0.0-canary.0
+## 1.0.0
 
-First 1.0 release candidate, published under the `canary` dist-tag. It fixes the `--json` output shapes, history and rollback ordering, and `--no-X` flags, stops exporting CLI plumbing from the `knarr` API, and defines what 1.x keeps stable.
+First stable release. It is 1.0.0-canary.0 promoted to the `latest` dist-tag with no code changes. From here on, the [stability policy](docs/adr/0005-stability-policy-for-1-0.md) applies, so breaking changes need a major release. Upgrading from 0.3.x, read the Breaking list below.
 
 ### Breaking
 
@@ -42,6 +42,10 @@ These change `--json` output, so scripts that parse it need updating. Each comma
 - `knarr doctor` exits 1 when a check fails and `--fix` did not fix it, so scripts and CI can rely on its exit code.
 - `knarr remove` checks whether a bin shim belongs to the package through a single file handle, so the file can't be swapped between the check and the read.
 - Vite config edits keep the config valid when a plugin entry has a trailing `// comment` (the added comma used to land inside the comment), when a plugin's options hold a string with `)` or `,`, when removing `knarr()` from after an entry with a comment or from below its own comment, and when a commented-out `plugins: [...]` line sits above the real one.
+
+## 1.0.0-canary.0
+
+Release candidate for 1.0.0, published under the `canary` dist-tag. Its changes are listed under 1.0.0.
 
 ## 0.3.2
 
