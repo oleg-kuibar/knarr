@@ -9,7 +9,12 @@ import pLimit from "../utils/concurrency.js";
 import { dirSize } from "../utils/fs.js";
 import { formatBytes } from "../utils/format.js";
 import { ownRecord } from "../utils/json.js";
+import type { OwnRecord } from "../types.js";
 import { suppressHumanOutput, output } from "../utils/output.js";
+
+export interface ListHistoryOutput {
+  history: OwnRecord<{ buildId: string; publishedAt: string; contentHash: string }[]>;
+}
 
 export default defineCommand({
   meta: {
@@ -123,14 +128,13 @@ async function listStore() {
 async function listHistory() {
   const state = await readConsumerState(resolve("."));
   const links = Object.entries(state.links);
+  const result: ListHistoryOutput = { history: ownRecord() };
 
   if (links.length === 0) {
     consola.info("No linked packages in this project");
-    output({ packages: [] });
+    output(result);
     return;
   }
-
-  const allHistory = ownRecord<unknown[]>();
 
   for (const [name, link] of links) {
     const entries = await listBuildHistory(name, link.version);
@@ -141,14 +145,14 @@ async function listHistory() {
         `  ${pc.dim(entry.buildId)}  ${pc.dim(`published ${age}`)}`
       );
     }
-    allHistory[name] = entries.map((e) => ({
+    result.history[name] = entries.map((e) => ({
       buildId: e.buildId,
       publishedAt: e.publishedAt,
       contentHash: e.contentHash,
     }));
   }
 
-  output({ history: allHistory });
+  output(result);
 }
 
 function getRelativeTime(date: Date): string {

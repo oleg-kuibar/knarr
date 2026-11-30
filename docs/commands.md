@@ -23,6 +23,8 @@ Flags:
 | `-y, --yes` | Skip confirmation prompts, use detected defaults |
 | `--role <role>` | Project role: `"consumer"` or `"library"` |
 
+JSON output: `{ packageManager, role, buildCmd, configUpdated, nextSteps, elapsed }`.
+
 ---
 
 ## `knarr use <path>`
@@ -59,6 +61,8 @@ Flags:
 
 When a local source path is used, Knarr detects the source package's build command and asks before running it. With `--yes`, the detected build runs automatically. Use `--skip-build` when the package output is already built.
 
+JSON output: same as [`knarr add`](#knarr-add-package).
+
 ---
 
 ## `knarr publish [dir]`
@@ -92,6 +96,8 @@ Included files:
 
 Lifecycle hooks run in this order: `preknarr` → `prepack` → [publish] → `postpack` → `postknarr`. The `prepack`/`postpack` hooks are skipped with `--no-scripts`. Default timeout is 30s (override with `KNARR_HOOK_TIMEOUT` env var).
 
+JSON output: `{ name, version, fileCount, skipped, contentHash, buildId, elapsed }`. With `--recursive`: `{ recursive: true, packages, published, skipped, failed, elapsed }`, where each value after `recursive` is a count.
+
 ---
 
 ## `knarr add <package>`
@@ -122,6 +128,8 @@ Under the hood:
 6. Records the link in `.knarr/state.json` and `~/.knarr/consumers.json`
 7. **Prompts to install** missing transitive dependencies (use `--yes` to auto-install)
 8. **Auto-injects** the Knarr Vite plugin into your Vite config if detected
+
+JSON output: `{ package, version, copied, skipped, binLinks, elapsed, buildCmd, buildRan, buildSkipped, nextSteps }`. `buildCmd` is `null` when no build was configured or detected.
 
 ---
 
@@ -154,7 +162,11 @@ Flags:
 | `--notify` | Ring terminal bell on push completion (watch mode) |
 | `--no-cascade` | Disable cascading rebuilds in `--all` mode (default: cascade enabled) |
 
-Without `--watch`, it runs once: publish, then copy changed files to all consumers. The summary includes the package version and build ID, consumers updated, failed or skipped consumers, copied/removed/unchanged file counts, bin links, cache invalidations, and elapsed time. With `--json`, the same summary includes per-consumer results.
+Without `--watch`, it runs once: publish, then copy changed files to all consumers. The summary includes the package version and build ID, consumers updated, failed or skipped consumers, copied/removed/unchanged file counts, bin links, cache invalidations, and elapsed time. With `--json`, the same summary includes per-consumer results:
+
+`{ name, version, buildId, noChange, skippedReason, consumers, updatedConsumers, failedConsumers, skippedConsumers, copied, removed, skipped, binLinks, cacheInvalidations, elapsed, consumerResults: [{ consumerPath, status, copied, removed, skipped, binLinks, cacheInvalidations, reason, error }] }`
+
+`skippedReason`, `reason`, and `error` are `null` when they don't apply. `--all` and `--watch` print one summary per package push.
 
 With `--watch`, Knarr resolves the build command, runs it once before the initial publish + push, then enters continuous watch mode. If that initial build fails, Knarr skips the initial push so stale output is not published, but the watcher still starts. File changes are detected immediately, then coalesced — rapid saves within the debounce window collapse into a single push. If new changes arrive while a push is in progress, Knarr automatically re-pushes after it finishes so the final state is always pushed.
 
@@ -245,6 +257,8 @@ If Knarr is not installed globally, use `npx knarr dev`.
 
 Then just edit files in `my-lib` — the build, publish, and push happen automatically.
 
+JSON output: one push summary (see [`knarr push`](#knarr-push)) per push, for as long as the watcher runs.
+
 ---
 
 ## `knarr remove <package>`
@@ -267,6 +281,8 @@ Flags:
 
 Removes injected files from `node_modules/` and cleans up `.bin/` entries. Restores the backup (original npm-installed version) if one exists. Also removes the package from `transpilePackages` in next.config and cleans up tracking state. If this was the last Knarr-linked package, removes the Knarr Vite plugin from your Vite config.
 
+JSON output: `{ removed, failed, elapsed }`. `removed` and `failed` are arrays of package names, the same for one package, `--all`, and nothing to remove.
+
 ---
 
 ## `knarr restore`
@@ -285,6 +301,8 @@ Flags:
 | `--silent` | Suppress output when no packages are linked (used by postinstall hook) |
 
 Reads `.knarr/state.json` and re-copies each linked package from the store. Missing store entries get a warning but don't stop the rest.
+
+JSON output: `{ restored, failed, failedPackages, elapsed }`. `restored` and `failed` are counts; `failedPackages` lists the names that failed.
 
 ---
 
@@ -307,6 +325,12 @@ Flags:
 
 Project mode shows name, version, and source path. Store mode adds publish time. History mode shows available rollback targets.
 
+JSON output:
+
+- `knarr list`: `{ packages: [{ name, version, buildId, stale, sourcePath }] }`
+- `knarr list --store`: `{ entries: [{ name, version, buildId, publishedAt, sourcePath, consumers, size }], totalSize }`
+- `knarr list --history`: `{ history: { "<package>": [{ buildId, publishedAt, contentHash }] } }`, with `history: {}` when nothing is linked
+
 ---
 
 ## `knarr status`
@@ -318,6 +342,8 @@ knarr status
 ```
 
 For each linked package, checks that the store entry exists, the content hash still matches, and the files are present in `node_modules/`. Use this when you want a fast health check.
+
+JSON output: `{ packages: [{ name, version, buildId, healthy, issues }] }`.
 
 ---
 
@@ -335,6 +361,8 @@ knarr explain @scope/lib
 
 Use `status` for a quick health check, `doctor` for setup diagnostics and repair, and `explain` when you need to understand the exact state of one link.
 
+JSON output: `{ consumerPath, stateReliable, packages }`. Each package has `name`, `status`, `summary`, `suggestedAction`, `linked`, `version`, `buildId`, `sourcePath`, `sourceExists`, `packageManager`, `store`, `nodeModules`, `backup`, `consumers`, and `issues`.
+
 ---
 
 ## `knarr update [package]`
@@ -349,6 +377,8 @@ knarr update my-lib       # update a specific package
 For each linked package, checks if the store has a newer content hash. If so, re-injects the updated files into `node_modules/`. Packages already up to date are skipped.
 
 Useful when another tool or teammate has published to the store, and you want to pull the changes without re-running `knarr add`.
+
+JSON output: `{ updated, skipped, missing, failed, elapsed }`, all counts.
 
 ---
 
@@ -374,6 +404,8 @@ Performs three cleanup passes:
 3. **Orphaned temp directories** — removes the `<entry>.tmp-<pid>-<ms>` and `<entry>.old-<ms>` directories an interrupted publish leaves in `~/.knarr/store/`. The age comes from the timestamp in the name, and directories younger than 5 minutes are kept because their publish may still be running.
 
 Safe to run at any time. Does not affect packages that are actively linked. Reports reclaimed disk space after cleanup. If `~/.knarr/consumers.json` is corrupt, `clean` exits with an error and deletes nothing.
+
+JSON output: `{ removedConsumers, removedPackages, removedEntries, removedOrphans, reclaimedBytes, elapsed }`, all numbers.
 
 ---
 
@@ -409,7 +441,7 @@ Checks performed:
 
 Each check reports PASS, WARN, or FAIL with an actionable message. By default, `doctor` is read-only. With `--fix`, Knarr repairs safe setup issues such as stale consumer registrations, missing `.knarr/` ignores, missing restore hooks, missing state files, and supported bundler integration gaps. Corrupt state files are never rewritten automatically; Knarr prints the recovery commands instead.
 
-Use `--json` for machine-readable output. JSON results include `fixable`, `fixed`, `fixes`, and `unfixableReason` fields for repair-aware tooling.
+JSON output: `{ results: [{ name, status, message, fixable, fixed, fixes, unfixableReason }], failures, warnings, fixed, plannedFixes, dryRun }`. `unfixableReason` is `null` unless a check can't be repaired automatically.
 
 ---
 
@@ -440,6 +472,8 @@ Detects yalc usage in the current project and cleans it up:
 
 If no yalc usage is detected, it exits without changes. See [Migrating from yalc](migrating-from-yalc.md) for a full guide.
 
+JSON output: `{ migrated, packages, linkedPackages, plannedLinks, elapsed }`. `packages` and `linkedPackages` list package names; `plannedLinks` lists the `knarr add` commands a dry run would run.
+
 ---
 
 ## `knarr reset`
@@ -463,6 +497,8 @@ What it does:
 2. Deletes the `.knarr/` directory
 3. Removes the `postinstall` hook from `package.json`
 
+JSON output: `{ reset, removed, elapsed }`. `reset` is `false` and `removed` is `0` when the project has no `.knarr/` directory.
+
 ---
 
 ## `knarr rollback`
@@ -483,6 +519,8 @@ Flags:
 | `-y, --yes` | Skip confirmation prompts |
 
 After restoring, Knarr automatically pushes the restored build to all consumers. Use `knarr list --history` to see available builds.
+
+JSON output: `{ rolledBack, buildId, pushed, pushSummary, pushError }`. `pushSummary` is a push summary or `null`.
 
 ---
 
@@ -507,6 +545,8 @@ Checks performed:
 
 Pre-flight checks also run automatically during `knarr publish` (suppress with `--no-check`).
 
+JSON output: `{ issues: [{ code, severity, message }], passed }`.
+
 ---
 
 ## Global flags
@@ -529,6 +569,8 @@ knarr push --json --verbose 2>debug.log   # JSON to stdout, debug logs to stderr
 ```
 
 When `--json` is active, structured output goes to stdout and all human-readable messages from consola are suppressed. Verbose logs (when combined with `--json`) still go to stderr, so you can capture them separately.
+
+Each command's JSON has one shape, listed under the command above. Every key is present on every run, including when there is nothing to do: counts are `0`, lists are `[]`, and values that don't apply are `null`. With `--dry-run`, the object also gets `dryRun: true` and `mutations`, the list of writes Knarr would have made.
 
 ### Scripts, CI, and agents (no TTY)
 

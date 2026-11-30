@@ -12,6 +12,12 @@ import { errorWithSuggestion } from "../utils/errors.js";
 import { isDryRun, verbose } from "../utils/logger.js";
 import { printDryRunReport } from "../utils/dry-run.js";
 
+export interface RemoveOutput {
+  removed: string[];
+  failed: string[];
+  elapsed: number;
+}
+
 export default defineCommand({
   meta: {
     name: "remove",
@@ -52,7 +58,7 @@ export default defineCommand({
 
       if (links.length === 0) {
         consola.info("No linked packages to remove");
-        output({ removed: 0 });
+        output({ removed: [], failed: [], elapsed: timer.elapsedMs() } satisfies RemoveOutput);
         return;
       }
 
@@ -68,22 +74,22 @@ export default defineCommand({
         }
       }
 
-      let removed = 0;
-      let failed = 0;
+      const removed: string[] = [];
+      const failed: string[] = [];
       for (const [packageName, link] of links) {
         try {
           await removeSinglePackage(consumerPath, packageName, link);
-          removed++;
+          removed.push(packageName);
         } catch (err) {
-          failed++;
+          failed.push(packageName);
           consola.warn(
             `Failed to remove ${packageName}: ${err instanceof Error ? err.message : String(err)}`
           );
         }
       }
 
-      consola.success(`Removed ${removed} Knarr link(s)${failed > 0 ? `, ${failed} failed` : ""} in ${timer.elapsed()}`);
-      output({ removed, failed, elapsed: timer.elapsedMs() });
+      consola.success(`Removed ${removed.length} Knarr link(s)${failed.length > 0 ? `, ${failed.length} failed` : ""} in ${timer.elapsed()}`);
+      output({ removed, failed, elapsed: timer.elapsedMs() } satisfies RemoveOutput);
       if (isDryRun()) printDryRunReport();
       return;
     }
@@ -99,7 +105,7 @@ export default defineCommand({
     if (!link) {
       if (args.force) {
         consola.warn(`Package "${packageName}" is not linked, skipping`);
-        output({ removed: 0 });
+        output({ removed: [], failed: [], elapsed: timer.elapsedMs() } satisfies RemoveOutput);
         return;
       }
       errorWithSuggestion(`Package "${packageName}" is not linked in this project`);
@@ -109,7 +115,7 @@ export default defineCommand({
     await removeSinglePackage(consumerPath, packageName, link);
 
     consola.success(`Removed Knarr link for ${packageName} in ${timer.elapsed()}`);
-    output({ removed: 1, package: packageName, elapsed: timer.elapsedMs() });
+    output({ removed: [packageName], failed: [], elapsed: timer.elapsedMs() } satisfies RemoveOutput);
 
     if (isDryRun()) printDryRunReport();
   },

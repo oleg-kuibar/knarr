@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Breaking
+
+These change `--json` output, so scripts that parse it need updating. Each command now prints one shape with every key present, including when there is nothing to do. `docs/commands.md` lists each shape.
+
+- `knarr remove --json` prints `{ removed, failed, elapsed }` on every path, with `removed` and `failed` as arrays of package names. It used to print `{ removed: 1, package }` for one package, `{ removed, failed }` as counts for `--all`, and `{ removed: 0 }` when there was nothing to remove.
+- `knarr list --history --json` prints `{ history: {} }` when nothing is linked, instead of `{ packages: [] }`.
+- `knarr restore --json` always includes `failedPackages` and `elapsed`. `knarr update --json` always includes `missing`, `failed`, and `elapsed`. `knarr reset --json` always includes `removed` and `elapsed`.
+- Push summaries (`push`, `dev`, `rollback`) always include `skippedReason`, and each `consumerResults` entry always includes `reason` and `error`, as `null` when they don't apply. `knarr doctor --json` always includes `unfixableReason` on each check, `null` when the check can be repaired. API: `doPush()` returns these as `null` instead of leaving them out.
+
 ### Fixes
 
 - `knarr remove` checks whether a bin shim belongs to the package through a single file handle, so the file can't be swapped between the check and the read.

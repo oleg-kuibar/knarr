@@ -15,6 +15,14 @@ import type { LinkEntry } from "../types.js";
 
 const updateLimit = pLimit(4);
 
+export interface UpdateOutput {
+  updated: number;
+  skipped: number;
+  missing: number;
+  failed: number;
+  elapsed: number;
+}
+
 export default defineCommand({
   meta: {
     name: "update",
@@ -44,7 +52,7 @@ export default defineCommand({
 
     if (links.length === 0) {
       consola.info("No linked packages in this project");
-      output({ updated: 0, skipped: 0 });
+      output({ updated: 0, skipped: 0, missing: 0, failed: 0, elapsed: timer.elapsedMs() } satisfies UpdateOutput);
       return;
     }
 
@@ -126,6 +134,6 @@ export default defineCommand({
     if (missing > 0) parts.push(`${missing} missing`);
     if (failed > 0) parts.push(`${failed} failed`);
     consola.info(`Update complete: ${parts.join(", ")} in ${timer.elapsed()}`);
-    output({ updated, skipped, missing, failed, elapsed: timer.elapsedMs() });
+    output({ updated, skipped, missing, failed, elapsed: timer.elapsedMs() } satisfies UpdateOutput);
   },
 });

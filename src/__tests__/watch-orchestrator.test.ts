@@ -66,6 +66,7 @@ function pushSummary(
     version: "1.0.0",
     buildId: "build",
     noChange: false,
+    skippedReason: null,
     consumers: 1,
     updatedConsumers: 0,
     failedConsumers: 0,

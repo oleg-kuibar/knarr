@@ -43,7 +43,7 @@ export interface CheckResult {
   fixable: boolean;
   fixed: boolean;
   fixes: string[];
-  unfixableReason?: string;
+  unfixableReason: string | null;
 }
 
 export interface DoctorDiagnostics {
@@ -55,8 +55,8 @@ export interface DoctorDiagnostics {
   dryRun: boolean;
 }
 
-type PartialCheckResult = Omit<CheckResult, "fixable" | "fixed" | "fixes"> &
-  Partial<Pick<CheckResult, "fixable" | "fixed" | "fixes">>;
+type PartialCheckResult = Omit<CheckResult, "fixable" | "fixed" | "fixes" | "unfixableReason"> &
+  Partial<Pick<CheckResult, "fixable" | "fixed" | "fixes" | "unfixableReason">>;
 
 export async function runDoctorDiagnostics(
   consumerPath: string,
@@ -75,6 +75,7 @@ export async function runDoctorDiagnostics(
       fixable: false,
       fixed: false,
       fixes: [],
+      unfixableReason: null,
       ...check,
     };
 
@@ -182,7 +183,7 @@ export async function runDoctorDiagnostics(
       fixable: canFixConsumerSetup,
       fixed: false,
       fixes: [],
-      ...(!canFixConsumerSetup ? { unfixableReason: pnpFixBlockedReason } : {}),
+      unfixableReason: canFixConsumerSetup ? null : pnpFixBlockedReason,
     };
     if (shouldFix && check.fixable) {
       await updateConsumerState(consumerPath, (state) => {
@@ -347,7 +348,7 @@ export async function runDoctorDiagnostics(
         fixable: canFixConsumerSetup,
         fixed: false,
         fixes: [],
-        ...(!canFixConsumerSetup ? { unfixableReason: pnpFixBlockedReason } : {}),
+        unfixableReason: canFixConsumerSetup ? null : pnpFixBlockedReason,
       };
       if (shouldFix && check.fixable) {
         const result = await addKnarrVitePlugin(bundler.configFile);
@@ -388,11 +389,7 @@ export async function runDoctorDiagnostics(
         fixable: !transpile.error && canFixConsumerSetup,
         fixed: false,
         fixes: [],
-        ...(transpile.error
-          ? { unfixableReason: transpile.error }
-          : !canFixConsumerSetup
-            ? { unfixableReason: pnpFixBlockedReason }
-            : {}),
+        unfixableReason: transpile.error ?? (canFixConsumerSetup ? null : pnpFixBlockedReason),
       };
       if (shouldFix && check.fixable) {
         const result = await addToTranspilePackages(bundler.configFile, name);
@@ -422,7 +419,7 @@ export async function runDoctorDiagnostics(
         status: "warn",
         message: ".knarr/ not in .gitignore.",
         fixable: canFixConsumerSetup,
-        ...(!canFixConsumerSetup ? { unfixableReason: pnpFixBlockedReason } : {}),
+        unfixableReason: canFixConsumerSetup ? null : pnpFixBlockedReason,
       },
       async () => {
         const changed = await ensureGitignore(gitignorePath);
@@ -449,7 +446,7 @@ export async function runDoctorDiagnostics(
             status: "warn",
             message: ".knarr/restore.cjs is missing, so installs won't re-apply links.",
             fixable: canFixConsumerSetup,
-            ...(!canFixConsumerSetup ? { unfixableReason: pnpFixBlockedReason } : {}),
+            unfixableReason: canFixConsumerSetup ? null : pnpFixBlockedReason,
           },
           async () => {
             await writeRestoreScript(consumerPath);
@@ -474,7 +471,7 @@ export async function runDoctorDiagnostics(
             message:
               "postinstall runs knarr restore, but no local knarr dependency or binary was found, so installs silently drop links.",
             fixable: canFixConsumerSetup,
-            ...(!canFixConsumerSetup ? { unfixableReason: pnpFixBlockedReason } : {}),
+            unfixableReason: canFixConsumerSetup ? null : pnpFixBlockedReason,
           },
           async () => {
             await ensureRestoreHook(consumerPath);
@@ -503,7 +500,7 @@ export async function runDoctorDiagnostics(
           status: "warn",
           message: "postinstall restore hook is missing.",
           fixable: canFixConsumerSetup,
-          ...(!canFixConsumerSetup ? { unfixableReason: pnpFixBlockedReason } : {}),
+          unfixableReason: canFixConsumerSetup ? null : pnpFixBlockedReason,
         },
         async () => {
           await ensureRestoreHook(consumerPath);

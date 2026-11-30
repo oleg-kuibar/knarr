@@ -11,6 +11,12 @@ import { suppressHumanOutput, output } from "../utils/output.js";
 import { isDryRun, verbose } from "../utils/logger.js";
 import { printDryRunReport } from "../utils/dry-run.js";
 
+export interface ResetOutput {
+  reset: boolean;
+  removed: number;
+  elapsed: number;
+}
+
 export default defineCommand({
   meta: {
     name: "reset",
@@ -33,7 +39,7 @@ export default defineCommand({
 
     if (!(await exists(knarrDir))) {
       consola.info("No Knarr setup found in this project");
-      output({ reset: false });
+      output({ reset: false, removed: 0, elapsed: timer.elapsedMs() } satisfies ResetOutput);
       return;
     }
 
@@ -87,7 +93,7 @@ export default defineCommand({
     consola.success(
       `Reset complete: ${removed} package(s) restored in ${timer.elapsed()}`
     );
-    output({ reset: true, removed, elapsed: timer.elapsedMs() });
+    output({ reset: true, removed, elapsed: timer.elapsedMs() } satisfies ResetOutput);
 
     if (isDryRun()) printDryRunReport();
   },

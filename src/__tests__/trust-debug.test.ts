@@ -377,6 +377,8 @@ describe("push summaries", () => {
     expect(summary.removed).toBe(1);
     expect(summary.skipped).toBeGreaterThanOrEqual(1);
     expect(summary.consumerResults[0]?.status).toBe("updated");
+    expect(summary.skippedReason).toBeNull();
+    expect(summary.consumerResults[0]).toMatchObject({ reason: null, error: null });
   });
 
   it("separates skipped and failed consumers", async () => {
