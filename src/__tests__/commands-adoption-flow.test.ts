@@ -254,11 +254,14 @@ describe("add --from: building the source", () => {
     expect(await exists(join(consumer, "node_modules", "test-lib"))).toBe(false);
   });
 
-  it.fails("previews linking a never-published source under --dry-run instead of exiting 1", async () => {
+  it("previews linking a never-published source under --dry-run instead of exiting 1", async () => {
     const run = await add(["--dry-run"], { packageArg: "test-lib", from: lib, build: "node build.js" });
 
     expect(run.stderr).not.toContain("not found in store");
     expect(run.exitCode).toBeUndefined();
+    expect(run.stdout).toContain("Would link test-lib@1.0.0");
+    expect(await exists(join(knarrHome, "store"))).toBe(false);
+    expect(await exists(join(consumer, ".knarr"))).toBe(false);
   });
 
   it("points a workspace member at dev --all from the workspace root", async () => {

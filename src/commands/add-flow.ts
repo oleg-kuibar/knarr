@@ -4,7 +4,7 @@ import { basename, join, resolve } from "node:path";
 import { readFile } from "node:fs/promises";
 import { consola } from "../utils/console.js";
 import { findStoreEntry, getStoreEntry } from "../core/store.js";
-import { publish } from "../core/publisher.js";
+import { publish, type PublishResult } from "../core/publisher.js";
 import { inject, backupExisting, checkMissingDeps, isDeclaredConsumerDependency } from "../core/injector.js";
 import { addLink, registerConsumer, getLink, warnOnCorruptRegistry } from "../core/tracker.js";
 import { exists } from "../utils/fs.js";
@@ -27,6 +27,8 @@ import {
 } from "../utils/validators.js";
 import type { LinkEntry } from "../types.js";
 import { parseJson } from "../utils/json.js";
+
+type InjectCounts = Pick<AddPackageResult, "copied" | "skipped" | "binLinks">;
 
 interface AddPackageOptions {
   packageArg: string;
@@ -59,6 +61,26 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
   let buildCmd: string | null = null;
   let buildRan = false;
   let buildSkipped = false;
+  let published: PublishResult | undefined;
+
+  function finish(version: string, linked: InjectCounts, nextSteps: string[]): AddPackageResult {
+    consola.info(`Done in ${timer.elapsed()}`);
+    const addResult: AddPackageResult = {
+      package: packageName,
+      version,
+      ...linked,
+      elapsed: timer.elapsedMs(),
+      buildCmd,
+      buildRan,
+      buildSkipped,
+      nextSteps,
+    };
+    if (options.emitOutput !== false) {
+      output(addResult);
+    }
+    if (isDryRun()) printDryRunReport();
+    return addResult;
+  }
 
   validatePackageNameArg(packageName, options.packageArg);
   if (pinnedVersion) {
@@ -90,12 +112,16 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
     buildRan = buildResult.ran;
     buildSkipped = buildResult.skipped;
     consola.info(`Publishing from ${fromPath}...`);
-    await publish(fromPath);
+    published = await publish(fromPath);
   }
 
   const entry = pinnedVersion
     ? await getStoreEntry(packageName, pinnedVersion)
     : await findStoreEntry(packageName);
+  if (!entry && published && isDryRun()) {
+    consola.info(`[dry-run] Would link ${published.name}@${published.version} -> node_modules/${packageName}`);
+    return finish(published.version, { copied: 0, skipped: 0, binLinks: 0 }, []);
+  }
   if (!entry) {
     const versionHint = pinnedVersion ? `@${pinnedVersion}` : "";
     errorWithSuggestion(
@@ -174,26 +200,8 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
     consola.info(`Next: ${devLoopHint(sourcePath, process.cwd(), await workspaceRootFor(sourcePath))}`);
   }
 
-  consola.info(`Done in ${timer.elapsed()}`);
-  const addResult: AddPackageResult = {
-    package: packageName,
-    version: entry.version,
-    copied: result.copied,
-    skipped: result.skipped,
-    binLinks: result.binLinks,
-    elapsed: timer.elapsedMs(),
-    buildCmd,
-    buildRan,
-    buildSkipped,
-    nextSteps,
-  };
-
-  if (options.emitOutput !== false) {
-    output(addResult);
-  }
-
-  if (isDryRun()) printDryRunReport();
-  return addResult;
+  const { copied, skipped, binLinks } = result;
+  return finish(entry.version, { copied, skipped, binLinks }, nextSteps);
 }
 
 export async function readPackageNameFromSource(sourcePath: string): Promise<string> {

@@ -6,6 +6,7 @@
 
 - `--no-scripts` (`publish`, `push`, `dev`), `--no-check` (`publish`), and `--no-cascade` (`push`, `dev`) now take effect. citty parses `--no-X` as `X=false`, so the flags declared as `no-X` were always off: hooks and pre-flight checks still ran and cascading rebuilds stayed on.
 - `knarr doctor --fix` no longer crashes with `EEXIST` when `.knarr` is a file. It reports the postinstall restore fix as not auto-fixable and says to move the file and run `knarr init`.
+- `knarr add <pkg> --from <path> --dry-run` (and `knarr use --dry-run`) previews the link for a package that was never published, instead of exiting 1 with "not found in store".
 - `knarr remove` checks whether a bin shim belongs to the package through a single file handle, so the file can't be swapped between the check and the read.
 
 ## 0.3.2
