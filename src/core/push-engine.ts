@@ -26,6 +26,7 @@ export interface PushOptions {
   force?: boolean;
   /** Max historical builds to keep per package */
   historyLimit?: number;
+  emitOutput?: boolean;
 }
 
 export interface PushConsumerResult {
@@ -36,8 +37,8 @@ export interface PushConsumerResult {
   skipped: number;
   binLinks: number;
   cacheInvalidations: number;
-  reason?: string;
-  error?: string;
+  reason: string | null;
+  error: string | null;
 }
 
 export interface PushSummary {
@@ -45,7 +46,7 @@ export interface PushSummary {
   version: string;
   buildId: string;
   noChange: boolean;
-  skippedReason?: string;
+  skippedReason: string | null;
   consumers: number;
   updatedConsumers: number;
   failedConsumers: number;
@@ -87,6 +88,7 @@ export async function doPush(
       return pushStoreEntry(entry, {
         force: options.force,
         timer,
+        emitOutput: options.emitOutput,
         noConsumersStatus: "available",
         noChange: true,
         skippedReason: "content unchanged",
@@ -99,7 +101,7 @@ export async function doPush(
         `No changes to push for ${result.name}@${result.version}` +
           (result.buildId ? ` [${result.buildId}]` : "")
       );
-      output(summary);
+      if (options.emitOutput !== false) output(summary);
       return summary;
     }
   }
@@ -119,13 +121,14 @@ export async function doPush(
       binLinks: 0,
       cacheInvalidations: 0,
       reason: "dry-run publish preview; store entry was not written",
+      error: null,
     }));
     consola.info(
       `Dry-run: would publish ${result.name}@${result.version}` +
         (result.buildId ? ` [${result.buildId}]` : "") +
         ". Skipping consumer injection preview because the store entry was not written."
     );
-    output(summary);
+    if (options.emitOutput !== false) output(summary);
     return summary;
   }
 
@@ -147,14 +150,17 @@ export async function doPush(
         binLinks: 0,
         cacheInvalidations: 0,
         error: "store entry missing after publish",
+        reason: null,
       },
     ];
+    if (options.emitOutput !== false) output(summary);
     return summary;
   }
 
   return pushStoreEntry(entry, {
     force: options.force,
     timer,
+    emitOutput: options.emitOutput,
     noConsumersStatus: "published",
   });
 }
@@ -199,7 +205,7 @@ export async function pushStoreEntry(
       timer.elapsedMs()
     );
     summary.noChange = options.noChange ?? false;
-    summary.skippedReason = options.skippedReason;
+    summary.skippedReason = options.skippedReason ?? null;
     if (options.emitOutput !== false) output(summary);
     return summary;
   }
@@ -230,6 +236,7 @@ export async function pushStoreEntry(
             binLinks: 0,
             cacheInvalidations: 0,
             reason: "not linked in consumer state",
+            error: null,
           } satisfies PushConsumerResult;
         }
 
@@ -268,6 +275,8 @@ export async function pushStoreEntry(
             skipped: injectResult.skipped,
             binLinks: injectResult.binLinks,
             cacheInvalidations: injectResult.cacheInvalidations,
+            reason: null,
+            error: null,
           } satisfies PushConsumerResult;
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
@@ -283,6 +292,7 @@ export async function pushStoreEntry(
             binLinks: 0,
             cacheInvalidations: 0,
             error: message,
+            reason: null,
           } satisfies PushConsumerResult;
         }
       })
@@ -337,6 +347,7 @@ export async function pushStoreEntry(
     version: entry.version,
     buildId,
     noChange: false,
+    skippedReason: null,
     consumers: consumers.length,
     updatedConsumers: updatedCount,
     failedConsumers: failedCount,
@@ -350,7 +361,7 @@ export async function pushStoreEntry(
     consumerResults: results,
   };
   summary.noChange = options.noChange ?? false;
-  summary.skippedReason = options.skippedReason;
+  summary.skippedReason = options.skippedReason ?? null;
 
   if (options.emitOutput !== false) output(summary);
   return summary;
@@ -367,6 +378,7 @@ function createEmptySummary(
     version,
     buildId,
     noChange: false,
+    skippedReason: null,
     consumers: 0,
     updatedConsumers: 0,
     failedConsumers: 0,

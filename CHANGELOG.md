@@ -4,11 +4,25 @@
 
 ### Breaking
 
+These change `--json` output, so scripts that parse it need updating. Each command now prints one shape with every key present, including when there is nothing to do. `docs/commands.md` lists each shape.
+
+- `knarr remove --json` prints `{ removed, failed, elapsed }` on every path, with `removed` and `failed` as arrays of package names. It used to print `{ removed: 1, package }` for one package, `{ removed, failed }` as counts for `--all`, and `{ removed: 0 }` when there was nothing to remove.
+- `knarr list --history --json` prints `{ history: {} }` when nothing is linked, instead of `{ packages: [] }`.
+- `knarr restore --json` always includes `failedPackages` and `elapsed`. `knarr update --json` always includes `missing`, `failed`, and `elapsed`. `knarr reset --json` always includes `removed` and `elapsed`.
+- Push summaries (`push`, `dev`, `rollback`) always include `skippedReason`, and each `consumerResults` entry always includes `reason` and `error`, as `null` when they don't apply. `knarr doctor --json` always includes `unfixableReason` on each check, `null` when the check can be repaired. API: `doPush()` returns these as `null` instead of leaving them out.
+- `knarr push --all --json` prints one aggregate document, `{ packages, pushed, failed, skipped, elapsed, summaries }`, instead of one pretty summary per package. The per-package summaries are in `summaries`.
+- `knarr push --watch --json` and `knarr dev --json` print each push summary as one compact line, so their stdout is NDJSON. It used to be a stream of pretty-printed documents, which no JSON parser accepts as a whole. With `--all`, each package's push is its own line, and no aggregate document is printed, so every line is a push summary.
 - Removed internal helpers from the `knarr` API before 1.0: `ringBell`, `Timer`, `isNodeError`, `normalizePath`, `recordMutation`, `printDryRunReport`, `resetMutations`, `isComplexConfig`, `killActiveBuild`, `WatchOrchestrator`, and the types `MutationType` and `DryRunMutation`. They were plumbing for the CLI, not part of Knarr's job, so 1.0 doesn't freeze them. Use `knarr dev --all` for cascading workspace watch.
 - `doPush()` is documented as resolving with a `PushSummary`, and `PushSummary`, `PushConsumerResult` and `PushAllOptions` are now exported, so code can name the types that `doPush()` and `doPushAll()` already use.
 
 ### Fixes
 
+- `--json` stdout now carries nothing but the JSON document. Lifecycle hooks, build commands and package-manager installs write their stdout to stderr while `--json` is active, so a `preknarr: "echo HOOK"` hook no longer puts `HOOK` in front of the document.
+- Warnings and error messages reach stderr under `--json`. They were silenced along with the progress output, so a failing command such as `knarr remove missing-pkg --json` exited 1 saying nothing at all, and `knarr push --all --json` never said which package failed.
+- Declining a confirmation prints the command's documented empty shape instead of nothing. Affects `knarr remove --all`, `knarr reset` and `knarr clean`.
+- `knarr remove <package> --json` reports a failed removal as `{ removed: [], failed: [<package>] }` and exits 1. It used to print no document at all, unlike `--all`.
+- `knarr update <package> --json` exits 1 with every count at 0 when the package is not linked. It exited 0 with that payload when nothing was linked and 1 with no payload otherwise.
+- `knarr push --json` prints the summary when the store entry is missing after a publish, instead of reporting the failure only on stderr.
 - `--no-scripts` (`publish`, `push`, `dev`), `--no-check` (`publish`), and `--no-cascade` (`push`, `dev`) now take effect. citty parses `--no-X` as `X=false`, so the flags declared as `no-X` were always off: hooks and pre-flight checks still ran and cascading rebuilds stayed on.
 - `knarr doctor --fix` no longer crashes with `EEXIST` when `.knarr` is a file. It reports the postinstall restore fix as not auto-fixable and says to move the file and run `knarr init`. A `.knarr` link to a deleted directory gets the same report instead of an `ENOENT` crash.
 - `knarr add <pkg> --from <path> --dry-run` (and `knarr use --dry-run`) previews the link for a package that was never published, instead of exiting 1 with "not found in store". It still fails, like the real run, when the source is a different package or version than the one asked for.

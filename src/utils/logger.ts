@@ -3,6 +3,7 @@ import { consola } from "./console.js";
 let _verbose = false;
 let _dryRun = false;
 let _jsonOutput = false;
+let _ndjsonOutput = false;
 
 /**
  * Initialize global flags from process.argv.
@@ -12,7 +13,16 @@ export function initFlags(): void {
   _verbose = process.argv.includes("--verbose") || process.argv.includes("-v");
   _dryRun = process.argv.includes("--dry-run");
   _jsonOutput = process.argv.includes("--json");
+  _ndjsonOutput = false;
   if (_verbose) consola.level = 4;
+}
+
+export function setNdjsonOutput(): void {
+  _ndjsonOutput = true;
+}
+
+export function isNdjsonOutput(): boolean {
+  return _ndjsonOutput;
 }
 
 export function isVerbose(): boolean {

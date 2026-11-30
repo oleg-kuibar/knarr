@@ -43,7 +43,7 @@ export interface CheckResult {
   fixable: boolean;
   fixed: boolean;
   fixes: string[];
-  unfixableReason?: string;
+  unfixableReason: string | null;
 }
 
 export interface DoctorDiagnostics {
@@ -55,8 +55,8 @@ export interface DoctorDiagnostics {
   dryRun: boolean;
 }
 
-type PartialCheckResult = Omit<CheckResult, "fixable" | "fixed" | "fixes"> &
-  Partial<Pick<CheckResult, "fixable" | "fixed" | "fixes">>;
+type PartialCheckResult = Omit<CheckResult, "fixable" | "fixed" | "fixes" | "unfixableReason"> &
+  Partial<Pick<CheckResult, "fixable" | "fixed" | "fixes" | "unfixableReason">>;
 
 export async function runDoctorDiagnostics(
   consumerPath: string,
@@ -75,6 +75,7 @@ export async function runDoctorDiagnostics(
       fixable: false,
       fixed: false,
       fixes: [],
+      unfixableReason: null,
       ...check,
     };
 
@@ -170,7 +171,7 @@ export async function runDoctorDiagnostics(
   const restoreHookBlockedReason = isPnpProject ? pnpFixBlockedReason : knarrDirBlockedReason;
   const restoreHookFix = restoreHookBlockedReason
     ? { fixable: false, unfixableReason: restoreHookBlockedReason }
-    : { fixable: true };
+    : { fixable: true, unfixableReason: null };
 
   if (knarrDirBlockedReason) {
     await addCheck({
@@ -188,7 +189,7 @@ export async function runDoctorDiagnostics(
       fixable: canFixConsumerSetup,
       fixed: false,
       fixes: [],
-      ...(!canFixConsumerSetup ? { unfixableReason: pnpFixBlockedReason } : {}),
+      unfixableReason: canFixConsumerSetup ? null : pnpFixBlockedReason,
     };
     if (shouldFix && check.fixable) {
       await updateConsumerState(consumerPath, (state) => {
@@ -353,7 +354,7 @@ export async function runDoctorDiagnostics(
         fixable: canFixConsumerSetup,
         fixed: false,
         fixes: [],
-        ...(!canFixConsumerSetup ? { unfixableReason: pnpFixBlockedReason } : {}),
+        unfixableReason: canFixConsumerSetup ? null : pnpFixBlockedReason,
       };
       if (shouldFix && check.fixable) {
         const result = await addKnarrVitePlugin(bundler.configFile);
@@ -394,11 +395,7 @@ export async function runDoctorDiagnostics(
         fixable: !transpile.error && canFixConsumerSetup,
         fixed: false,
         fixes: [],
-        ...(transpile.error
-          ? { unfixableReason: transpile.error }
-          : !canFixConsumerSetup
-            ? { unfixableReason: pnpFixBlockedReason }
-            : {}),
+        unfixableReason: transpile.error ?? (canFixConsumerSetup ? null : pnpFixBlockedReason),
       };
       if (shouldFix && check.fixable) {
         const result = await addToTranspilePackages(bundler.configFile, name);
@@ -428,7 +425,7 @@ export async function runDoctorDiagnostics(
         status: "warn",
         message: ".knarr/ not in .gitignore.",
         fixable: canFixConsumerSetup,
-        ...(!canFixConsumerSetup ? { unfixableReason: pnpFixBlockedReason } : {}),
+        unfixableReason: canFixConsumerSetup ? null : pnpFixBlockedReason,
       },
       async () => {
         const changed = await ensureGitignore(gitignorePath);

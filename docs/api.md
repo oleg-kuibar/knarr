@@ -167,10 +167,14 @@ if (summary.failedConsumers > 0) process.exitCode = 1;
 
 ```typescript
 interface PushOptions {
-  runScripts?: boolean;  // run prepack/postpack hooks (default: true)
-  force?: boolean;       // force copy all files, bypassing hash comparison
+  runScripts?: boolean;   // run prepack/postpack hooks (default: true)
+  force?: boolean;        // force copy all files, bypassing hash comparison
+  historyLimit?: number;  // historical builds to keep per package
+  emitOutput?: boolean;   // print the push summary under --json (default: true)
 }
 ```
+
+`doPushAll` passes `emitOutput: false` to every package it pushes and prints one aggregate document instead. In the CLI's watch modes it lets each package print its own summary line and skips the aggregate, so every NDJSON line has the same shape. Set it yourself when your own code owns stdout.
 
 ## Store
 
