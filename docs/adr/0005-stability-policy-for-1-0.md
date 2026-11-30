@@ -11,7 +11,7 @@ A breaking change to any of these needs a new major version:
 - **`--json` output.** The shape documented for each command in [commands.md](../commands.md). Every documented key is present on every path, and its type doesn't change. Adding a key is not a breaking change, so parsers must ignore keys they don't know.
 - **The programmatic API.** The exports of `knarr`, `knarr/vite`, and `knarr/webpack`, with the signatures and options documented in [api.md](../api.md) and [bundlers.md](../bundlers.md).
 - **Configuration.** The `package.json#knarr` fields and the environment variables listed in [commands.md](../commands.md).
-- **On-disk state.** A 1.x release reads the store (`~/.knarr/`), the consumer registry, and each consumer's `.knarr/state.json` written by any earlier 1.x release. State files carry a `version` field, and a change to their format must keep reading the old one.
+- **On-disk state.** A 1.x release reads the store (`~/.knarr/`), the consumer registry, and each consumer's `.knarr/state.json` written by any earlier 1.x release. `state.json` carries a `version` field. A change to any of these formats must keep reading the old one.
 - **Node.js support.** The floor in `package.json#engines`. Raising it is a breaking change, unless the dropped Node.js line has reached end of life.
 
 ## What it does not cover
