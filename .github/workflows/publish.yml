@@ -61,7 +61,7 @@ jobs:
             dist_tag=latest
           elif [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-([A-Za-z][0-9A-Za-z]*)(\.|$) ]]; then
             dist_tag="${BASH_REMATCH[1]}"
-            if [[ "$dist_tag" =~ ^(latest|[xX]|v[0-9].*)$ ]]; then
+            if [[ "$dist_tag" =~ ^(latest|v*[xX]|v*[0-9].*)$ ]]; then
               echo "::error::Prerelease identifier '${dist_tag}' can't be an npm dist-tag. Use a name such as canary, beta or rc."
               exit 1
             fi
