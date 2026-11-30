@@ -5,7 +5,7 @@
 ### Fixes
 
 - These commands now exit 1 when they report a failure, after printing their output (or the `--json` document), so scripts and CI can detect it (#83). They exited 0 before:
-  - `knarr publish -r` when a package fails to publish. Private packages skipped without `--private` now count as `skipped`, not `failed`, as in `push --all`.
+  - `knarr publish -r` when a package fails to publish. Private packages without `--private` now count as `skipped`, not `failed`, including ones with no `version`. A private package with `publishConfig.directory` is still handed to the publisher, which checks the published manifest.
   - `knarr remove --all` when a package fails to be removed.
   - `knarr rollback` when there is no build history, the `--build-id` is not in history, or the restore fails.
   - `knarr restore` when a package fails to restore. The postinstall hook still lets the install succeed and now prints its "NOT restored" warning.

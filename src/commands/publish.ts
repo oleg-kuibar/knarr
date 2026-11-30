@@ -9,7 +9,7 @@ import { suppressHumanOutput, output } from "../utils/output.js";
 import { errorWithSuggestion } from "../utils/errors.js";
 import { isDryRun, verbose } from "../utils/logger.js";
 import { printDryRunReport } from "../utils/dry-run.js";
-import { asPackageJson, readJsonObject } from "../utils/json.js";
+import { objectField, readJsonObject, stringField } from "../utils/json.js";
 
 const publishLimit = pLimit(4);
 
@@ -90,9 +90,10 @@ export default defineCommand({
         packages.map((pkgDir) =>
           publishLimit(async () => {
             try {
-              const pkg = asPackageJson(await readJsonObject(resolve(pkgDir, "package.json")));
-              if (pkg?.private && !args.private) {
-                consola.info(`Skipping private package ${pkg.name ?? pkgDir}`);
+              const manifest = await readJsonObject(resolve(pkgDir, "package.json"));
+              const publishesFromDirectory = stringField(objectField(manifest, "publishConfig") ?? {}, "directory") !== undefined;
+              if (manifest["private"] === true && !publishesFromDirectory && !args.private) {
+                consola.info(`Skipping private package ${stringField(manifest, "name") ?? pkgDir}`);
                 return "skipped" as const;
               }
               const result = await publish(pkgDir, publishOpts);

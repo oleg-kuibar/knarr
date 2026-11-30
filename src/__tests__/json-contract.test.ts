@@ -215,19 +215,39 @@ describe("the --json contract on the built CLI", () => {
     expect(oneDocument(run)).toMatchObject({ packages: 3, published: 1, skipped: 1, failed: 1 });
   });
 
-  it("exits 0 when publish -r only skips private packages", async () => {
+  it("exits 0 when publish -r only skips private packages, versioned or not", async () => {
     const root = await writeWorkspace();
     await writeLibrary(join(root, "packages", "ws-a"), "ws-a");
     await mkdir(join(root, "packages", "ws-app"), { recursive: true });
     await writeFile(
       join(root, "packages", "ws-app", "package.json"),
-      JSON.stringify({ name: "ws-app", version: "1.0.0", private: true })
+      JSON.stringify({ name: "ws-app", private: true })
     );
 
     const run = knarr(["publish", "-r", "--json"], root);
 
     expect(run.status).toBe(0);
     expect(oneDocument(run)).toMatchObject({ packages: 2, published: 1, skipped: 1, failed: 0 });
+  });
+
+  it("publish -r publishes a private package whose publishConfig.directory manifest is public", async () => {
+    const root = await writeWorkspace();
+    const dir = join(root, "packages", "ws-dist");
+    await mkdir(join(dir, "dist"), { recursive: true });
+    await writeFile(join(dir, "dist", "index.js"), "module.exports = 1;");
+    await writeFile(
+      join(dir, "dist", "package.json"),
+      JSON.stringify({ name: "ws-dist", version: "1.0.0", main: "index.js" })
+    );
+    await writeFile(
+      join(dir, "package.json"),
+      JSON.stringify({ name: "ws-dist", version: "1.0.0", private: true, publishConfig: { directory: "dist" } })
+    );
+
+    const run = knarr(["publish", "-r", "--json"], root);
+
+    expect(run.status).toBe(0);
+    expect(oneDocument(run)).toMatchObject({ packages: 1, published: 1, skipped: 0, failed: 0 });
   });
 
   it("exits 1 when remove --all fails to remove a package", async () => {
