@@ -118,8 +118,12 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
   const entry = pinnedVersion
     ? await getStoreEntry(packageName, pinnedVersion)
     : await findStoreEntry(packageName);
-  if (!entry && published && isDryRun()) {
-    consola.info(`[dry-run] Would link ${published.name}@${published.version} -> node_modules/${packageName}`);
+  const previewable =
+    published?.name === packageName && (!pinnedVersion || published.version === pinnedVersion);
+  if (!entry && published && previewable && isDryRun()) {
+    consola.info(
+      `[dry-run] Would link ${published.name}@${published.version} -> node_modules/${packageName} (consumer changes are not listed until the package is in the store)`
+    );
     return finish(published.version, { copied: 0, skipped: 0, binLinks: 0 }, []);
   }
   if (!entry) {

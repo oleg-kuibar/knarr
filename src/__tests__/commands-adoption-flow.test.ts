@@ -264,6 +264,16 @@ describe("add --from: building the source", () => {
     expect(await exists(join(consumer, ".knarr"))).toBe(false);
   });
 
+  it.each([
+    ["a different package name", "other-lib", "other-lib"],
+    ["a different pinned version", "test-lib@2.0.0", "test-lib@2.0.0"],
+  ])("fails a --dry-run preview for %s, like the real run", async (_case, packageArg, missing) => {
+    const run = await add(["--dry-run"], { packageArg, from: lib, build: "node build.js" });
+
+    expect(run.exitCode).toBe(1);
+    expect(run.stderr).toContain(`Package "${missing}" not found in store`);
+  });
+
   it("points a workspace member at dev --all from the workspace root", async () => {
     const root = await tempDir("adopt-workspace");
     const member = join(root, "packages", "test-lib");
