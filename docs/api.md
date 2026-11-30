@@ -149,13 +149,18 @@ async function checkMissingDeps(
 
 ### `doPush(packageDir, options?)`
 
-Publish a package to the store, then inject into all registered consumers. Used internally by both `push` and `dev` commands.
+Publish a package to the store, then inject into all registered consumers. Used internally by both `push` and `dev` commands. It resolves with a `PushSummary`: the package `name`, `version` and `buildId`, whether the store was unchanged (`noChange`), consumer counts (`consumers`, `updatedConsumers`, `failedConsumers`, `skippedConsumers`), file counts, `elapsed` milliseconds, and one `PushConsumerResult` per consumer in `consumerResults`.
 
 ```typescript
 async function doPush(
   packageDir: string,
   options?: PushOptions
-): Promise<void>
+): Promise<PushSummary>
+```
+
+```typescript
+const summary = await doPush("/path/to/my-lib");
+if (summary.failedConsumers > 0) process.exitCode = 1;
 ```
 
 ### `PushOptions`
@@ -346,33 +351,16 @@ Push all workspace packages in topological (dependency-first) order. Discovers w
 ```typescript
 async function doPushAll(
   startDir: string,
-  options?: PushOptions
+  options?: PushAllOptions
 ): Promise<void>
+
+interface PushAllOptions extends PushOptions {
+  skipPackages?: Iterable<string>;  // workspace package names to leave out
+}
 ```
 
 ```typescript
 await doPushAll("/path/to/monorepo");
-```
-
-## Watch Orchestrator
-
-### `WatchOrchestrator`
-
-Orchestrates watch mode for all workspace packages with cascading rebuilds. When a package is pushed, its dependents in the workspace are automatically rebuilt and pushed.
-
-```typescript
-class WatchOrchestrator {
-  constructor(cascade: boolean)
-  start(startDir: string, args: WatchArgs, pushOptions: PushOptions): Promise<void>
-  close(): Promise<void>
-}
-```
-
-The orchestrator uses a state machine per package (idle/building/queued) to prevent infinite rebuild loops.
-
-```typescript
-const orchestrator = new WatchOrchestrator(true); // cascade enabled
-await orchestrator.start("/path/to/monorepo", watchArgs, pushOptions);
 ```
 
 ## Build History
