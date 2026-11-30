@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.0.0-canary.2
+
+Third 1.0 release candidate, published under the `canary` dist-tag. Injecting over an `npm link` no longer touches the linked library, failing commands now exit 1, and `postpack` hooks always run after `prepack`.
 
 ### Fixes
 
