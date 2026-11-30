@@ -89,7 +89,8 @@ describe("knarr CLI entry", () => {
       await runCli(["--version"]);
       expect(Number(process.env.UV_THREADPOOL_SIZE)).toBeGreaterThanOrEqual(8);
     } finally {
-      process.env.UV_THREADPOOL_SIZE = saved;
+      if (saved === undefined) delete process.env.UV_THREADPOOL_SIZE;
+      else process.env.UV_THREADPOOL_SIZE = saved;
     }
   });
 
