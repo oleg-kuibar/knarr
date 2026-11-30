@@ -108,6 +108,8 @@ export async function copyWithCoW(
 const COPY_TEMP_MARKER = ".knarr-tmp-";
 const COPY_TEMP_PATTERN = /\.knarr-tmp-(\d+)-[0-9a-f-]{36}$/;
 
+export const INJECTED_MARKER = ".knarr-injected";
+
 function isInFlightCopyTemp(path: string): boolean {
   const pid = COPY_TEMP_PATTERN.exec(path)?.[1];
   if (pid === undefined) return false;
@@ -327,9 +329,10 @@ export async function incrementalCopy(
 
   // Remove files in dest that don't exist in src (in parallel)
   const srcRelPaths = new Set(srcFiles.map((f) => relative(srcDir, f)));
-  const filesToRemove = destFiles.filter(
-    (f) => !srcRelPaths.has(relative(destDir, f)) && !isInFlightCopyTemp(f)
-  );
+  const filesToRemove = destFiles.filter((f) => {
+    const rel = relative(destDir, f);
+    return !srcRelPaths.has(rel) && rel !== INJECTED_MARKER && !isInFlightCopyTemp(f);
+  });
   await Promise.all(
     filesToRemove.map((destFile) =>
       ioLimit(async () => {

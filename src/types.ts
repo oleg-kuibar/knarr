@@ -28,6 +28,8 @@ export interface LinkEntry {
   packageManager: PackageManager;
   /** 8-char hex ID. Missing in pre-buildId state files. */
   buildId?: string;
+  /** Whether the injected copy carries the `.knarr-injected` marker. Unset on links made by 1.0.0-canary.2 and earlier. */
+  marked?: boolean;
 }
 
 declare const nullPrototype: unique symbol;

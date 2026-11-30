@@ -127,11 +127,13 @@ Under the hood:
 1. **Auto-initializes** the consumer if `.knarr/state.json` is missing (creates state, adds `.knarr/` to `.gitignore`, wires up `postinstall` hook) — no need to run `knarr init` first
 2. Detects your package manager from `package.json#packageManager` or lockfiles
 3. Backs up the existing npm-installed version to `.knarr/backups/`
-4. Copies files from store into `node_modules/`
+4. Copies files from store into `node_modules/`, after writing a `.knarr-injected` marker file there
 5. Creates `.bin/` entries if the package has a `bin` field
 6. Records the link in `.knarr/state.json` and `~/.knarr/consumers.json`
 7. **Prompts to install** missing transitive dependencies (use `--yes` to auto-install)
 8. **Auto-injects** the Knarr Vite plugin into your Vite config if detected
+
+The `.knarr-injected` marker is how `remove`, `restore`, `push` and `update` tell a Knarr copy apart from one your package manager installed. Leave it alone. Deleting it makes Knarr treat its own copy as your package manager's and back it up over the original. A reinstall replaces the whole directory and removes the marker with it, which is exactly what Knarr needs to see.
 
 JSON output: `{ package, version, copied, skipped, binLinks, elapsed, buildCmd, buildRan, buildSkipped, nextSteps }`. `buildCmd` is `null` when no build was configured or detected.
 
@@ -294,6 +296,8 @@ Flags:
 | `-y, --yes` | Skip confirmation prompts |
 
 Removes injected files from `node_modules/` and cleans up `.bin/` entries. Restores the backup (original npm-installed version) if one exists. Also removes the package from `transpilePackages` in next.config and cleans up tracking state. If this was the last Knarr-linked package, removes the Knarr Vite plugin from your Vite config.
+
+If your package manager reinstalled the package after you linked it, such as through `npm install my-lib@1.2.3`, the `.knarr-injected` marker is gone with the directory Knarr wrote, so that install is newer than the backup. `remove` then leaves the installed copy alone and deletes the stale backup instead of restoring it. A link made by an earlier 1.0.0 canary has no marker to go by, so `remove` restores its backup as those versions did.
 
 JSON output: `{ removed, failed, elapsed }`. `removed` and `failed` are arrays of package names, the same for one package, `--all`, nothing to remove, and a declined confirmation. A removal that fails reports the package in `failed` and exits 1, with or without `--all`.
 
@@ -511,7 +515,9 @@ What it does:
 2. Deletes the `.knarr/` directory
 3. Removes the `postinstall` hook from `package.json`
 
-JSON output: `{ reset, removed, elapsed }`. `reset` is `false` and `removed` is `0` when the project has no `.knarr/` directory, and likewise when the confirmation is declined.
+If any package can't be removed, `reset` stops before step 2, keeps `.knarr/` and its backups so you can run it again, and exits 1. It also exits 1 without changing anything when `.knarr/state.json` is unreadable, because it can't tell which packages are linked.
+
+JSON output: `{ reset, removed, elapsed }`. `reset` is `false` and `removed` is `0` when the project has no `.knarr/` directory, and likewise when the confirmation is declined. `reset` is also `false` when it stops on an error.
 
 ---
 
