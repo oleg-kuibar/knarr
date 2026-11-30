@@ -2,7 +2,131 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { addKnarrVitePlugin, isComplexConfig } from "../vite-config.js";
+import { parseAst } from "vite";
+import { addKnarrVitePlugin, hasKnarrVitePlugin, isComplexConfig, removeFromViteConfig } from "../vite-config.js";
+
+function pluginNames(source: string): string[] {
+  const names: string[] = [];
+  const visit = (node: unknown): void => {
+    if (Array.isArray(node)) return node.forEach(visit);
+    if (!node || typeof node !== "object") return;
+    const record = node as Record<string, any>;
+    if (record.type === "Property" && record.key?.name === "plugins" && record.value?.type === "ArrayExpression") {
+      for (const element of record.value.elements) names.push(element?.callee?.name);
+      return;
+    }
+    Object.values(record).forEach(visit);
+  };
+  visit(parseAst(source));
+  return names;
+}
+
+describe("vite config rewriting edge cases", () => {
+  let dir: string;
+  const configPath = () => join(dir, "vite.config.ts");
+
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), "KNARR-vite-edge-"));
+  });
+
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  async function add(content: string) {
+    await writeFile(configPath(), content);
+    const result = await addKnarrVitePlugin(configPath());
+    return { result, out: await readFile(configPath(), "utf-8") };
+  }
+
+  async function remove(content: string) {
+    await writeFile(configPath(), content);
+    const result = await removeFromViteConfig(configPath());
+    return { result, out: await readFile(configPath(), "utf-8") };
+  }
+
+  it("detects the plugin by either import name and reports unreadable files", async () => {
+    await writeFile(configPath(), 'import knarr from "knarr/vite";\n');
+    expect(await hasKnarrVitePlugin(configPath())).toEqual({ configured: true });
+    await writeFile(configPath(), 'import knarr from "vite-plugin-knarr";\n');
+    expect(await hasKnarrVitePlugin(configPath())).toEqual({ configured: true });
+    await writeFile(configPath(), "export default {};\n");
+    expect(await hasKnarrVitePlugin(configPath())).toEqual({ configured: false });
+    expect(await hasKnarrVitePlugin(join(dir, "missing.ts"))).toEqual({ configured: false, error: "could not read config file" });
+  });
+
+  it("reports unreadable, already configured, and unrecognized configs without writing", async () => {
+    expect(await addKnarrVitePlugin(join(dir, "missing.ts"))).toEqual({ modified: false, error: "could not read config file" });
+    const configured = 'import knarr from "knarr/vite";\nexport default { plugins: [knarr()] };\n';
+    expect(await add(configured)).toEqual({ result: { modified: false }, out: configured });
+    const factory = "module.exports = createConfig();\n";
+    expect(await add(factory)).toEqual({ result: { modified: false, error: "unrecognized Vite config pattern" }, out: factory });
+  });
+
+  it("refuses complex configs with the reason", async () => {
+    const cases: [string, string][] = [
+      ["export default defineConfig({ plugins: [...shared, react()] });\n", "spread operator in plugins array"],
+      ["export default defineConfig(async () => ({ plugins: [] }));\n", "async or merged config"],
+      ["export default mergeConfig(base, { plugins: [] });\n", "async or merged config"],
+      ["export default function () { return {}; }\n", "dynamic export (function)"],
+    ];
+    for (const [content, reason] of cases) {
+      expect(await add(content)).toEqual({ result: { modified: false, error: `config too complex (${reason})` }, out: content });
+    }
+  });
+
+  it("prepends the import to a config without imports and adds plugins to export default {}", async () => {
+    const { out } = await add("export default {\n  base: '/app/',\n};\n");
+    expect(out).toBe('import knarr from "knarr/vite";\n\nexport default {\n  plugins: [knarr()],\n  base: \'/app/\',\n};\n');
+  });
+
+  it("appends to plugins arrays whose entries hold nested brackets, strings and comments", async () => {
+    const { out } = await add(
+      [
+        "import {",
+        "  defineConfig,",
+        '} from "vite"',
+        "import react from '@vitejs/plugin-react'",
+        "export default defineConfig({",
+        "  plugins: [",
+        '    react({ babel: { plugins: [["a", { b: "]" }]] } }), /* ] */',
+        "    // ]",
+        "  ],",
+        "})",
+        "",
+      ].join("\n"),
+    );
+    expect(out).toContain("import react from '@vitejs/plugin-react'\nimport knarr from \"knarr/vite\";\n");
+    expect(out).toContain('react({ babel: { plugins: [["a", { b: "]" }]] } }),');
+    expect(pluginNames(out)).toEqual(["react", "knarr"]);
+  });
+
+  it.fails("keeps the config valid when the last plugin has a trailing line comment", async () => {
+    const { out } = await add('import react from "@vitejs/plugin-react";\nexport default {\n  plugins: [\n    react() // the app\n  ],\n};\n');
+    expect(pluginNames(out)).toEqual(["react", "knarr"]);
+  });
+
+  it("removes the import and the plugin call, keeping other plugins", async () => {
+    const { result, out } = await remove(
+      'import react from "@vitejs/plugin-react";\nimport knarr from "knarr/vite";\n\nexport default {\n  plugins: [react(), knarr()],\n};\n',
+    );
+    expect(result).toEqual({ modified: true });
+    expect(out).toBe('import react from "@vitejs/plugin-react";\nexport default {\n  plugins: [react()],\n};\n');
+  });
+
+  it("removes a lone plugin call to an empty array", async () => {
+    const { out } = await remove("import knarr from 'knarr/vite'\nexport default { plugins: [knarr({ verbose: true })] }\n");
+    expect(out).toBe("export default { plugins: [] }\n");
+  });
+
+  it("leaves configs without the plugin, or that only mention it, untouched", async () => {
+    expect(await removeFromViteConfig(join(dir, "missing.ts"))).toEqual({ modified: false });
+    const plain = "export default { plugins: [react()] };\n";
+    expect(await remove(plain)).toEqual({ result: { modified: false }, out: plain });
+    const mention = '// see knarr/vite docs\nexport default { plugins: [react()] };\n';
+    expect(await remove(mention)).toEqual({ result: { modified: false }, out: mention });
+  });
+});
 
 describe("isComplexConfig", () => {
   it("detects ternaries inside defineConfig without scanning with a broad regex", () => {

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, normalize } from "node:path";
+import { EventEmitter } from "node:events";
 import { tmpdir } from "node:os";
 import type { UserConfig } from "vite";
 import knarrPlugin from "../vite-plugin.js";
@@ -74,5 +75,298 @@ describe("knarr vite plugin optimizeDeps", () => {
   it("does not repeat entries the user already includes", () => {
     const result = runConfigHook({ optimizeDeps: { include: ["@scope/lib > cjs-dep"] } });
     expect(result?.optimizeDeps?.include).not.toContain("@scope/lib > cjs-dep");
+  });
+});
+
+interface FakeModule {
+  url: string;
+  file: string;
+}
+
+function createFakeServer(restart: () => Promise<void> = () => Promise.resolve()) {
+  const added: string[] = [];
+  const reloads: unknown[] = [];
+  const invalidated: FakeModule[] = [];
+  const modules: FakeModule[] = [];
+  const options: { ignored?: RegExp[] } = {};
+  const watcher = Object.assign(new EventEmitter(), {
+    options,
+    add: (path: string) => {
+      added.push(path);
+    },
+  });
+  const httpServer = new EventEmitter();
+  const server = {
+    watcher,
+    httpServer,
+    hot: { send: (payload: unknown) => reloads.push(payload) },
+    restart: vi.fn(restart),
+    moduleGraph: {
+      get urlToModuleMap() {
+        return new Map(modules.map((m) => [m.url, m]));
+      },
+      getModulesByFile: (file: string) => {
+        const found = modules.filter((m) => m.file === file);
+        return found.length > 0 ? new Set(found) : undefined;
+      },
+      invalidateModule: (m: FakeModule) => invalidated.push(m),
+    },
+  };
+  return { server, watcher, httpServer, added, reloads, invalidated, modules };
+}
+
+type FakeServer = ReturnType<typeof createFakeServer>;
+
+function startDevServer(fake: FakeServer, options = {}): void {
+  const plugin = knarrPlugin(options);
+  (plugin.configResolved as (config: { root: string }) => void)({ root });
+  (plugin.configureServer as (server: unknown) => void)(fake.server);
+}
+
+const stateFile = () => normalize(join(root, ".knarr", "state.json"));
+const linkedFile = (pkg: string, file = "index.js") => normalize(join(root, "node_modules", pkg, file));
+
+async function linkPackages(...names: string[]): Promise<void> {
+  await writeFile(stateFile(), JSON.stringify({ links: Object.fromEntries(names.map((n) => [n, {}])) }));
+}
+
+function isIgnored(fake: FakeServer, path: string): boolean {
+  return (fake.watcher.options.ignored ?? []).some((re) => re.test(path));
+}
+
+describe("knarr vite plugin config hook", () => {
+  it("does nothing for builds", () => {
+    const plugin = knarrPlugin();
+    const hook = plugin.config as (config: UserConfig, env: { command: string; mode: string }) => UserConfig | undefined;
+    expect(hook({ root }, { command: "build", mode: "production" })).toBeUndefined();
+    expect(plugin.apply).toBe("serve");
+  });
+
+  it("returns no config when nothing is linked or state.json is corrupt", async () => {
+    await writeFile(stateFile(), "{ not json");
+    expect(runConfigHook()).toBeUndefined();
+    await writeFile(stateFile(), JSON.stringify({ links: {} }));
+    expect(runConfigHook()).toBeUndefined();
+  });
+
+  it("keeps user excludes and appends linked packages once", () => {
+    const result = runConfigHook({ optimizeDeps: { exclude: ["user-pkg", "other-linked"] } });
+    expect(result?.optimizeDeps?.exclude).toEqual(["user-pkg", "other-linked", "@scope/lib"]);
+  });
+
+  it("skips linked packages that are not installed", async () => {
+    await linkPackages("not-installed");
+    expect(runConfigHook()?.optimizeDeps).toEqual({ exclude: ["not-installed"], include: [] });
+  });
+
+  it("finds entries through module, string exports and extensionless directories, and skips array exports", async () => {
+    const nm = join(root, "node_modules");
+    await linkPackages("host");
+    await writePackage(join(nm, "host"), {
+      name: "host",
+      dependencies: { "module-dep": "1", "string-exports": "1", "dir-entry": "1", "array-exports": "1", "nested-condition": "1", "no-entry": "1" },
+    });
+    await writePackage(join(nm, "module-dep"), { name: "module-dep", module: "esm.js" }, ["esm.js"]);
+    await writePackage(join(nm, "string-exports"), { name: "string-exports", exports: "./main.cjs" }, ["main.cjs"]);
+    await writePackage(join(nm, "dir-entry"), { name: "dir-entry", main: "lib" }, ["lib/index.js"]);
+    await writePackage(join(nm, "array-exports"), { name: "array-exports", exports: ["./a.js"] }, ["a.js"]);
+    await writePackage(join(nm, "nested-condition"), { name: "nested-condition", exports: { ".": { import: { default: "./d.mjs" } } } }, ["d.mjs"]);
+    await writePackage(join(nm, "no-entry"), { name: "no-entry" });
+    const include = [...(runConfigHook()?.optimizeDeps?.include ?? [])].sort();
+    expect(include).toEqual(["host > dir-entry", "host > module-dep", "host > nested-condition", "host > string-exports"]);
+  });
+
+  it("enables polling in WebContainers unless the user already polls", () => {
+    Object.defineProperty(process.versions, "webcontainer", { value: "1", configurable: true });
+    try {
+      expect(runConfigHook()?.server).toEqual({ watch: { usePolling: true, interval: 1000 } });
+      expect(runConfigHook({ server: { watch: { usePolling: true } } })?.server).toBeUndefined();
+    } finally {
+      Reflect.deleteProperty(process.versions, "webcontainer");
+    }
+  });
+});
+
+describe("knarr vite plugin dev server", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    Reflect.deleteProperty(process.versions, "webcontainer");
+  });
+
+  it("watches state.json and linked packages, letting only linked node_modules through", () => {
+    const fake = createFakeServer();
+    startDevServer(fake);
+    expect(fake.added).toEqual([stateFile(), join(root, "node_modules", "@scope/lib"), join(root, "node_modules", "other-linked")]);
+    expect(isIgnored(fake, "/app/node_modules/react/index.js")).toBe(true);
+    expect(isIgnored(fake, "/app/node_modules/@scope/lib/index.js")).toBe(false);
+    expect(isIgnored(fake, "/app/node_modules/other-linked")).toBe(false);
+    expect(isIgnored(fake, "/app/node_modules/other-linked-fork/index.js")).toBe(true);
+    expect(isIgnored(fake, "/app/.git/HEAD")).toBe(true);
+    expect(isIgnored(fake, "/app/test-results/out.json")).toBe(true);
+  });
+
+  it("invalidates a changed linked file and sends one debounced full reload", async () => {
+    const fake = createFakeServer();
+    const mod = { url: "/node_modules/@scope/lib/index.js", file: linkedFile("@scope/lib") };
+    fake.modules.push(mod);
+    startDevServer(fake);
+
+    fake.watcher.emit("change", linkedFile("@scope/lib"));
+    fake.watcher.emit("change", linkedFile("@scope/lib", "other.js"));
+    fake.watcher.emit("add", linkedFile("other-linked", "new.js"));
+    expect(fake.reloads).toEqual([]);
+    await vi.advanceTimersByTimeAsync(200);
+
+    expect(fake.invalidated).toEqual([mod]);
+    expect(fake.reloads).toEqual([{ type: "full-reload", path: "*" }]);
+    expect(fake.server.restart).not.toHaveBeenCalled();
+  });
+
+  it("ignores changes outside linked packages", async () => {
+    const fake = createFakeServer();
+    startDevServer(fake);
+    fake.watcher.emit("change", normalize(join(root, "src", "main.ts")));
+    fake.watcher.emit("add", normalize(join(root, "node_modules", "react", "index.js")));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(fake.reloads).toEqual([]);
+  });
+
+  it("reloads linked modules when state.json changes without new packages", async () => {
+    const fake = createFakeServer();
+    const linked = { url: "/node_modules/other-linked/index.js", file: "a" };
+    const unrelated = { url: "/src/main.ts", file: "b" };
+    fake.modules.push(linked, unrelated);
+    startDevServer(fake);
+
+    fake.watcher.emit("change", stateFile());
+    await vi.advanceTimersByTimeAsync(200);
+
+    expect(fake.invalidated).toEqual([linked]);
+    expect(fake.reloads).toHaveLength(1);
+    expect(fake.server.restart).not.toHaveBeenCalled();
+  });
+
+  it("restarts once when state.json gains a package and starts watching it", async () => {
+    const fake = createFakeServer();
+    startDevServer(fake);
+    await linkPackages("@scope/lib", "other-linked", "new-pkg");
+
+    fake.watcher.emit("change", stateFile());
+    fake.watcher.emit("change", stateFile());
+    await vi.advanceTimersByTimeAsync(1500);
+
+    expect(fake.server.restart).toHaveBeenCalledTimes(1);
+    expect(fake.added).toContain(join(root, "node_modules", "new-pkg"));
+    expect(isIgnored(fake, "/app/node_modules/new-pkg/index.js")).toBe(false);
+  });
+
+  it("reports a failed restart instead of crashing the dev server", async () => {
+    const errors: string[] = [];
+    vi.spyOn(console, "error").mockImplementation((msg: string) => {
+      errors.push(msg);
+    });
+    const fake = createFakeServer(() => Promise.reject(new Error("port in use")));
+    startDevServer(fake);
+    await linkPackages("new-pkg");
+
+    fake.watcher.emit("change", stateFile());
+    await vi.advanceTimersByTimeAsync(1500);
+
+    expect(fake.server.restart).toHaveBeenCalledTimes(1);
+    expect(errors.join("\n")).toContain("port in use");
+  });
+
+  it("queues a restart requested while one is running and runs it afterwards", async () => {
+    let finishFirst = () => {};
+    const restarts: Promise<void>[] = [
+      new Promise<void>((resolve) => {
+        finishFirst = resolve;
+      }),
+    ];
+    const fake = createFakeServer(() => restarts.shift() ?? Promise.resolve());
+    startDevServer(fake);
+
+    await linkPackages("first-new");
+    fake.watcher.emit("change", stateFile());
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(fake.server.restart).toHaveBeenCalledTimes(1);
+
+    await linkPackages("first-new", "second-new");
+    fake.watcher.emit("change", stateFile());
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(fake.server.restart).toHaveBeenCalledTimes(1);
+
+    finishFirst();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fake.server.restart).toHaveBeenCalledTimes(2);
+    expect(fake.added).toContain(join(root, "node_modules", "second-new"));
+  });
+
+  it("cancels pending reloads and restarts when the HTTP server closes", async () => {
+    const fake = createFakeServer();
+    startDevServer(fake);
+    fake.watcher.emit("change", linkedFile("@scope/lib"));
+    await linkPackages("new-pkg");
+    fake.watcher.emit("change", stateFile());
+
+    fake.httpServer.emit("close");
+    await vi.advanceTimersByTimeAsync(5000);
+
+    expect(fake.reloads).toEqual([]);
+    expect(fake.server.restart).not.toHaveBeenCalled();
+  });
+
+  it("polls state.json in WebContainers and reacts like a watcher event", async () => {
+    Object.defineProperty(process.versions, "webcontainer", { value: "1", configurable: true });
+    const fake = createFakeServer();
+    const linked = { url: "/node_modules/@scope/lib/index.js", file: "a" };
+    fake.modules.push(linked);
+    startDevServer(fake);
+
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(fake.reloads).toEqual([]);
+
+    await writeFile(stateFile(), JSON.stringify({ links: { "@scope/lib": { v: 2 }, "other-linked": {} } }));
+    await vi.advanceTimersByTimeAsync(1200);
+    expect(fake.invalidated).toEqual([linked]);
+    expect(fake.reloads).toHaveLength(1);
+
+    await linkPackages("@scope/lib", "other-linked", "new-pkg");
+    await vi.advanceTimersByTimeAsync(1000 + 1500);
+    expect(fake.server.restart).toHaveBeenCalledTimes(1);
+
+    fake.httpServer.emit("close");
+    await linkPackages("@scope/lib");
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(fake.reloads).toHaveLength(1);
+  });
+
+  it("starts polling once state.json appears in WebContainers", async () => {
+    Object.defineProperty(process.versions, "webcontainer", { value: "1", configurable: true });
+    await rm(stateFile());
+    const fake = createFakeServer();
+    startDevServer(fake);
+    await vi.advanceTimersByTimeAsync(1000);
+
+    await linkPackages("@scope/lib");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(fake.reloads).toEqual([]);
+
+    await linkPackages("@scope/lib", "late-pkg");
+    await vi.advanceTimersByTimeAsync(1000 + 1500);
+    expect(fake.server.restart).toHaveBeenCalledTimes(1);
+    fake.httpServer.emit("close");
+  });
+
+  it("logs watcher setup only when verbose", () => {
+    const log = vi.mocked(console.log);
+    startDevServer(createFakeServer());
+    expect(log.mock.calls.flat().join("\n")).not.toContain("Watching state file");
+    startDevServer(createFakeServer(), { verbose: true });
+    expect(log.mock.calls.flat().join("\n")).toContain("Watching state file");
   });
 });
