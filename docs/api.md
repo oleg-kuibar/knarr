@@ -284,7 +284,7 @@ async function removeLink(
 
 ### `getConsumers(packageName)`
 
-Get all registered consumer paths for a package.
+Get all registered consumer paths for a package. Returns an empty array when the registry file is missing, corrupt, or was written by a newer Knarr.
 
 ```typescript
 async function getConsumers(
@@ -294,7 +294,7 @@ async function getConsumers(
 
 ### `registerConsumer(packageName, consumerPath)`
 
-Register a consumer in the global registry (`~/.knarr/consumers.json`). Throws without writing when the registry file is corrupt.
+Register a consumer in the global registry (`~/.knarr/consumers.json`). Throws without writing when the registry file is corrupt or was written by a newer Knarr.
 
 ```typescript
 async function registerConsumer(
@@ -305,7 +305,7 @@ async function registerConsumer(
 
 ### `unregisterConsumer(packageName, consumerPath)`
 
-Remove a consumer from the global registry. Throws without writing when the registry file is corrupt.
+Remove a consumer from the global registry. Throws without writing when the registry file is corrupt or was written by a newer Knarr.
 
 ```typescript
 async function unregisterConsumer(
@@ -316,7 +316,7 @@ async function unregisterConsumer(
 
 ### `cleanStaleConsumers(options?)`
 
-Remove registrations for consumer directories that no longer exist on disk. With `removeMissingLinks: true`, also remove registrations whose consumer state no longer links the package; consumers with unreadable state are kept and counted in `skippedUnreliableConsumers`. Throws without writing when the registry file is corrupt.
+Remove registrations for consumer directories that no longer exist on disk. With `removeMissingLinks: true`, also remove registrations whose consumer state no longer links the package; consumers with unreadable state are kept and counted in `skippedUnreliableConsumers`. Throws without writing when the registry file is corrupt or was written by a newer Knarr.
 
 ```typescript
 async function cleanStaleConsumers(options?: {
