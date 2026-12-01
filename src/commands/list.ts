@@ -13,7 +13,9 @@ import type { OwnRecord } from "../types.js";
 import { suppressHumanOutput, output } from "../utils/output.js";
 
 export interface ListHistoryOutput {
-  history: OwnRecord<{ buildId: string; publishedAt: string; contentHash: string }[]>;
+  history: OwnRecord<
+    { buildId: string; publishedAt: string; replacedAt: string; contentHash: string }[]
+  >;
 }
 
 export default defineCommand({
@@ -140,14 +142,15 @@ async function listHistory() {
     const entries = await listBuildHistory(name, link.version);
     consola.info(`${pc.cyan(name)} ${pc.dim("@" + link.version)} — ${entries.length} historical build(s)`);
     for (const entry of entries) {
-      const age = getRelativeTime(new Date(entry.publishedAt));
+      const replacedAge = getRelativeTime(new Date(entry.replacedAt));
       consola.log(
-        `  ${pc.dim(entry.buildId)}  ${pc.dim(`published ${age}`)}`
+        `  ${pc.dim(entry.buildId)}  ${pc.dim(`replaced ${replacedAge}`)}`
       );
     }
     result.history[name] = entries.map((e) => ({
       buildId: e.buildId,
       publishedAt: e.publishedAt,
+      replacedAt: e.replacedAt,
       contentHash: e.contentHash,
     }));
   }

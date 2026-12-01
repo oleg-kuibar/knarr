@@ -5,6 +5,7 @@ import publishCommand from "../commands/publish.js";
 import pushCommand from "../commands/push.js";
 import devCommand from "../commands/dev.js";
 import rollbackCommand from "../commands/rollback.js";
+import listCommand from "../commands/list.js";
 import { parseArgs } from "citty";
 import { exists } from "../utils/fs.js";
 import { listHistory } from "../core/history.js";
@@ -169,6 +170,16 @@ describe("knarr publish", () => {
       await runCli(publishCommand, [], { cwd: sb.lib });
     }
     expect(await listHistory("test-lib", "1.0.0")).toHaveLength(2);
+  });
+
+  it("spends no history slot when --force republishes unchanged content", async () => {
+    await linkLib(sb);
+
+    const forced = await runCli(pushCommand, ["--force"], { cwd: sb.lib });
+
+    expect(forced.exitCode).toBeUndefined();
+    const listed = await runCli(listCommand, ["--history"], { cwd: sb.consumer });
+    expect(listed.json.history["test-lib"]).toEqual([]);
   });
 
   async function publishBuilds(...builds: string[]): Promise<void> {

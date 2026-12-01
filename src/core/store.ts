@@ -60,9 +60,9 @@ export async function findStoreEntry(
 
 const PUBLISH_TEMP_SUFFIX = /\.(?:tmp-\d+|old)-(\d{13})$/;
 
-export function publishTempDir(storeEntryDir: string, kind: "tmp" | "old"): string {
+export function publishTempDir(finalDir: string, kind: "tmp" | "old"): string {
   const owner = kind === "tmp" ? `tmp-${process.pid}` : "old";
-  return `${storeEntryDir}.${owner}-${Date.now()}`;
+  return `${finalDir}.${owner}-${Date.now()}`;
 }
 
 export function publishTempDirStartedAt(dirName: string): number | null {

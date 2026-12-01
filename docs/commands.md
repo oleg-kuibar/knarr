@@ -130,7 +130,7 @@ Under the hood:
 2. Detects your package manager from `package.json#packageManager` or lockfiles
 3. Backs up the existing npm-installed version to `.knarr/backups/`
 4. Copies files from store into `node_modules/`, after writing a `.knarr-injected` marker file there
-5. Creates `.bin/` entries if the package has a `bin` field
+5. Creates `.bin/` entries if the package has a `bin` field, skipping with a warning any name already owned by another package
 6. Records the link in `.knarr/state.json` and `~/.knarr/consumers.json`
 7. **Prompts to install** missing transitive dependencies (use `--yes` to auto-install)
 8. **Auto-injects** the Knarr Vite plugin into your Vite config if detected
@@ -297,7 +297,7 @@ Flags:
 | `--force` | Skip error checking (e.g., if the package isn't linked) |
 | `-y, --yes` | Skip confirmation prompts |
 
-Removes injected files from `node_modules/` and cleans up `.bin/` entries. Restores the backup (original npm-installed version) if one exists. Also removes the package from `transpilePackages` in next.config and cleans up tracking state. If this was the last Knarr-linked package, removes the Knarr Vite plugin from your Vite config.
+Removes injected files from `node_modules/` and cleans up the `.bin/` entries that point into the removed package, leaving any another package owns. Restores the backup (original npm-installed version) if one exists. Also removes the package from `transpilePackages` in next.config and cleans up tracking state. If this was the last Knarr-linked package, removes the Knarr Vite plugin from your Vite config.
 
 If your package manager reinstalled the package after you linked it, such as through `npm install my-lib@1.2.3`, the `.knarr-injected` marker is gone with the directory Knarr wrote, so that install is newer than the backup. `remove` then leaves the installed copy alone and deletes the stale backup instead of restoring it. A link made by an earlier 1.0.0 canary has no marker to go by, so `remove` restores its backup as those versions did.
 
@@ -343,13 +343,13 @@ Flags:
 | `--store` | List all packages in `~/.knarr/store/` instead of project links |
 | `--history` | Show build history for linked packages |
 
-Project mode shows name, version, and source path. Store mode adds publish time. History mode shows available rollback targets.
+Project mode shows name, version, and source path. Store mode adds publish time. History mode shows available rollback targets, newest first, each with when it was replaced.
 
 JSON output:
 
 - `knarr list`: `{ packages: [{ name, version, buildId, stale, sourcePath }] }`
 - `knarr list --store`: `{ entries: [{ name, version, buildId, publishedAt, sourcePath, consumers, size }], totalSize }`
-- `knarr list --history`: `{ history: { "<package>": [{ buildId, publishedAt, contentHash }] } }`, with `history: {}` when nothing is linked
+- `knarr list --history`: `{ history: { "<package>": [{ buildId, publishedAt, replacedAt, contentHash }] } }`, with `history: {}` when nothing is linked. `replacedAt` is when the build stopped being the live one, and entries are ordered by it, newest first
 
 ---
 
@@ -421,7 +421,7 @@ Performs three cleanup passes:
 
 1. **Stale consumers** — removes entries in `~/.knarr/consumers.json` that point to directories that no longer exist on disk.
 2. **Unreferenced store entries** — removes packages from `~/.knarr/store/` that are not linked by any active consumer.
-3. **Orphaned temp directories** — removes the `<entry>.tmp-<pid>-<ms>` and `<entry>.old-<ms>` directories an interrupted publish leaves in `~/.knarr/store/`. The age comes from the timestamp in the name, and directories younger than 5 minutes are kept because their publish may still be running.
+3. **Orphaned temp directories** — removes the `<entry>.tmp-<pid>-<ms>` and `<entry>.old-<ms>` directories an interrupted publish leaves in `~/.knarr/store/`, and the `<build-id>.tmp-<pid>-<ms>` directories it leaves in an entry's `history/`. The age comes from the timestamp in the name, and directories younger than 5 minutes are kept because their publish may still be running.
 
 Safe to run at any time. Does not affect packages that are actively linked. Reports reclaimed disk space after cleanup. If `~/.knarr/consumers.json` is corrupt, `clean` exits with an error and deletes nothing.
 
