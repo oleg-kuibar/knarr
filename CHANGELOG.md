@@ -30,6 +30,7 @@ After 1.0 the `--json` output of every command is a stability contract (`docs/ad
 
 ### Changes
 
+- A command that stops on something you can fix, such as a missing `package.json`, an incompatible package manager, a failed build or a prompt with no terminal, now ends the command and lets the CLI exit 1 instead of exiting the process on the spot. Cleanup that runs on the way out, such as releasing a lock, now runs in those cases too. The exit code and the error message are unchanged. A suggestion attached to such an error prints on stderr as a warning.
 - `PublishOptions.preflight` and `PushOptions.preflight` take `"report"` or `"enforce"`. Omitted, no checks run, so existing callers are unaffected. `"enforce"` throws the new `PreflightError`.
 - `PreflightIssue.code` is now the `PreflightCode` union instead of `string`. New exports: `PREFLIGHT_CODES`, `PreflightError`, `PreflightCode`, `PreflightMode`.
 - `knarr migrate` publishes and links the `--from` source before it removes `.yalc/`, `yalc.lock` and the `file:.yalc/` dependencies, and it takes `--no-check`. A refused publish used to land after the cleanup, which left the project on neither yalc nor Knarr with nothing to retry from, and the command had no way to skip the checks. For a package that `package.json` no longer declares afterwards, migrate drops the backup it took of the yalc copy, which pointed into the `.yalc/` it deletes, and says that the next install can prune the link. A registry install that is still declared keeps its backup, so `knarr remove` restores it.
