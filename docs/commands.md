@@ -306,7 +306,7 @@ Flags:
 | `--all` | Remove all linked packages at once |
 | `-y, --yes` | Skip confirmation prompts |
 
-Removes injected files from `node_modules/` and cleans up the `.bin/` entries that point into the removed package, leaving any another package owns. Restores the backup (original npm-installed version) if one exists, and cleans up tracking state. If this was the last Knarr-linked package, removes the Knarr Vite plugin from your Vite config.
+Removes injected files from `node_modules/` and cleans up the `.bin/` entries that point into the removed package, leaving any another package owns. Restores the backup (original npm-installed version) if one exists, and cleans up tracking state. A package that is not linked has nothing to remove, so `remove` says so and exits 0. If this was the last Knarr-linked package, removes the Knarr Vite plugin from your Vite config.
 
 Consumer-config entries go back only when `knarr add` wrote them: the package's entry in `transpilePackages` in your next.config, and its `@source` line in your Tailwind CSS file. Each link records them in `.knarr/state.json` under `configEdits`, so an entry you wrote yourself stays. A link made by 1.0.0-canary.3 or earlier has no such record, so `remove` leaves both entries in place and tells you to check them by hand.
 

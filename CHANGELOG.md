@@ -4,7 +4,7 @@
 
 ### Breaking
 
-After 1.0 the `--json` output of every command is a stability contract (`docs/adr/0005-stability-policy-for-1-0.md`), so these keys are renamed now, while renaming them is still free. A key that holds a count ends in `Count`, and a key that holds a list of package names ends in `Packages`.
+After 1.0 the `--json` output of every command is a stability contract (`docs/adr/0005-stability-policy-for-1-0.md`), so these keys are renamed now, while renaming them is still free. A noun key that holds a count ends in `Count`, and a key that holds a list of package names ends in `Packages`. A key named by a verb, such as `pushed`, `updated` or `restored`, stays a count.
 
 - `knarr publish --recursive --json` renames `packages` to `packageCount`. The key held a count, not the list of packages its name promised.
 - `knarr push --all --json` renames `packages` to `packageCount`, `failed` to `failedPackages` and `skipped` to `skippedPackages`, so each name says whether it holds a count or a list of package names. `pushed` is unchanged.
