@@ -136,11 +136,12 @@ describe("parseConsumerState", () => {
       `{"__proto__":${JSON.stringify(entry)},"React":${JSON.stringify(entry)},"../escape":${JSON.stringify(entry)},"bad-version":${JSON.stringify({ ...entry, version: "not-semver" })},"my-pkg":${JSON.stringify(entry)}}`
     );
 
-    const state = parseConsumerState({ version: "1", links });
+    const parsed = parseConsumerState({ version: "1", links });
 
-    expect(state).not.toBeNull();
-    expect(Object.keys(state?.links ?? {})).toEqual(["my-pkg"]);
-    expect(Object.getPrototypeOf(state?.links)).toBeNull();
+    expect(parsed).not.toBeNull();
+    expect(Object.keys(parsed?.state.links ?? {})).toEqual(["my-pkg"]);
+    expect(Object.getPrototypeOf(parsed?.state.links)).toBeNull();
+    expect(parsed?.droppedLinks).toEqual(["__proto__", "React", "../escape", "bad-version"]);
   });
 });
 

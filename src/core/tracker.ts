@@ -40,12 +40,20 @@ export async function readConsumerStateSafe(
   const statePath = getConsumerStatePath(consumerPath);
   try {
     const content = await readFile(statePath, "utf-8");
-    const state = parseConsumerState(parseJson(content));
-    if (!state) {
+    const parsed = parseConsumerState(parseJson(content));
+    if (!parsed) {
       consola.warn(`Invalid consumer state in ${statePath}, using defaults`);
       return { state: { version: "1", links: ownRecord() }, reliable: false };
     }
-    return { state, reliable: true };
+    if (parsed.droppedLinks.length > 0) {
+      const names = parsed.droppedLinks.map((name) => JSON.stringify(name)).join(", ");
+      consola.warn(
+        `Ignoring ${names} in ${statePath}: not a package name and version Knarr can resolve. ` +
+        `Knarr refuses to write to this file until you remove them, so its other links still work.`
+      );
+      return { state: parsed.state, reliable: false };
+    }
+    return { state: parsed.state, reliable: true };
   } catch (err) {
     if (isNodeError(err) && err.code === "ENOENT") {
       // No state file → no links, this is reliable

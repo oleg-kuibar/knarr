@@ -102,23 +102,27 @@ export function isValidPackageIdentity(name: string, version: string): boolean {
   }
 }
 
-export function parseConsumerState(value: unknown): ConsumerState | null {
+export interface ParsedConsumerState {
+  state: ConsumerState;
+  droppedLinks: string[];
+}
+
+export function parseConsumerState(value: unknown): ParsedConsumerState | null {
   if (typeof value !== "object" || value === null) return null;
   const v = value as Record<string, unknown>;
   if (v.version !== "1") return null;
   if (typeof v.links !== "object" || v.links === null) return null;
   const links = ownRecord<LinkEntry>();
+  const droppedLinks: string[] = [];
   for (const [name, entry] of Object.entries(v.links)) {
     if (!isLinkEntry(entry)) return null;
     if (!isValidPackageIdentity(name, entry.version)) {
-      consola.warn(
-        `Ignoring link ${JSON.stringify(name)} in .knarr/state.json: not a package name and version Knarr can resolve.`
-      );
+      droppedLinks.push(name);
       continue;
     }
     links[name] = entry;
   }
-  return { ...(v as Omit<ConsumerState, "links">), links };
+  return { state: { ...(v as Omit<ConsumerState, "links">), links }, droppedLinks };
 }
 
 /**
