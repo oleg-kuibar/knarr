@@ -9,7 +9,7 @@ async function documentedHeadings(): Promise<{ names: Set<string>; callables: Se
   const doc = await readFile(apiDoc, "utf-8");
   const names = new Set<string>();
   const callables = new Set<string>();
-  for (const match of doc.matchAll(/^### `([A-Za-z]+)(\()?/gm)) {
+  for (const match of doc.matchAll(/^### `([A-Za-z_]+)(\()?/gm)) {
     const [, name, call] = match;
     if (name === undefined) continue;
     names.add(name);
