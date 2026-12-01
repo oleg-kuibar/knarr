@@ -347,11 +347,11 @@ async function workspaceRootFor(sourcePath: string): Promise<string | null> {
 async function explainBuildFailure(sourcePath: string): Promise<void> {
   if (!(await exists(join(sourcePath, "node_modules")))) {
     const pm = (await inspectProjectPackageManager(sourcePath)).resolve().packageManager;
-    consola.info(
+    consola.warn(
       `Suggestion: ${sourcePath} has no node_modules. Run \`${pm} install\` there, then retry.`
     );
   }
-  consola.info("Suggestion: if the package is already built, re-run with --skip-build.");
+  consola.warn("Suggestion: if the package is already built, re-run with --skip-build.");
 }
 
 async function handleMissingDeps(

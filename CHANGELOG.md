@@ -4,7 +4,7 @@
 
 ### Fixes
 
-- `knarr add --from <path> --json` runs the source package's detected build, as a run without a terminal does. It used to skip the build under `--json`, so a script linked stale output while the same command without `--json` built first.
+- `knarr add --from <path> --json` and `knarr use <path> --json` run the source package's detected build, as a run without a terminal does. They used to skip the build under `--json`, so a script linked stale output while the same command without `--json` built first.
 
 ## 1.0.0-canary.6
 

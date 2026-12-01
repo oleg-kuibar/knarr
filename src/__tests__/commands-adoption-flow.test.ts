@@ -263,8 +263,8 @@ describe("add --from: building the source", () => {
 
     expect(run.exitCode).toBe(1);
     expect(run.stderr).toContain("Build command failed: node fail.cjs");
-    expect(run.stdout).toContain("has no node_modules");
-    expect(run.stdout).toContain("--skip-build");
+    expect(run.stderr).toContain("has no node_modules");
+    expect(run.stderr).toContain("--skip-build");
     expect(await exists(join(consumer, "node_modules", "test-lib"))).toBe(false);
   });
 
