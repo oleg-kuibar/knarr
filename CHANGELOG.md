@@ -27,6 +27,11 @@
   - Vite and Next.js: a config object with a shorthand key, as in `defineConfig({ plugins })`, or a spread, as in `{ ...shared }`, is left alone with a message. The rewriter used to add a second `plugins` or `transpilePackages` key that the user's own value overrode, and report success.
   - Tailwind: `@source` goes after the last top-level `@import`, `@source` or `@plugin`, never inside an `@theme { }` block. A package whose name prefixes one already registered, such as `@acme/ui` next to `@acme/ui-kit`, is no longer treated as already present, and a commented-out `@source` no longer counts as one.
 - `knarr remove` takes back only the `transpilePackages` and `@source` entries that `knarr add` wrote. It used to delete any entry for the package, including one you had written yourself before linking it. Each link records what it added in `.knarr/state.json` under `configEdits`. A link made by 1.0.0-canary.3 or earlier has no such record, so `remove` leaves both entries in place and says so (#86).
+- `KNARR_HOOK_TIMEOUT` is validated. A value that is not a whole number of milliseconds, such as `abc`, made every hook time out at once with "timed out after NaNs". Knarr now stops before publishing and names the variable and the accepted range, 1 to 2147483647 (#88).
+- On Windows, a lifecycle hook that times out is stopped along with everything it started. Only its `cmd.exe` shell was terminated, so the script kept running after the publish had failed. Linux and macOS still stop only the shell (#104).
+- `catalog:` versions resolve when `pnpm-workspace.yaml` indents the named catalogs under `catalogs:` by any amount, such as four spaces. Only two-space indentation was read, so the store copy kept the unresolved `catalog:` specifier (#88).
+- pnpm with `nodeLinker: hoisted` no longer warns that a declared package is not installed in the pnpm virtual store. Knarr reads the linker from `node_modules/.modules.yaml` and treats the install as a plain `node_modules` layout (#88).
+- `knarr add`, `knarr use` and `knarr publish` print an expected refusal, such as a corrupt `.knarr/state.json` or a Windows `EPERM`, as a message and a suggestion instead of a stack trace. `--verbose` still shows the stack (#88).
 
 ## 1.0.0-canary.3
 

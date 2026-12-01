@@ -10,6 +10,7 @@ import {
   parsePackageArg,
   readPackageNameFromSource,
 } from "../commands/add-flow.js";
+import addCommand from "../commands/add.js";
 import initCommand from "../commands/init.js";
 import migrateCommand, { runMigrate } from "../commands/migrate.js";
 import {
@@ -103,6 +104,21 @@ describe("add: package argument", () => {
     expect(run.exitCode).toBe(1);
     expect(run.stderr).toContain('Package "test-lib@2.0.0" not found in store');
     expect(await exists(join(consumer, "node_modules", "test-lib"))).toBe(false);
+  });
+
+  it("prints a refusal without a stack trace, and keeps the stack for --verbose", async () => {
+    await publish(lib);
+    await mkdir(join(consumer, ".knarr"), { recursive: true });
+    await writeFile(join(consumer, ".knarr", "state.json"), "{not json");
+
+    const plain = await runCli(addCommand, ["test-lib"], { cwd: consumer, flags: [] });
+    const verbose = await runCli(addCommand, ["test-lib"], { cwd: consumer, flags: ["--verbose"] });
+
+    expect(plain.exitCode).toBe(1);
+    expect(plain.stderr).toContain("is corrupt");
+    expect(plain.stderr).not.toMatch(/\n\s+at /);
+    expect(verbose.exitCode).toBe(1);
+    expect(verbose.stderr).toMatch(/\n\s+at /);
   });
 
   it("exits 1 in a Yarn PnP consumer without touching it", async () => {

@@ -6,7 +6,7 @@ import { publish } from "../core/publisher.js";
 import { getConsumers } from "../core/tracker.js";
 import { Timer } from "../utils/timer.js";
 import { suppressHumanOutput, output } from "../utils/output.js";
-import { errorWithSuggestion } from "../utils/errors.js";
+import { errorWithSuggestion, exitWithError } from "../utils/errors.js";
 import { isDryRun, verbose } from "../utils/logger.js";
 import { printDryRunReport } from "../utils/dry-run.js";
 import { objectField, readJsonObject, stringField } from "../utils/json.js";
@@ -141,8 +141,7 @@ export default defineCommand({
           }
         }
       } catch (err) {
-        errorWithSuggestion(err instanceof Error ? err.message : String(err));
-        process.exit(1);
+        exitWithError(err);
       }
     }
 

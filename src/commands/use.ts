@@ -2,6 +2,7 @@ import { defineCommand } from "citty";
 import { resolve } from "node:path";
 import { Timer } from "../utils/timer.js";
 import { suppressHumanOutput } from "../utils/output.js";
+import { exitWithError } from "../utils/errors.js";
 import { addPackageToConsumer, readPackageNameFromSource } from "./add-flow.js";
 
 export default defineCommand({
@@ -44,6 +45,6 @@ export default defineCommand({
       skipBuild: args["skip-build"],
       yes: args.yes,
       timer,
-    });
+    }).catch(exitWithError);
   },
 });

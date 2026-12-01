@@ -102,7 +102,7 @@ Included files: exactly what `npm pack` would publish, because npm's own `npm-pa
 - Resolvable `workspace:*` and `catalog:` protocol versions get rewritten to real versions in the store copy (source is untouched)
 - When `publishConfig.directory` is set, files are read from that subdirectory
 
-Lifecycle hooks run in this order: `preknarr` → `prepack` → [publish] → `postpack` → `postknarr`. The `prepack`/`postpack` hooks are skipped with `--no-scripts`. Default timeout is 30s (override with `KNARR_HOOK_TIMEOUT` env var).
+Lifecycle hooks run in this order: `preknarr` → `prepack` → [publish] → `postpack` → `postknarr`. The `prepack`/`postpack` hooks are skipped with `--no-scripts`. Default timeout is 30s (override with the `KNARR_HOOK_TIMEOUT` env var, in milliseconds).
 
 JSON output: `{ name, version, fileCount, skipped, contentHash, buildId, elapsed }`. With `--recursive`: `{ recursive: true, packages, published, skipped, failed, elapsed }`, where each value after `recursive` is a count. `skipped` counts packages that were up to date and private packages skipped without `--private` (those with `publishConfig.directory` go to the publisher, which checks the published manifest). A package that fails to publish makes the command exit 1 after printing the document.
 
@@ -644,7 +644,7 @@ Set these in the linked package's `package.json` under `knarr`. A command-line f
 | Variable | Description |
 |---|---|
 | `KNARR_HOME` | Override the store location (default: `~/.knarr/`) |
-| `KNARR_HOOK_TIMEOUT` | Lifecycle hook timeout in milliseconds (default: `30000`) |
+| `KNARR_HOOK_TIMEOUT` | Lifecycle hook timeout in milliseconds (default: `30000`). Must be a whole number from 1 to 2147483647; any other value stops a publish with an error before it starts. A publish that waits for another publish of the same package waits up to four times this value plus a minute. |
 | `KNARR_VERBOSE` | Set to `1` to make the Vite plugin log its watcher setup, like `knarr({ verbose: true })` |
 
 ```bash
