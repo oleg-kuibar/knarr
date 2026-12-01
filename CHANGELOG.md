@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.0.0-canary.3
+
+Fourth 1.0 release candidate, published under the `canary` dist-tag. Knarr now publishes exactly the files `npm pack` would, `knarr remove` restores the package your package manager last installed, injecting keeps a package's nested `node_modules/`, linking never replaces another package's bin command, history holds only real builds, and the Webpack plugin works on webpack 5.105.
 
 ### Fixes
 
