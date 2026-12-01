@@ -90,11 +90,13 @@ Flags:
 | `-r, --recursive` | Publish all packages in the workspace |
 | `--no-check` | Skip pre-flight validation checks |
 
-Included files:
+Included files: exactly what `npm pack` would publish, because npm's own `npm-packlist` resolves them.
 
-- Files listed in the `files` field of `package.json`
-- Always: `package.json`, `README`, `LICENSE`/`LICENCE`, `CHANGELOG`
-- `.npmignore` exclusions apply
+- Files matching the `files` field of `package.json`, including its negated entries such as `"!dist/*.map"`
+- Always: `package.json`, the root `readme`, `license`, `licence` and `copying` variants, and the `main`, `browser` and `bin` targets
+- Never: `.npmrc` at any depth, `node_modules` and lockfiles at the root, `.npmignore` itself, `.git`, `npm-debug.log`, `*.orig`, `.DS_Store` and the rest of npm's exclusions
+- `.npmignore` exclusions apply, with `.gitignore` as the fallback when there is no `.npmignore`, at every depth and inside a directory named by `files`
+- Symlinks and Windows junctions are not followed, so nothing outside the package directory is published
 - Resolvable `workspace:*` and `catalog:` protocol versions get rewritten to real versions in the store copy (source is untouched)
 - When `publishConfig.directory` is set, files are read from that subdirectory
 

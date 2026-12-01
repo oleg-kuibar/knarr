@@ -25,3 +25,11 @@ blockExoticSubdeps: true
 # Respect "engines" of every installed package.
 engineStrict: true
 
+# ignore-walk asks for minimatch ^10, every version of which carries
+# https://github.com/advisories/GHSA-g3hv-75wg-m249, and the globs it matches
+# come from another project's package.json and .npmignore. 11 is the patched
+# line; the differential cases in src/utils/__tests__/pack-list.test.ts fail if
+# the swap changes the file list.
+overrides:
+  ignore-walk>minimatch: ^11.0.1
+
