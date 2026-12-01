@@ -256,7 +256,7 @@ On startup, `knarr dev`:
 4. Starts watching for file changes
 5. On each change: coalesce → build → publish → push to all consumers
 
-Each watch cycle prints a compact start line and the shared push summary. Build and push failures do not stop the watcher; Knarr reports the failure, shows when the last successful push completed, and retries on your next save. Stopping the watcher stops the build it started, including on Windows, where the build runs under `cmd.exe`.
+Each watch cycle prints a compact start line and the shared push summary. Build and push failures do not stop the watcher; Knarr reports the failure, shows when the last successful push completed, and retries on your next save. On Windows, stopping the watcher stops the build it started, including what it runs under `cmd.exe`. On Linux and macOS it stops the shell that runs the build, and a build the shell forked can keep running until it finishes.
 
 This is the ideal workflow for library authors:
 
