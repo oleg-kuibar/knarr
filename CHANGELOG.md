@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- A mistyped flag no longer runs the command as if you had not typed it. `knarr publish --dryrun` published for real, because citty's parser drops flags it does not know. Knarr now checks every flag against the command's own flags plus the global ones before the command starts, exits 1, and names the closest flag it knows. `--no-<flag>` negation, short aliases, `--flag=value`, and everything after `--` keep working, and `--verbose`, `--dry-run`, `--json`, `--version` and `--help` are accepted on every command (#84).
+- A usage error under `--json` keeps stdout machine-readable. The banner and citty's usage text went to stdout, so an unknown flag, an unknown command or a bare `knarr --json` broke whatever was parsing the pipe, and `knarr --version --json` printed the whole help text. Usage errors now report on stderr only, `--version --json` prints `{ version }`, and `--help --json` prints `{ usage }` (#84).
+- `knarr init --role librry` exits 1 instead of silently setting up the project as a consumer. `--role` now accepts only `consumer` and `library` (#84).
+- An unusable package name in `.knarr/state.json` no longer takes `status`, `list`, `doctor`, `explain` and `restore` down with it. A link named `__proto__`, `React` or `../escape`, or one whose version is not a version, threw out of Knarr's path validation with a stack trace. Those links are now dropped when the file is read, with a warning naming each one, and the next write removes them for good (#84).
+- A command given an unusable package name, such as `knarr explain React`, reports the problem instead of dumping the exception. Every command's unexpected errors now print one message, with the matching suggestion where there is one, and the stack only under `--verbose` (#84).
+- On Windows, linking from a path that differs only in case no longer registers the project twice in `~/.knarr/consumers.json`, which made `knarr push` copy into the same consumer twice and left a stale registration behind on `knarr remove`. Consumer paths are compared the way the filesystem compares them (#84).
+- `knarr update --dry-run` says what it would do. It reported packages as updated and printed no preview, although it wrote nothing (#84).
+
 ## 1.0.0-canary.3
 
 Fourth 1.0 release candidate, published under the `canary` dist-tag. Knarr now publishes exactly the files `npm pack` would, `knarr remove` restores the package your package manager last installed, injecting keeps a package's nested `node_modules/`, linking never replaces another package's bin command, history holds only real builds, and the Webpack plugin works on webpack 5.105.
