@@ -392,9 +392,10 @@ describe("knarr doctor", () => {
     await mkdir(join(sb.consumer, ".gitignore"));
 
     const { json, find } = await doctor(["--fix"]);
-    expect(find(".gitignore")).toMatchObject({ status: "warn", fixable: false, fixed: false });
+    expect(find(".gitignore")).toMatchObject({ status: "fail", fixable: false, fixed: false });
     expect(find(".gitignore").unfixableReason).toBeTruthy();
     expect(json.fixedCount).toBeGreaterThan(0);
+    expect(json.failureCount).toBe(1);
   });
 
   it("prints results, fixes, and a summary for humans", async () => {

@@ -84,7 +84,7 @@ export async function runDoctorDiagnostics(
 
   async function addCheck(
     check: CheckInput,
-    fix?: () => Promise<string | null>
+    fix?: () => Promise<string | null | { declined: string }>
   ): Promise<void> {
     const unfixableReason = check.unfixableReason ?? null;
     const result: CheckResult = {
@@ -99,12 +99,16 @@ export async function runDoctorDiagnostics(
 
     if (shouldFix && result.fixable && fix) {
       try {
-        const fixMessage = await fix();
-        if (fixMessage) {
+        const outcome = await fix();
+        if (typeof outcome === "string") {
           result.fixed = !dryRun;
-          result.fixes.push(`${repairPrefix}${fixMessage}`);
+          result.fixes.push(`${repairPrefix}${outcome}`);
+        } else if (outcome !== null) {
+          result.fixable = false;
+          result.unfixableReason = outcome.declined;
         }
       } catch (err) {
+        result.status = "fail";
         result.fixable = false;
         result.unfixableReason = err instanceof Error ? err.message : String(err);
       }
@@ -407,7 +411,7 @@ export async function runDoctorDiagnostics(
         },
         async () => {
           const result = await addKnarrVitePlugin(viteConfigFile);
-          if (result.error) throw new Error(result.error);
+          if (result.error) return { declined: result.error };
           return result.modified
             ? `add Knarr Vite plugin to ${basename(viteConfigFile)}`
             : null;
@@ -445,7 +449,7 @@ export async function runDoctorDiagnostics(
         },
         async () => {
           const result = await addToTranspilePackages(nextConfigFile, name);
-          if (result.error) throw new Error(result.error);
+          if (result.error) return { declined: result.error };
           if (!result.modified) return null;
           await recordConfigEdit(consumerPath, name, "transpilePackages").catch((err: unknown) => {
             consola.warn(
