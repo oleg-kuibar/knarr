@@ -98,7 +98,7 @@ export function booleanFlag(rawArgs: string[], name: string, alias?: string): bo
     if (!token.startsWith("-")) continue;
     const [flag = token, inlineValue] = token.split("=");
     const flagName = flag.replace(/^--?/, "");
-    if (names.has(flagName)) value = inlineValue === undefined || inlineValue !== "false";
+    if (names.has(flagName)) value = inlineValue !== "false";
     else if (flagName.startsWith("no-") && names.has(flagName.slice(3))) value = false;
   }
   return value;
