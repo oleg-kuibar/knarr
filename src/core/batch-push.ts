@@ -32,26 +32,31 @@ export interface PushAllOutput {
  * Push all workspace packages in topological (dependency-first) order.
  * Each package is published and injected sequentially to ensure
  * dependencies are available before dependents.
+ *
+ * Resolves with the same aggregate that `knarr push --all --json` prints.
+ * Throws a `CycleError` for a dependency cycle, and an `Error` after the run
+ * when any package failed to push.
  */
 export async function doPushAll(
   startDir: string,
   options: PushAllOptions = {}
-): Promise<void> {
+): Promise<PushAllOutput> {
   const timer = new Timer();
 
   const discovered = await buildWorkspaceGraph(startDir);
   const graph = filterPublishableWorkspaceGraph(discovered);
   if (graph.packages.length === 0) {
     consola.warn("No publishable workspace packages found");
-    output({
+    const empty: PushAllOutput = {
       packageCount: 0,
       pushed: 0,
       failedPackages: [],
       skippedPackages: [],
       elapsed: timer.elapsedMs(),
       summaries: [],
-    } satisfies PushAllOutput);
-    return;
+    };
+    output(empty);
+    return empty;
   }
   const privateCount = discovered.packages.length - graph.packages.length;
   if (privateCount > 0) {
@@ -115,16 +120,15 @@ export async function doPushAll(
     }
   }
 
-  if (!streamEachPush) {
-    output({
-      packageCount: ordered.length,
-      pushed: success,
-      failedPackages: failed,
-      skippedPackages: skipped,
-      elapsed: timer.elapsedMs(),
-      summaries,
-    } satisfies PushAllOutput);
-  }
+  const result: PushAllOutput = {
+    packageCount: ordered.length,
+    pushed: success,
+    failedPackages: failed,
+    skippedPackages: skipped,
+    elapsed: timer.elapsedMs(),
+    summaries,
+  };
+  if (!streamEachPush) output(result);
 
   const details = [
     failed.length > 0 ? `${failed.length} failed` : null,
@@ -139,9 +143,10 @@ export async function doPushAll(
   }
   if (skipped.length > 0) {
     consola.warn(summaryMessage);
-    return;
+    return result;
   }
   consola.success(summaryMessage);
+  return result;
 }
 
 function markTransitiveDependentsBlocked(

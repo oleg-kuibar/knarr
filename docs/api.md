@@ -406,17 +406,26 @@ Push all workspace packages in topological (dependency-first) order. Discovers w
 async function doPushAll(
   startDir: string,
   options?: PushAllOptions
-): Promise<void>
+): Promise<PushAllOutput>
 
 interface PushAllOptions extends PushOptions {
   skipPackages?: Iterable<string>;  // workspace package names to leave out
 }
+
+interface PushAllOutput {
+  packageCount: number;        // publishable packages in the workspace
+  pushed: number;              // packages that pushed to every consumer
+  failedPackages: string[];
+  skippedPackages: string[];   // left out by skipPackages or a failed dependency
+  elapsed: number;             // milliseconds
+  summaries: PushSummary[];    // one per package that reached doPush
+}
 ```
 
-It throws a `CycleError` when workspace dependencies form a cycle, and an `Error` ("Failed to push N workspace package(s)") after the run when any package failed to push. Packages that pushed are left updated.
+It resolves with the same aggregate that `knarr push --all --json` prints. It throws a `CycleError` when workspace dependencies form a cycle, and an `Error` ("Failed to push N workspace package(s)") after the run when any package failed to push. Packages that pushed are left updated.
 
 ```typescript
-await doPushAll("/path/to/monorepo");
+const { pushed, skippedPackages } = await doPushAll("/path/to/monorepo");
 ```
 
 ## Build History

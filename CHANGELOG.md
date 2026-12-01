@@ -29,6 +29,7 @@ After 1.0 the `--json` output of every command is a stability contract (`docs/ad
 
 ### Changes
 
+- `doPushAll()` resolves with a `PushAllOutput`, the aggregate that `knarr push --all --json` prints, instead of `void`. API callers get each package's `PushSummary` without parsing stdout. It still throws when a package fails. `PushAllOutput` is exported from `knarr`.
 - `PublishOptions.preflight` and `PushOptions.preflight` take `"report"` or `"enforce"`. Omitted, no checks run, so existing callers are unaffected. `"enforce"` throws the new `PreflightError`.
 - `PreflightIssue.code` is now the `PreflightCode` union instead of `string`. New exports: `PREFLIGHT_CODES`, `PreflightError`, `PreflightCode`, `PreflightMode`.
 - `knarr migrate` publishes and links the `--from` source before it removes `.yalc/`, `yalc.lock` and the `file:.yalc/` dependencies, and it takes `--no-check`. A refused publish used to land after the cleanup, which left the project on neither yalc nor Knarr with nothing to retry from, and the command had no way to skip the checks. For a package that `package.json` no longer declares afterwards, migrate drops the backup it took of the yalc copy, which pointed into the `.yalc/` it deletes, and says that the next install can prune the link. A registry install that is still declared keeps its backup, so `knarr remove` restores it.

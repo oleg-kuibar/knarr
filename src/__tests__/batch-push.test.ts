@@ -95,8 +95,16 @@ describe("doPushAll", () => {
   it("skips requested packages and their dependents without failing", async () => {
     root = await workspaceRecordingPublishOrder(chain);
 
-    await doPushAll(root, { runScripts: false, skipPackages: ["m-mid"] });
+    const result = await doPushAll(root, { runScripts: false, skipPackages: ["m-mid"] });
 
+    expect(result).toMatchObject({
+      packageCount: 4,
+      pushed: 2,
+      failedPackages: [],
+      skippedPackages: expect.arrayContaining(["m-mid", "a-app"]) as unknown,
+    });
+    expect(result.skippedPackages).toHaveLength(2);
+    expect(result.summaries.map((s) => s.name).sort()).toEqual(["solo", "z-core"]);
     expect((await publishOrder(root)).sort()).toEqual(["solo", "z-core"]);
     expect(await inStore("a-app")).toBe(false);
     expect(vi.mocked(consola.warn).mock.calls.map((c) => String(c[0]))).toContainEqual(
@@ -116,8 +124,9 @@ describe("doPushAll", () => {
   it("does nothing when no package is publishable", async () => {
     root = await workspaceRecordingPublishOrder([{ name: "internal", private: true }]);
 
-    await doPushAll(root, { runScripts: false });
+    const result = await doPushAll(root, { runScripts: false });
 
+    expect(result).toMatchObject({ packageCount: 0, pushed: 0, summaries: [] });
     expect(await publishOrder(root)).toEqual([]);
     expect(consola.warn).toHaveBeenCalledWith("No publishable workspace packages found");
   });
