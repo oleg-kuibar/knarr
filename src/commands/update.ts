@@ -8,6 +8,7 @@ import { inject, refreshBackupFromInstall } from "../core/injector.js";
 import { Timer } from "../utils/timer.js";
 import { suppressHumanOutput, output } from "../utils/output.js";
 import { errorWithSuggestion } from "../utils/errors.js";
+import { UserError } from "../utils/user-error.js";
 import { isDryRun, verbose } from "../utils/logger.js";
 import { printDryRunReport } from "../utils/dry-run.js";
 import { warnVersionMismatch } from "../utils/validators.js";
@@ -52,8 +53,7 @@ export default defineCommand({
     );
     const currentPackageManager = projectPackageManager.resolve();
     if (!currentPackageManager.nodeModulesCompatible) {
-      consola.error(currentPackageManager.incompatibilityReason);
-      process.exit(1);
+      throw new UserError(currentPackageManager.incompatibilityReason);
     }
     const links = Object.entries(read.state.links);
     const toUpdate = args.package

@@ -1,6 +1,7 @@
 import { consola } from "./console.js";
 import { pc } from "./colors.js";
-import { verbose } from "./logger.js";
+import { isVerbose } from "./logger.js";
+import { UserError } from "./user-error.js";
 
 interface Suggestion {
   pattern: RegExp;
@@ -93,14 +94,14 @@ const SUGGESTIONS: Suggestion[] = [
   },
 ];
 
-/**
- * End a command on an error: print its message and a suggestion, keep the
- * stack trace for --verbose, and exit 1.
- */
-export function exitWithError(err: unknown): never {
+export function reportCommandError(err: unknown): void {
+  const userError = err instanceof UserError;
+  if (!userError && isVerbose() && err instanceof Error && err.stack) consola.debug(err.stack);
   errorWithSuggestion(err instanceof Error ? err.message : String(err));
-  if (err instanceof Error && err.stack) verbose(err.stack);
-  process.exit(1);
+  if (userError) {
+    for (const suggestion of err.suggestions) consola.warn(`Suggestion: ${suggestion}`);
+  }
+  process.exitCode = 1;
 }
 
 /**

@@ -1,4 +1,5 @@
 import { pc } from "./colors.js";
+import { UserError } from "./user-error.js";
 import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
 
@@ -86,15 +87,14 @@ function answerNonInteractive(message: string, options: PromptOptions): boolean 
   if (options.type === "text") {
     return options.default ?? "";
   }
-  console.error(`${pc.red("x")} Cannot ask "${message}": no interactive terminal (stdin is not a TTY).`);
-  console.error(
-    `${pc.cyan("i")} ${pc.dim("Suggestion:")} ${
+  throw new UserError(
+    `Cannot ask "${message}": no interactive terminal (stdin is not a TTY).`,
+    [
       options.type === "confirm"
         ? "Re-run with --yes to confirm."
-        : options.nonInteractiveHint ?? "Pass the choice as a flag (see --help)."
-    }`,
+        : options.nonInteractiveHint ?? "Pass the choice as a flag (see --help).",
+    ],
   );
-  process.exit(1);
 }
 
 export const consola = {

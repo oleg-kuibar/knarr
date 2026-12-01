@@ -6,7 +6,7 @@ import { publish } from "../core/publisher.js";
 import { getConsumers } from "../core/tracker.js";
 import { Timer } from "../utils/timer.js";
 import { suppressHumanOutput, output } from "../utils/output.js";
-import { errorWithSuggestion, exitWithError } from "../utils/errors.js";
+import { UserError } from "../utils/user-error.js";
 import { isDryRun, verbose } from "../utils/logger.js";
 import { printDryRunReport } from "../utils/dry-run.js";
 import { objectField, readJsonObject, stringField } from "../utils/json.js";
@@ -74,10 +74,9 @@ export default defineCommand({
       const packages = await findWorkspacePackages(dir);
 
       if (packages.length === 0) {
-        errorWithSuggestion(
+        throw new UserError(
           "No workspace packages found. Make sure you're in a workspace root or subdirectory."
         );
-        process.exit(1);
       }
 
       let published = 0;
@@ -125,21 +124,17 @@ export default defineCommand({
       if (failed > 0) process.exitCode = 1;
     } else {
       verbose(`[publish] Publishing from ${dir}`);
-      try {
-        const result = await publish(dir, publishOpts);
-        output({ ...result, elapsed: timer.elapsedMs() });
-        if (!result.unchanged && !isDryRun()) {
-          // publish only updates the store; linked apps keep the old copy until a push.
-          const consumers = await getConsumers(result.name);
-          if (consumers.length > 0) {
-            consola.info(
-              `${consumers.length} linked project(s) still have the previous build. ` +
-                "Run `knarr push` to update them, or `knarr dev` to keep them in sync as you edit."
-            );
-          }
+      const result = await publish(dir, publishOpts);
+      output({ ...result, elapsed: timer.elapsedMs() });
+      if (!result.unchanged && !isDryRun()) {
+        // publish only updates the store; linked apps keep the old copy until a push.
+        const consumers = await getConsumers(result.name);
+        if (consumers.length > 0) {
+          consola.info(
+            `${consumers.length} linked project(s) still have the previous build. ` +
+              "Run `knarr push` to update them, or `knarr dev` to keep them in sync as you edit."
+          );
         }
-      } catch (err) {
-        exitWithError(err);
       }
     }
 

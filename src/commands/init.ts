@@ -17,6 +17,7 @@ import { suppressHumanOutput, output } from "../utils/output.js";
 import { isDryRun } from "../utils/logger.js";
 import { printDryRunReport } from "../utils/dry-run.js";
 import { setKnarrBuildCmdIfMissing } from "../utils/config.js";
+import { UserError } from "../utils/user-error.js";
 import { updateConsumerState } from "../core/tracker.js";
 import type { PackageManager } from "../types.js";
 import { knarrCommand } from "../utils/hints.js";
@@ -112,8 +113,7 @@ export default defineCommand({
       : await inspectProjectPackageManager(projectDir, { packageManager: pm });
     const resolvedPackageManager = projectPackageManager.resolve();
     if (role === "consumer" && !resolvedPackageManager.nodeModulesCompatible) {
-      consola.error(resolvedPackageManager.incompatibilityReason);
-      process.exit(1);
+      throw new UserError(resolvedPackageManager.incompatibilityReason);
     }
 
     // 3. Add .knarr/ to .gitignore
