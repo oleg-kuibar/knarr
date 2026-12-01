@@ -633,7 +633,7 @@ knarr status --json               # structured output for scripts
 knarr push --json --verbose 2>debug.log   # JSON to stdout, debug logs to stderr
 ```
 
-When `--json` is active, structured output goes to stdout and all human-readable messages from consola are suppressed. Verbose logs (when combined with `--json`) still go to stderr, so you can capture them separately.
+When `--json` is active, structured output goes to stdout and progress lines are dropped. Warnings, errors and their suggestions go to stderr, as do verbose logs when combined with `--json`, so you can capture them separately.
 
 Each command's JSON has one shape, listed under the command above. Every key is present on every run, including when there is nothing to do: counts are `0`, lists are `[]`, and values that don't apply are `null`. With `--dry-run`, the object also gets `dryRun: true` and `mutations`, the list of writes Knarr would have made.
 

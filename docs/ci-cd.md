@@ -110,7 +110,7 @@ npx knarr check packages/my-lib --json
 npx knarr publish packages/my-lib --dry-run --json
 ```
 
-`--json` suppresses human-oriented output and writes structured JSON to stdout.
+`--json` drops progress lines, writes structured JSON to stdout, and sends warnings and errors to stderr.
 `--verbose` still writes debug logs to stderr, so this keeps machine output
 parseable:
 
