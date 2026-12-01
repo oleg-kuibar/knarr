@@ -163,7 +163,9 @@ async function storePackedFiles(
   const packListPkg = publishDirHasPackageJson
     ? filePkg
     : { ...filePkg, files: undefined };
-  const files = await resolvePackFiles(publishDir, packListPkg);
+  const files = await resolvePackFiles(publishDir, packListPkg, {
+    workspaceIgnores: publishDir === packageDir,
+  });
   if (files.length === 0) {
     throw new Error("No publishable files found");
   }
