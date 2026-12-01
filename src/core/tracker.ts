@@ -71,7 +71,7 @@ export async function readConsumerState(
   try {
     content = await readFile(statePath, "utf-8");
   } catch (err) {
-    if (isNodeError(err) && err.code === "ENOENT") {
+    if (isNodeError(err) && (err.code === "ENOENT" || err.code === "ENOTDIR")) {
       return { state: emptyConsumerState(), reliable: true };
     }
     consola.warn(`Failed to read consumer state: ${err instanceof Error ? err.message : String(err)}`);
