@@ -130,6 +130,7 @@ describe("add: package argument", () => {
     const run = await add([], { packageArg: "test-lib" });
 
     expect(run.exitCode).toBe(1);
+    expect(run.stderr).toContain("Yarn PnP mode is not compatible with Knarr");
     expect(await exists(join(consumer, ".knarr"))).toBe(false);
   });
 });
@@ -601,6 +602,7 @@ describe("init", () => {
     const run = await runCli(initCommand, ["--yes", "--role", "consumer"], { cwd: consumer, flags: [] });
 
     expect(run.exitCode).toBe(1);
+    expect(run.stderr).toContain("Yarn PnP mode is not compatible with Knarr");
     expect(await exists(join(consumer, ".knarr"))).toBe(false);
   });
 });
