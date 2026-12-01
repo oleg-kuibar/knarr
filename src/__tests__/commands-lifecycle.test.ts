@@ -191,7 +191,7 @@ describe("rollback", () => {
     expect(run.json).toMatchObject({
       rolledBack: true,
       buildId: firstBuildId,
-      pushed: true,
+      pushSucceeded: true,
       pushError: null,
     });
     expect(await storeContent()).toContain("one");
@@ -223,7 +223,7 @@ describe("rollback", () => {
     const run = await runCli(rollbackCommand, [], { cwd: lib, flags: ["--json"], answers: [false] });
 
     expect(run.prompts[0]).toContain(`Restore build ${firstBuildId}`);
-    expect(run.json).toMatchObject({ rolledBack: false, buildId: firstBuildId, pushed: false });
+    expect(run.json).toMatchObject({ rolledBack: false, buildId: firstBuildId, pushSucceeded: false });
     expect(await storeContent()).toContain("two");
     expect(await linkedContent()).toContain("two");
   });
@@ -246,7 +246,7 @@ describe("rollback", () => {
     expect(run.json).toEqual({
       rolledBack: false,
       buildId: null,
-      pushed: false,
+      pushSucceeded: false,
       pushSummary: null,
       pushError: null,
     });

@@ -17,7 +17,7 @@ import { asPackageJson, readJsonObject } from "../utils/json.js";
 interface RollbackOutput {
   rolledBack: boolean;
   buildId: string | null;
-  pushed: boolean;
+  pushSucceeded: boolean;
   pushSummary: PushSummary | null;
   pushError: string | null;
 }
@@ -26,7 +26,7 @@ function outputRollback(result: Partial<RollbackOutput>): void {
   output({
     rolledBack: result.rolledBack ?? false,
     buildId: result.buildId ?? null,
-    pushed: result.pushed ?? false,
+    pushSucceeded: result.pushSucceeded ?? false,
     pushSummary: result.pushSummary ?? null,
     pushError: result.pushError ?? null,
   });
@@ -158,7 +158,7 @@ export default defineCommand({
     outputRollback({
       rolledBack: true,
       buildId: targetBuildId,
-      pushed: pushSummary ? pushSummary.failedConsumerCount === 0 : false,
+      pushSucceeded: pushSummary ? pushSummary.failedConsumerCount === 0 : false,
       pushSummary,
       pushError,
     });

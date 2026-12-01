@@ -106,7 +106,7 @@ export default defineCommand({
                 return "skipped" as const;
               }
               const result = await publish(pkgDir, publishOpts);
-              return result.skipped ? ("skipped" as const) : ("published" as const);
+              return result.unchanged ? ("skipped" as const) : ("published" as const);
             } catch (err) {
               consola.warn(
                 `Failed to publish ${pkgDir}: ${err instanceof Error ? err.message : String(err)}`
@@ -139,7 +139,7 @@ export default defineCommand({
       try {
         const result = await publish(dir, publishOpts);
         output({ ...result, elapsed: timer.elapsedMs() });
-        if (!result.skipped && !isDryRun()) {
+        if (!result.unchanged && !isDryRun()) {
           // publish only updates the store; linked apps keep the old copy until a push.
           const consumers = await getConsumers(result.name);
           if (consumers.length > 0) {

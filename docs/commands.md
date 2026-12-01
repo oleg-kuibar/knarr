@@ -112,7 +112,7 @@ Included files: exactly what `npm pack` would publish, because npm's own `npm-pa
 
 Lifecycle hooks run in this order: `preknarr` → `prepack` → [publish] → `postpack` → `postknarr`. The `prepack`/`postpack` hooks are skipped with `--no-scripts`. Default timeout is 30s (override with the `KNARR_HOOK_TIMEOUT` env var, in milliseconds).
 
-JSON output: `{ name, version, fileCount, skipped, contentHash, buildId, elapsed }`. With `--recursive`: `{ recursive: true, packageCount, published, skipped, failed, elapsed }`, where each value after `recursive` is a count. `skipped` counts packages that were up to date and private packages skipped without `--private` (those with `publishConfig.directory` go to the publisher, which checks the published manifest). A package that fails to publish makes the command exit 1 after printing the document.
+JSON output: `{ name, version, fileCount, unchanged, contentHash, buildId, elapsed }`. `unchanged` is `true` when the content hash matched the store, so nothing was written. With `--recursive`: `{ recursive: true, packageCount, published, skipped, failed, elapsed }`, where each value after `recursive` is a count. `skipped` counts packages that were up to date and private packages skipped without `--private` (those with `publishConfig.directory` go to the publisher, which checks the published manifest). A package that fails to publish makes the command exit 1 after printing the document.
 
 ---
 
@@ -559,7 +559,7 @@ Flags:
 
 After restoring, Knarr automatically pushes the restored build to all consumers. Use `knarr list --history` to see available builds.
 
-JSON output: `{ rolledBack, buildId, pushed, pushSummary, pushError }`. `pushSummary` is a push summary or `null`. The command exits 1 when there is no build history, the `--build-id` is not in history, the restore fails, or the push after it fails.
+JSON output: `{ rolledBack, buildId, pushSucceeded, pushSummary, pushError }`. `pushSucceeded` is `true` when the push after the restore reached every consumer. `pushSummary` is a push summary or `null`. The command exits 1 when there is no build history, the `--build-id` is not in history, the restore fails, or the push after it fails.
 
 ---
 

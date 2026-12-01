@@ -58,7 +58,11 @@ export function assertJsonKeyRule(document: unknown, label: string): void {
       expect(typeof value, `${where} ends in "Count", so it must hold a number`).toBe("number");
       continue;
     }
-    if (typeof value !== "number" || verbKeys.has(key) || unitKeys.has(key)) continue;
+    if (verbKeys.has(key)) {
+      expect(typeof value, `${where} is a verb key, so it must hold a count`).toBe("number");
+      continue;
+    }
+    if (typeof value !== "number" || unitKeys.has(key)) continue;
     expect.fail(
       `${where} holds a number, so it must be named "<noun>Count". ` +
         `Only the verb keys (${VERB_COUNT_KEYS.join(", ")}) and the unit keys ` +

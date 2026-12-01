@@ -51,7 +51,7 @@ describe("knarr publish", () => {
   it("publishes the package in the given directory to the store", async () => {
     const run = await runCli(publishCommand, [sb.lib], { cwd: sb.consumer });
     expect(run.exitCode).toBeUndefined();
-    expect(run.json).toMatchObject({ name: "test-lib", version: "1.0.0", skipped: false });
+    expect(run.json).toMatchObject({ name: "test-lib", version: "1.0.0", unchanged: false });
     expect(run.json.elapsed).toEqual(expect.any(Number));
     expect(await exists(join(storePackage("test-lib"), "dist", "index.js"))).toBe(true);
   });
@@ -59,7 +59,7 @@ describe("knarr publish", () => {
   it("publishes the current directory and skips unchanged content", async () => {
     await runCli(publishCommand, [], { cwd: sb.lib });
     const again = await runCli(publishCommand, [], { cwd: sb.lib });
-    expect(again.json).toMatchObject({ name: "test-lib", skipped: true });
+    expect(again.json).toMatchObject({ name: "test-lib", unchanged: true });
   });
 
   it("prints pre-flight warnings before publishing", async () => {
@@ -94,7 +94,7 @@ describe("knarr publish", () => {
 
     const allowed = await runCli(publishCommand, ["--private"], { cwd: sb.lib });
     expect(allowed.exitCode).toBeUndefined();
-    expect(allowed.json.skipped).toBe(false);
+    expect(allowed.json.unchanged).toBe(false);
     expect(await exists(storePackage("test-lib"))).toBe(true);
   });
 

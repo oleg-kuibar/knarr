@@ -65,7 +65,7 @@ describe("publish", () => {
 
     expect(result.name).toBe("test-lib");
     expect(result.version).toBe("1.0.0");
-    expect(result.skipped).toBe(false);
+    expect(result.unchanged).toBe(false);
     expect(result.fileCount).toBeGreaterThan(0);
 
     // Verify store structure
@@ -346,7 +346,7 @@ describe("publish", () => {
     const { publish } = await import("../core/publisher.js");
     await publish(testLib);
     const result = await publish(testLib);
-    expect(result.skipped).toBe(true);
+    expect(result.unchanged).toBe(true);
   });
 
   it("re-publishes when content changes", async () => {
@@ -354,7 +354,7 @@ describe("publish", () => {
     const first = await publish(testLib);
     await writeFile(join(testLib, "dist", "index.js"), 'module.exports = "updated";');
     const result = await publish(testLib);
-    expect(result.skipped).toBe(false);
+    expect(result.unchanged).toBe(false);
     expect(result.buildId).toMatch(/^[a-f0-9]{8}$/);
     expect(result.buildId).not.toBe(first.buildId);
   });
@@ -377,7 +377,7 @@ describe("publish", () => {
     );
 
     const result = await publish(testLib);
-    expect(result.skipped).toBe(false);
+    expect(result.unchanged).toBe(false);
 
     const storePkg = JSON.parse(
       await readFile(
@@ -410,7 +410,7 @@ describe("publish", () => {
     );
 
     const result = await publish(testLib);
-    expect(result.skipped).toBe(false);
+    expect(result.unchanged).toBe(false);
 
     // Files should come from dist/
     const storeIndex = join(
@@ -466,7 +466,7 @@ describe("publish", () => {
 
     const result = await publish(testLib);
 
-    expect(result.skipped).toBe(false);
+    expect(result.unchanged).toBe(false);
     expect(
       await exists(join(testKNARRHome, "store", "test-lib@1.0.0", "package", "index.js"))
     ).toBe(true);
@@ -989,11 +989,11 @@ describe("rollback", () => {
     expect(logs).toHaveLength(1);
     const result = JSON.parse(logs[0] ?? "null") as {
       rolledBack: boolean;
-      pushed: boolean;
+      pushSucceeded: boolean;
       pushSummary: { failedConsumerCount: number };
     };
     expect(result.rolledBack).toBe(true);
-    expect(result.pushed).toBe(false);
+    expect(result.pushSucceeded).toBe(false);
     expect(result.pushSummary.failedConsumerCount).toBe(1);
     expect(observedExitCode).toBe(1);
   });

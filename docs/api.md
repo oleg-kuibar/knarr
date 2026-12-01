@@ -27,7 +27,7 @@ Reads `package.json`, resolves publishable files, computes a content hash, and c
 
 ```typescript
 const result = await publish("/path/to/my-lib");
-if (!result.skipped) {
+if (!result.unchanged) {
   console.log(`Published ${result.name}@${result.version} [${result.buildId}]`);
 }
 ```
@@ -50,7 +50,7 @@ interface PublishResult {
   name: string;
   version: string;
   fileCount: number;
-  skipped: boolean;         // true if content was unchanged
+  unchanged: boolean;       // true when the content hash matched the store, so nothing was written
   contentHash: string;      // "sha256v2:..." aggregate hash
   buildId: string;          // 8-char hex identifier
 }

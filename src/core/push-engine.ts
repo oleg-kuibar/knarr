@@ -82,7 +82,7 @@ export async function doPush(
     force: options.force,
     historyLimit: options.historyLimit,
   });
-  if (result.skipped) {
+  if (result.unchanged) {
     const entry = await getStoreEntry(result.name, result.version);
     if (entry) {
       return pushStoreEntry(entry, {

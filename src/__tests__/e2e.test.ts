@@ -80,7 +80,7 @@ describe("publish with real example packages", () => {
 
     expect(result.name).toBe("@example/api-client");
     expect(result.version).toBe("1.0.0");
-    expect(result.skipped).toBe(false);
+    expect(result.unchanged).toBe(false);
     expect(result.fileCount).toBeGreaterThanOrEqual(2); // at least package.json + dist/index.js
     expect(result.buildId).toMatch(/^[a-f0-9]{8}$/);
 
@@ -98,14 +98,14 @@ describe("publish with real example packages", () => {
 
     expect(result.name).toBe("@example/ui-kit");
     expect(result.version).toBe("1.0.0");
-    expect(result.skipped).toBe(false);
+    expect(result.unchanged).toBe(false);
   });
 
   it("skips re-publish when content is unchanged", async () => {
     const { publish } = await import("../core/publisher.js");
     await publish(API_CLIENT_DIR);
     const second = await publish(API_CLIENT_DIR);
-    expect(second.skipped).toBe(true);
+    expect(second.unchanged).toBe(true);
     expect(second.contentHash).toMatch(/^sha256(v2)?:[a-f0-9]{64}$/);
   });
 
@@ -755,7 +755,7 @@ describe("workspace protocol rewriting on publish", () => {
       )
     );
 
-    expect(second.skipped).toBe(false);
+    expect(second.unchanged).toBe(false);
     expect(storePkg.dependencies["dep-a"]).toBe("^1.1.0");
 
     await rm(root, { recursive: true, force: true });
@@ -901,8 +901,8 @@ describe("full workflow: publish → add → push → restore → remove", () =>
     // ── Step 1: Publish both packages ──
     const apiResult = await publish(API_CLIENT_DIR);
     const uiResult = await publish(UI_KIT_DIR);
-    expect(apiResult.skipped).toBe(false);
-    expect(uiResult.skipped).toBe(false);
+    expect(apiResult.unchanged).toBe(false);
+    expect(uiResult.unchanged).toBe(false);
 
     const storeEntries = await listStoreEntries();
     expect(storeEntries).toHaveLength(2);
