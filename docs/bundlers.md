@@ -140,6 +140,16 @@ export default {
 }
 ```
 
+Options:
+
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `root` | `string` | `compiler.options.context`, else `process.cwd()` | The project directory that holds `.knarr/state.json` and `node_modules`. Set it when the webpack `context` is not the consumer project root, for example a config that builds from a subdirectory. |
+
+```js
+new KnarrWebpackPlugin({ root: __dirname })
+```
+
 The plugin:
 
 - Excludes linked package paths from webpack's `snapshot.managedPaths` so webpack doesn't cache them as "immutable node_modules"

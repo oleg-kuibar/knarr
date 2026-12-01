@@ -471,20 +471,24 @@ Checks performed:
 
 | Check | What it verifies |
 |---|---|
-| Store directory | Exists and reports entry count |
+| Store directory | The store exists and reports its entry count |
 | Global registry | `consumers.json` exists and reports registration count; fails when the file is corrupt or a newer Knarr wrote its format |
-| Consumer state | `.knarr/state.json` has linked packages |
-| Store entries | Each linked package has a matching store entry |
-| Content hash | Store and consumer hashes are in sync |
-| node_modules | Linked packages are present in `node_modules/` |
-| Package manager | Detected manager and supported linker mode |
-| Bundler | Detected from config files |
+| Stale registry entries | Every registration in `consumers.json` points at a project that still exists and still has the link |
+| Consumer state | `.knarr/` is a directory, `.knarr/state.json` is readable, and it has linked packages |
+| Store: *package* | One per linked package: the store has a matching entry and its content hash matches the link |
+| node_modules: *package* | One per linked package: the injection target resolves and holds that package at the linked version |
+| Package manager | The detected package manager |
+| Yarn linker | Yarn's `nodeLinker` mode is one Knarr supports (only on Yarn projects) |
+| Bundler | A bundler config was detected |
+| Vite integration | The Knarr Vite plugin is in the Vite config (only when a Vite config was detected) |
+| Next.js integration: *package* | One per linked package: it is in `transpilePackages` (only when a Next.js config was detected) |
 | .gitignore | `.knarr/` is listed |
 | Postinstall restore | `package.json` restores links after installs |
+| Node.js version | The running Node.js meets Knarr's minimum |
 
-Each check reports PASS, WARN, or FAIL with an actionable message. By default, `doctor` is read-only. With `--fix`, Knarr repairs safe setup issues such as stale consumer registrations, missing `.knarr/` ignores, missing restore hooks, missing state files, and supported bundler integration gaps. Corrupt state files are never rewritten automatically; Knarr prints the recovery commands instead. A `transpilePackages` entry `--fix` adds is recorded in `.knarr/state.json` like one from `knarr add`, so `knarr remove` takes it back. `doctor` exits with code 1 when any check fails and `--fix` did not repair it, so CI can gate on it.
+Each check reports PASS, WARN, or FAIL with an actionable message. By default, `doctor` is read-only. With `--fix`, Knarr repairs safe setup issues such as stale consumer registrations, missing `.knarr/` ignores, missing restore hooks, missing state files, and supported bundler integration gaps. Corrupt state files are never rewritten automatically; Knarr prints the recovery commands instead. `--fix` only sets up a directory that has a `package.json`, and it refuses to touch a project whose `package.json` is not valid JSON, so running it in the wrong directory leaves that directory alone. A `transpilePackages` entry `--fix` adds is recorded in `.knarr/state.json` like one from `knarr add`, so `knarr remove` takes it back. `doctor` exits with code 1 when any check fails and `--fix` did not repair it, so CI can gate on it.
 
-JSON output: `{ results: [{ name, status, message, fixable, fixed, fixes, unfixableReason }], failureCount, warningCount, fixedCount, plannedFixCount, dryRun }`. `unfixableReason` is `null` unless a check can't be repaired automatically.
+JSON output: `{ results: [{ name, status, message, fixable, fixed, fixes, unfixableReason }], failureCount, warningCount, fixedCount, plannedFixCount, dryRun }`. `failureCount` and `warningCount` count only the checks still unresolved after `--fix`, so a warning `--fix` repaired is reported in `fixedCount` and nowhere else. For every check that is not PASS, `fixable` is `true` exactly when `unfixableReason` is `null`; a PASS check is never fixable and never carries a reason. `name` and `message` are human-readable text, not stable identifiers: they carry package names, paths and counts, and their wording changes between releases. Match on `status`, `fixable` and `fixed` instead.
 
 ---
 

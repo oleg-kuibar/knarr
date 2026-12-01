@@ -606,6 +606,37 @@ interface PackageManagerDetection {
 }
 ```
 
+## Bundler plugins
+
+The plugins ship as their own entry points, not from `knarr`. See [docs/bundlers.md](./bundlers.md) for how to wire each one up.
+
+### `knarr/vite`
+
+```typescript
+import knarr, { type KnarrVitePluginOptions } from "knarr/vite";
+
+interface KnarrVitePluginOptions {
+  verbose?: boolean;  // log watcher setup details (default: false, or true when KNARR_VERBOSE=1)
+}
+
+function knarr(options?: KnarrVitePluginOptions): Plugin
+```
+
+### `knarr/webpack`
+
+```typescript
+import { KnarrWebpackPlugin, type KnarrWebpackPluginOptions } from "knarr/webpack";
+
+interface KnarrWebpackPluginOptions {
+  root?: string;  // project directory holding .knarr/state.json
+                  // (default: compiler.options.context, else process.cwd())
+}
+
+class KnarrWebpackPlugin {
+  constructor(options?: KnarrWebpackPluginOptions);
+}
+```
+
 ## Types
 
 All types from `src/types.ts` are re-exported:

@@ -34,7 +34,13 @@ import {
 import { suppressHumanOutput, output } from "../utils/output.js";
 import { isDryRun, isJsonOutput } from "../utils/logger.js";
 import { printDryRunReport } from "../utils/dry-run.js";
-import { objectField, readJsonObject, stringField, type JsonObject } from "../utils/json.js";
+import {
+  objectField,
+  parseJsonObject,
+  readJsonObject,
+  stringField,
+  type JsonObject,
+} from "../utils/json.js";
 
 export interface CheckResult {
   name: string;
@@ -55,8 +61,17 @@ export interface DoctorDiagnostics {
   dryRun: boolean;
 }
 
-type PartialCheckResult = Omit<CheckResult, "fixable" | "fixed" | "fixes" | "unfixableReason"> &
-  Partial<Pick<CheckResult, "fixable" | "fixed" | "fixes" | "unfixableReason">>;
+type CheckInput = Pick<CheckResult, "name" | "message"> &
+  (
+    | { status: "pass"; unfixableReason?: null }
+    | { status: "fail" | "warn"; unfixableReason: string | null }
+  );
+
+const MANUAL_STEP = {
+  publish: "doctor does not publish packages. Run 'knarr publish' in the package directory.",
+  inject: "doctor does not copy files into node_modules. Run 'knarr restore' or 'knarr update'.",
+  link: "doctor does not link packages. Run 'knarr add <path>' in this project.",
+} as const;
 
 export async function runDoctorDiagnostics(
   consumerPath: string,
@@ -68,22 +83,30 @@ export async function runDoctorDiagnostics(
   const repairPrefix = dryRun ? "Would " : "";
 
   async function addCheck(
-    check: PartialCheckResult,
+    check: CheckInput,
     fix?: () => Promise<string | null>
   ): Promise<void> {
+    const unfixableReason = check.unfixableReason ?? null;
     const result: CheckResult = {
-      fixable: false,
+      name: check.name,
+      status: check.status,
+      message: check.message,
+      fixable: check.status !== "pass" && unfixableReason === null,
       fixed: false,
       fixes: [],
-      unfixableReason: null,
-      ...check,
+      unfixableReason,
     };
 
     if (shouldFix && result.fixable && fix) {
-      const fixMessage = await fix();
-      if (fixMessage) {
-        result.fixed = !dryRun;
-        result.fixes.push(`${repairPrefix}${fixMessage}`);
+      try {
+        const fixMessage = await fix();
+        if (fixMessage) {
+          result.fixed = !dryRun;
+          result.fixes.push(`${repairPrefix}${fixMessage}`);
+        }
+      } catch (err) {
+        result.fixable = false;
+        result.unfixableReason = err instanceof Error ? err.message : String(err);
       }
     }
 
@@ -96,9 +119,19 @@ export async function runDoctorDiagnostics(
   const resolvedPackageManager = projectPackageManager.resolve();
   const pm = resolvedPackageManager.packageManager;
   const isPnpProject = !resolvedPackageManager.nodeModulesCompatible;
-  const canFixConsumerSetup = !isPnpProject;
   const pnpFixBlockedReason =
     "Yarn PnP has no node_modules tree for Knarr to manage. Set `nodeLinker: node-modules` or `nodeLinker: pnpm`, run `yarn install`, then re-run `knarr doctor --fix`.";
+
+  const pkgPath = join(consumerPath, "package.json");
+  const consumerPkg = await readConsumerPackageJson(pkgPath);
+  const unparseablePkgReason = `${pkgPath} is not valid JSON, so Knarr will not edit this project. Fix the syntax, then re-run 'knarr doctor --fix'.`;
+  const consumerSetupBlockedReason = isPnpProject
+    ? pnpFixBlockedReason
+    : consumerPkg.kind === "missing"
+      ? `There is no package.json in ${consumerPath}, so it is not a project Knarr can set up. Run 'knarr doctor --fix' from your project root.`
+      : consumerPkg.kind === "unparseable"
+        ? unparseablePkgReason
+        : null;
 
   const storePath = getStorePath();
   if (await exists(storePath)) {
@@ -113,6 +146,7 @@ export async function runDoctorDiagnostics(
       name: "Store directory",
       status: "warn",
       message: `Store not found at ${storePath}. Run 'knarr publish' to create it.`,
+      unfixableReason: MANUAL_STEP.publish,
     });
   }
 
@@ -137,6 +171,7 @@ export async function runDoctorDiagnostics(
       name: "Global registry",
       status: "warn",
       message: "No consumers registered yet. Use 'knarr add' to link packages.",
+      unfixableReason: MANUAL_STEP.link,
     });
   }
 
@@ -152,7 +187,7 @@ export async function runDoctorDiagnostics(
           (staleRegistry.unreadableConsumers > 0
             ? `; ${staleRegistry.unreadableConsumers} unreadable state file(s) skipped`
             : ""),
-        fixable: true,
+        unfixableReason: null,
       },
       async () => {
         const cleaned = await cleanStaleConsumers({ removeMissingLinks: true });
@@ -168,10 +203,10 @@ export async function runDoctorDiagnostics(
   let { state, reliable } = await readConsumerState(consumerPath);
   const knarrDirBlockedReason =
     knarrDirKind === "file" ? `Move or delete ${knarrDir}, then run 'knarr init'.` : undefined;
-  const restoreHookBlockedReason = isPnpProject ? pnpFixBlockedReason : knarrDirBlockedReason;
-  const restoreHookFix = restoreHookBlockedReason
-    ? { fixable: false, unfixableReason: restoreHookBlockedReason }
-    : { fixable: true, unfixableReason: null };
+  const restoreHookFix = {
+    unfixableReason: (isPnpProject ? pnpFixBlockedReason : knarrDirBlockedReason) ?? null,
+  };
+  let stateCreatedByFix = false;
 
   if (knarrDirBlockedReason) {
     await addCheck({
@@ -182,26 +217,24 @@ export async function runDoctorDiagnostics(
     });
     reliable = false;
   } else if (!stateExists) {
-    const check: CheckResult = {
-      name: "Consumer state",
-      status: "warn",
-      message: "No .knarr/state.json found.",
-      fixable: canFixConsumerSetup,
-      fixed: false,
-      fixes: [],
-      unfixableReason: canFixConsumerSetup ? null : pnpFixBlockedReason,
-    };
-    if (shouldFix && check.fixable) {
-      await updateConsumerState(consumerPath, (state) => {
-        state.packageManager = pm;
-        state.role = "consumer";
-      });
-      check.fixed = !dryRun;
-      check.fixes.push(`${repairPrefix}create .knarr/state.json`);
-      stateExists = await exists(statePath);
-      ({ state, reliable } = await readConsumerState(consumerPath));
-    }
-    results.push(check);
+    await addCheck(
+      {
+        name: "Consumer state",
+        status: "warn",
+        message: "No .knarr/state.json found.",
+        unfixableReason: consumerSetupBlockedReason,
+      },
+      async () => {
+        await updateConsumerState(consumerPath, (draft) => {
+          draft.packageManager = pm;
+          draft.role = "consumer";
+        });
+        stateCreatedByFix = true;
+        stateExists = await exists(statePath);
+        ({ state, reliable } = await readConsumerState(consumerPath));
+        return "create .knarr/state.json";
+      }
+    );
   } else if (!reliable) {
     await addCheck({
       name: "Consumer state",
@@ -213,7 +246,7 @@ export async function runDoctorDiagnostics(
   }
 
   const links = reliable ? Object.entries(state.links) : [];
-  if (reliable && stateExists) {
+  if (reliable && stateExists && !stateCreatedByFix) {
     if (links.length > 0) {
       await addCheck({
         name: "Consumer state",
@@ -225,6 +258,7 @@ export async function runDoctorDiagnostics(
         name: "Consumer state",
         status: "warn",
         message: "No packages linked. Use 'knarr add' to link a package.",
+        unfixableReason: MANUAL_STEP.link,
       });
     }
   }
@@ -236,12 +270,14 @@ export async function runDoctorDiagnostics(
         name: `Store: ${name}`,
         status: "fail",
         message: `Store entry missing for ${name}@${link.version}. Re-publish it.`,
+        unfixableReason: MANUAL_STEP.publish,
       });
     } else if (entry.meta.contentHash !== link.contentHash) {
       await addCheck({
         name: `Store: ${name}`,
         status: "warn",
         message: `Store has newer content. Run 'knarr update' to sync.`,
+        unfixableReason: MANUAL_STEP.inject,
       });
     } else {
       await addCheck({
@@ -265,6 +301,8 @@ export async function runDoctorDiagnostics(
         name: `node_modules: ${name}`,
         status: "fail",
         message: `Cannot resolve package target. ${err instanceof Error ? err.message : String(err)}`,
+        unfixableReason:
+          "Knarr will not guess a target directory it could not resolve. Run your package manager's install, then re-run doctor.",
       });
       continue;
     }
@@ -274,6 +312,7 @@ export async function runDoctorDiagnostics(
         name: `node_modules: ${name}`,
         status: "fail",
         message: `Missing from node_modules. Run 'knarr restore'.`,
+        unfixableReason: MANUAL_STEP.inject,
       });
     } else {
       try {
@@ -285,12 +324,14 @@ export async function runDoctorDiagnostics(
             name: `node_modules: ${name}`,
             status: "fail",
             message: `node_modules target contains package "${nmName}". Run your package manager install, then 'knarr restore'.`,
+            unfixableReason: `Another package owns that directory, and Knarr will not overwrite "${nmName}".`,
           });
         } else if (nmVersion && nmVersion !== link.version) {
           await addCheck({
             name: `node_modules: ${name}`,
             status: "warn",
             message: `node_modules has v${nmVersion} but Knarr linked v${link.version}. Run 'knarr restore'.`,
+            unfixableReason: MANUAL_STEP.inject,
           });
         } else {
           await addCheck({
@@ -315,11 +356,18 @@ export async function runDoctorDiagnostics(
     message: pm,
   });
 
-  if (resolvedPackageManager.yarnLinkerDiagnostic) {
-    await addCheck({
-      name: "Yarn linker",
-      ...resolvedPackageManager.yarnLinkerDiagnostic,
-    });
+  const yarnLinker = resolvedPackageManager.yarnLinkerDiagnostic;
+  if (yarnLinker) {
+    await addCheck(
+      yarnLinker.status === "pass"
+        ? { name: "Yarn linker", status: "pass", message: yarnLinker.message }
+        : {
+            name: "Yarn linker",
+            status: yarnLinker.status,
+            message: yarnLinker.message,
+            unfixableReason: "doctor does not edit .yarnrc.yml.",
+          }
+    );
   }
 
   const bundler = await detectBundler(consumerPath);
@@ -334,38 +382,37 @@ export async function runDoctorDiagnostics(
       name: "Bundler",
       status: "warn",
       message: "No bundler config detected",
+      unfixableReason: "doctor does not add a bundler to your project.",
     });
   }
 
-  if (bundler.type === "vite" && bundler.configFile) {
+  const viteConfigFile = bundler.type === "vite" ? bundler.configFile : undefined;
+  if (viteConfigFile) {
     const { addKnarrVitePlugin, hasKnarrVitePlugin } = await import("../utils/vite-config.js");
-    const vite = await hasKnarrVitePlugin(bundler.configFile);
+    const vite = await hasKnarrVitePlugin(viteConfigFile);
     if (vite.error) {
       await addCheck({
         name: "Vite integration",
         status: "warn",
         message: vite.error,
+        unfixableReason: `Knarr cannot read ${basename(viteConfigFile)}, so it will not rewrite it.`,
       });
     } else if (!vite.configured) {
-      const check: CheckResult = {
-        name: "Vite integration",
-        status: "warn",
-        message: "Knarr Vite plugin is missing.",
-        fixable: canFixConsumerSetup,
-        fixed: false,
-        fixes: [],
-        unfixableReason: canFixConsumerSetup ? null : pnpFixBlockedReason,
-      };
-      if (shouldFix && check.fixable) {
-        const result = await addKnarrVitePlugin(bundler.configFile);
-        if (result.modified) {
-          check.fixed = !dryRun;
-          check.fixes.push(`${repairPrefix}add Knarr Vite plugin to ${basename(bundler.configFile)}`);
-        } else if (result.error) {
-          check.unfixableReason = result.error;
+      await addCheck(
+        {
+          name: "Vite integration",
+          status: "warn",
+          message: "Knarr Vite plugin is missing.",
+          unfixableReason: consumerSetupBlockedReason,
+        },
+        async () => {
+          const result = await addKnarrVitePlugin(viteConfigFile);
+          if (result.error) throw new Error(result.error);
+          return result.modified
+            ? `add Knarr Vite plugin to ${basename(viteConfigFile)}`
+            : null;
         }
-      }
-      results.push(check);
+      );
     } else {
       await addCheck({
         name: "Vite integration",
@@ -375,10 +422,11 @@ export async function runDoctorDiagnostics(
     }
   }
 
-  if (bundler.type === "next" && bundler.configFile) {
+  const nextConfigFile = bundler.type === "next" ? bundler.configFile : undefined;
+  if (nextConfigFile) {
     const { addToTranspilePackages, hasTranspilePackage } = await import("../utils/nextjs-config.js");
     for (const [name] of links) {
-      const transpile = await hasTranspilePackage(bundler.configFile, name);
+      const transpile = await hasTranspilePackage(nextConfigFile, name);
       if (transpile.configured) {
         await addCheck({
           name: `Next.js integration: ${name}`,
@@ -388,30 +436,25 @@ export async function runDoctorDiagnostics(
         continue;
       }
 
-      const check: CheckResult = {
-        name: `Next.js integration: ${name}`,
-        status: "warn",
-        message: `${name} is missing from transpilePackages.`,
-        fixable: !transpile.error && canFixConsumerSetup,
-        fixed: false,
-        fixes: [],
-        unfixableReason: transpile.error ?? (canFixConsumerSetup ? null : pnpFixBlockedReason),
-      };
-      if (shouldFix && check.fixable) {
-        const result = await addToTranspilePackages(bundler.configFile, name);
-        if (result.modified) {
+      await addCheck(
+        {
+          name: `Next.js integration: ${name}`,
+          status: "warn",
+          message: `${name} is missing from transpilePackages.`,
+          unfixableReason: transpile.error ?? consumerSetupBlockedReason,
+        },
+        async () => {
+          const result = await addToTranspilePackages(nextConfigFile, name);
+          if (result.error) throw new Error(result.error);
+          if (!result.modified) return null;
           await recordConfigEdit(consumerPath, name, "transpilePackages").catch((err: unknown) => {
             consola.warn(
               `Added ${name} to transpilePackages but could not record it in .knarr/state.json, so 'knarr remove' will leave it: ${err instanceof Error ? err.message : String(err)}`
             );
           });
-          check.fixed = !dryRun;
-          check.fixes.push(`${repairPrefix}add ${name} to transpilePackages in ${basename(bundler.configFile)}`);
-        } else if (result.error) {
-          check.unfixableReason = result.error;
+          return `add ${name} to transpilePackages in ${basename(nextConfigFile)}`;
         }
-      }
-      results.push(check);
+      );
     }
   }
 
@@ -429,8 +472,7 @@ export async function runDoctorDiagnostics(
         name: ".gitignore",
         status: "warn",
         message: ".knarr/ not in .gitignore.",
-        fixable: canFixConsumerSetup,
-        unfixableReason: canFixConsumerSetup ? null : pnpFixBlockedReason,
+        unfixableReason: consumerSetupBlockedReason,
       },
       async () => {
         const changed = await ensureGitignore(gitignorePath);
@@ -439,10 +481,23 @@ export async function runDoctorDiagnostics(
     );
   }
 
-  const pkgPath = join(consumerPath, "package.json");
-  if (await exists(pkgPath)) {
-    const pkg = await readJsonFile(pkgPath);
-    const postinstall = pkg ? objectField(pkg, "scripts")?.["postinstall"] : undefined;
+  if (consumerPkg.kind === "missing") {
+    await addCheck({
+      name: "Postinstall restore",
+      status: "warn",
+      message: "No package.json found.",
+      unfixableReason: `There is no package.json in ${consumerPath} to add a postinstall hook to.`,
+    });
+  } else if (consumerPkg.kind === "unparseable") {
+    await addCheck({
+      name: "Postinstall restore",
+      status: "fail",
+      message: `${pkgPath} is not valid JSON.`,
+      unfixableReason: unparseablePkgReason,
+    });
+  } else {
+    const pkg = consumerPkg.pkg;
+    const postinstall = objectField(pkg, "scripts")?.["postinstall"];
     if (typeof postinstall === "string" && usesLocalRestoreScript(postinstall)) {
       if (await exists(join(consumerPath, ".knarr", RESTORE_SCRIPT_NAME))) {
         await addCheck({
@@ -516,12 +571,6 @@ export async function runDoctorDiagnostics(
         }
       );
     }
-  } else {
-    await addCheck({
-      name: "Postinstall restore",
-      status: "warn",
-      message: "No package.json found.",
-    });
   }
 
   // Keep in sync with package.json#engines.node.
@@ -537,11 +586,13 @@ export async function runDoctorDiagnostics(
       name: "Node.js version",
       status: "fail",
       message: `v${process.versions.node}; Knarr requires Node.js >= 22.22`,
+      unfixableReason: "doctor cannot upgrade Node.js. Install Node.js >= 22.22.",
     });
   }
 
-  const failCount = results.filter((r) => r.status === "fail").length;
-  const warnCount = results.filter((r) => r.status === "warn").length;
+  const unresolved = results.filter((r) => !r.fixed);
+  const failCount = unresolved.filter((r) => r.status === "fail").length;
+  const warnCount = unresolved.filter((r) => r.status === "warn").length;
   const fixedCount = results.filter((r) => r.fixed).length;
   const plannedFixCount = dryRun
     ? results.reduce((sum, r) => sum + r.fixes.length, 0)
@@ -686,9 +737,28 @@ async function pathKind(path: string): Promise<"missing" | "file" | "dir"> {
   }
 }
 
+type ConsumerPackageJson =
+  | { kind: "missing" }
+  | { kind: "unparseable" }
+  | { kind: "parsed"; pkg: JsonObject };
+
+async function readConsumerPackageJson(path: string): Promise<ConsumerPackageJson> {
+  let content: string;
+  try {
+    content = await readFile(path, "utf-8");
+  } catch {
+    return { kind: "missing" };
+  }
+  try {
+    return { kind: "parsed", pkg: parseJsonObject(content, path) };
+  } catch {
+    return { kind: "unparseable" };
+  }
+}
+
 async function canVerifyKnarrForPostinstall(
   consumerPath: string,
-  pkg: JsonObject | null,
+  pkg: JsonObject,
   postinstall: string
 ): Promise<boolean> {
   if (usesSelfResolvingKnarrCommand(postinstall)) return true;
@@ -699,17 +769,8 @@ async function canVerifyKnarrForPostinstall(
   );
 }
 
-function declaresKnarrDependency(pkg: JsonObject | null): boolean {
-  if (!pkg) return false;
+function declaresKnarrDependency(pkg: JsonObject): boolean {
   return ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"].some(
     (field) => objectField(pkg, field)?.["knarr"] !== undefined
   );
-}
-
-async function readJsonFile(path: string): Promise<JsonObject | null> {
-  try {
-    return await readJsonObject(path);
-  } catch {
-    return null;
-  }
 }
