@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stdin } from "node:process";
 import { consola } from "../console.js";
-import { reportCommandError, UserError } from "../errors.js";
+import { reportCommandError } from "../errors.js";
+import { UserError } from "../user-error.js";
 
 const terminal = vi.hoisted(() => ({ answers: [] as string[], questions: [] as string[], closed: 0 }));
 

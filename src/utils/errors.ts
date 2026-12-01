@@ -1,6 +1,7 @@
 import { consola } from "./console.js";
 import { pc } from "./colors.js";
 import { isVerbose } from "./logger.js";
+import { UserError } from "./user-error.js";
 
 interface Suggestion {
   pattern: RegExp;
@@ -92,21 +93,6 @@ const SUGGESTIONS: Suggestion[] = [
     message: "Package names are lowercase. Use format: package-name or @scope/package-name.",
   },
 ];
-
-/**
- * A command ending on something the user can fix. Thrown instead of exiting so
- * `finally` blocks still run and the flow stays testable in process; the CLI
- * catches it at the top level and reports it with {@link reportCommandError}.
- */
-export class UserError extends Error {
-  readonly suggestions: readonly string[];
-
-  constructor(message: string, suggestions: readonly string[] = []) {
-    super(message);
-    this.name = "UserError";
-    this.suggestions = suggestions;
-  }
-}
 
 export function reportCommandError(err: unknown): void {
   const userError = err instanceof UserError;

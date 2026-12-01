@@ -17,7 +17,7 @@ import { suppressHumanOutput, output } from "../utils/output.js";
 import { isDryRun } from "../utils/logger.js";
 import { printDryRunReport } from "../utils/dry-run.js";
 import { setKnarrBuildCmdIfMissing } from "../utils/config.js";
-import { UserError } from "../utils/errors.js";
+import { UserError } from "../utils/user-error.js";
 import { updateConsumerState } from "../core/tracker.js";
 import type { PackageManager } from "../types.js";
 import { knarrCommand } from "../utils/hints.js";

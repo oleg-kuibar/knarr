@@ -1,5 +1,5 @@
 import { pc } from "./colors.js";
-import { UserError } from "./errors.js";
+import { UserError } from "./user-error.js";
 import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
 

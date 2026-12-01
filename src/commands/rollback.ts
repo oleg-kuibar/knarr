@@ -8,7 +8,7 @@ import { pushStoreEntry } from "../core/push-engine.js";
 import type { PushSummary } from "../core/push-engine.js";
 import { loadKnarrConfig } from "../utils/config.js";
 import { suppressHumanOutput, output } from "../utils/output.js";
-import { UserError } from "../utils/errors.js";
+import { UserError } from "../utils/user-error.js";
 import { isDryRun } from "../utils/logger.js";
 import { printDryRunReport } from "../utils/dry-run.js";
 import type { PackageJson } from "../types.js";

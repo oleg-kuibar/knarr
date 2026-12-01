@@ -17,7 +17,7 @@ import { addToTranspilePackages } from "../utils/nextjs-config.js";
 import { getConsumerStatePath } from "../utils/paths.js";
 import { Timer } from "../utils/timer.js";
 import { output } from "../utils/output.js";
-import { UserError } from "../utils/errors.js";
+import { UserError } from "../utils/user-error.js";
 import { isDryRun, verbose, isJsonOutput } from "../utils/logger.js";
 import { printDryRunReport, recordMutation } from "../utils/dry-run.js";
 import { warnVersionMismatch } from "../utils/validators.js";

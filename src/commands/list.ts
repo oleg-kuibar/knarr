@@ -7,7 +7,8 @@ import {
   readConsumersRegistry,
   unreliableStateMessage,
 } from "../core/tracker.js";
-import { errorWithSuggestion, UserError } from "../utils/errors.js";
+import { errorWithSuggestion } from "../utils/errors.js";
+import { UserError } from "../utils/user-error.js";
 import { listHistory as listBuildHistory } from "../core/history.js";
 import { listStoreEntries, getStoreEntry } from "../core/store.js";
 import pLimit from "../utils/concurrency.js";

@@ -6,7 +6,7 @@ import { publish } from "../core/publisher.js";
 import { getConsumers } from "../core/tracker.js";
 import { Timer } from "../utils/timer.js";
 import { suppressHumanOutput, output } from "../utils/output.js";
-import { UserError } from "../utils/errors.js";
+import { UserError } from "../utils/user-error.js";
 import { isDryRun, verbose } from "../utils/logger.js";
 import { printDryRunReport } from "../utils/dry-run.js";
 import { objectField, readJsonObject, stringField } from "../utils/json.js";
