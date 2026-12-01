@@ -196,21 +196,23 @@ export default function knarrPlugin(options: KnarrVitePluginOptions = {}): Plugi
         }
 
         if (added && watchedPackages.size > 0) {
-          // Vite hardcodes **/node_modules/** in its chokidar ignored list.
-          // Override with a regex that allows our linked packages through.
-          // This is the standard workaround from vitejs/vite#8619.
+          // Vite hardcodes **/node_modules/** in its ignored list: vitejs/vite#8619
           const escaped = [...watchedPackages]
             .sort((a, b) => b.length - a.length)
             .map(p => p.replace(/[/\\.*+?^${}()|[\]]/g, "\\$&"))
             .join("|");
 
+          const previous = server.watcher.options.ignored;
+          const kept = (Array.isArray(previous) ? previous : previous === undefined ? [] : [previous])
+            .filter((entry) => {
+              if (typeof entry === "string") return !entry.includes("node_modules");
+              if (entry instanceof RegExp) return !entry.source.includes("node_modules");
+              return true;
+            });
+
           server.watcher.options = {
             ...server.watcher.options,
-            ignored: [
-              new RegExp(`node_modules\\/(?!(?:${escaped})(?:\\/|$)).*`),
-              /[/\\]\.git[/\\]/,
-              /[/\\]test-results[/\\]/,
-            ],
+            ignored: [...kept, new RegExp(`node_modules\\/(?!(?:${escaped})(?:\\/|$)).*`)],
           };
           // Force chokidar to recompute its ignored filter.
           // Chokidar lazily caches the result of its `_userIgnored` function;
