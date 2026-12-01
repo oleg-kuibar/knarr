@@ -161,7 +161,7 @@ describe("knarr push to a consumer whose state.json it cannot read", () => {
         (r: { status: string }) => r.status === "failed"
       );
       expect(failed).toHaveLength(1);
-      expect(failed[0].reason).toMatch(/state\.json is corrupt\./);
+      expect(failed[0].error).toMatch(/state\.json is corrupt\./);
       expect(await readFile(injected, "utf-8")).toBe(before);
       expect(
         await readFile(join(healthy, "node_modules", "test-lib", "dist", "index.js"), "utf-8")

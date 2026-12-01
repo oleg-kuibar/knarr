@@ -234,8 +234,8 @@ export async function pushStoreEntry(
               skipped: 0,
               binLinks: 0,
               cacheInvalidations: 0,
-              reason,
-              error: null,
+              reason: null,
+              error: reason,
             } satisfies PushConsumerResult;
           }
 
