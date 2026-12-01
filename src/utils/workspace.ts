@@ -181,8 +181,15 @@ export async function findWorkspacePackages(startDir: string): Promise<string[]>
   }
 }
 
+function parseFlowSequence(body: string): string[] {
+  return body
+    .split(",")
+    .map((item) => item.trim().replace(/^["']|["']$/g, ""))
+    .filter((item) => item !== "");
+}
+
 /**
- * Parse pnpm-workspace.yaml for the `packages:` field.
+ * Parse pnpm-workspace.yaml for the `packages:` field, in block or flow style.
  * Returns glob patterns like ["packages/*", "apps/*"].
  * Negation patterns (e.g., "!packages/internal") are preserved.
  */
@@ -204,6 +211,12 @@ async function parsePnpmWorkspacePackages(workspaceRoot: string): Promise<string
 
     const indent = line.length - line.trimStart().length;
     if (indent === 0) {
+      const flowSequence = trimmed.match(/^packages:\s*\[(.*)\]$/);
+      if (flowSequence) {
+        patterns.push(...parseFlowSequence(flowSequence[1] ?? ""));
+        inPackages = false;
+        continue;
+      }
       inPackages = trimmed === "packages:";
       continue;
     }

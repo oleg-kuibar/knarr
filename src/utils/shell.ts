@@ -38,6 +38,27 @@ export function spawnShell(
   return spawn(command, { ...jsonSafeStdio(options), shell: true });
 }
 
+/**
+ * Terminate a child process together with everything it spawned.
+ *
+ * On Windows the child of `spawnShell()` is `cmd.exe`, and terminating it
+ * leaves the command it started running, so the tree is killed through
+ * `taskkill /t`. On POSIX only the shell gets SIGTERM, so a command the shell
+ * forked, which dash does even for a simple command, keeps running.
+ */
+export function killProcessTree(child: ChildProcess): void {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const pid = child.pid;
+  if (process.platform === "win32" && pid !== undefined) {
+    const killer = spawn("taskkill", ["/pid", String(pid), "/t", "/f"], {
+      stdio: "ignore",
+    });
+    killer.on("error", () => {});
+    return;
+  }
+  child.kill("SIGTERM");
+}
+
 /** Quote one argument for a cmd.exe command line. */
 export function quoteWindowsArg(arg: string): string {
   if (arg !== "" && !/[\s"&|<>^()%!]/.test(arg)) return arg;
