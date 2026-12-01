@@ -158,6 +158,7 @@ export async function startWatcher(
       consola.info(`${prefix}Change cycle #${cycle} started`);
       if (options.buildCmd) {
         const success = await runBuildCommand(options.buildCmd, watchDir, options.label);
+        if (closed) return;
         if (!success) {
           // The initial push happens before the watcher starts, so only
           // pushes made by this watcher are known here.

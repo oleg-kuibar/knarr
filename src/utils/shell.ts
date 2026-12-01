@@ -57,7 +57,8 @@ export async function killProcessTree(child: ChildProcess): Promise<void> {
     return;
   }
   const processTable = await readOutput("ps", ["-A", "-o", "pid=", "-o", "ppid="]);
-  for (const target of [pid, ...descendantPids(pid, processTable)]) {
+  child.kill("SIGTERM");
+  for (const target of descendantPids(pid, processTable)) {
     sendTerminate(target);
   }
 }
@@ -65,7 +66,13 @@ export async function killProcessTree(child: ChildProcess): Promise<void> {
 function readOutput(executable: string, args: readonly string[]): Promise<string> {
   return new Promise((resolve) => {
     const chunks: Buffer[] = [];
-    const reader = spawn(executable, args, { stdio: ["ignore", "pipe", "ignore"] });
+    let reader: ChildProcess;
+    try {
+      reader = spawn(executable, args, { stdio: ["ignore", "pipe", "ignore"] });
+    } catch {
+      resolve("");
+      return;
+    }
     reader.stdout?.on("data", (chunk: Buffer) => chunks.push(chunk));
     reader.on("error", () => resolve(""));
     reader.on("close", () => resolve(Buffer.concat(chunks).toString("utf8")));
