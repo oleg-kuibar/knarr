@@ -513,10 +513,13 @@ Detects yalc usage in the current project and cleans it up:
 
 1. Reads `yalc.lock` to identify previously linked packages
 2. Publishes and links a local source path when `--from` is provided
-3. Removes `file:.yalc/` references from `package.json`
-4. Deletes the `.yalc/` directory
-5. Deletes `yalc.lock`
-6. Prints next steps (`knarr init`, `knarr add`, or `knarr dev`)
+3. Replaces each `file:.yalc/` or `link:.yalc/` entry in `package.json` with the range yalc replaced, which `yalc.lock` records as `replaced`. Without a recorded range, or when the recorded value is anything but a plain version range or dist-tag (a `file:`, `git+`, `npm:` or URL spec, say), it removes the entry and warns
+4. Removes `node_modules/<package>` links that point into `.yalc/`, so none is left dangling. Run your package manager's install afterwards to get the restored dependencies
+5. Deletes the `.yalc/` directory
+6. Deletes `yalc.lock`
+7. Prints next steps (`knarr init`, `knarr add`, or `knarr dev`)
+
+A `--dry-run` never asks for confirmation, so it also runs without `--yes` when there is no TTY.
 
 Linking comes first so that a refused publish, such as a pre-flight error, leaves the yalc setup in place to retry with. If no yalc usage is detected, it exits without changes. See [Migrating from yalc](migrating-from-yalc.md) for a full guide.
 

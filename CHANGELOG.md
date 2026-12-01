@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- `knarr migrate` restores the range yalc replaced (`yalc.lock`'s `replaced`) instead of deleting the dependency from `package.json`. A `replaced` value that is not a plain version range or dist-tag is ignored with a warning, and the entry is removed as before.
+- `knarr migrate` removes `node_modules/<package>` links into `.yalc/` instead of leaving them dangling after `.yalc/` is deleted.
+- `knarr migrate --dry-run` no longer asks for `--yes` without a TTY.
+
 ## 1.0.0-canary.7
 
 Eighth 1.0 release candidate, published under the `canary` dist-tag. It settles the surface that 1.0 freezes. The `--json` keys follow one naming rule, `readConsumerState()` says when it can't trust the state file, a missing entry point stops a publish, the public API is trimmed to what `docs/api.md` documents, `doPushAll()` returns what it pushed, `doctor --fix` no longer reports a failed repair as done, a failed command runs its cleanup before it exits 1, an error's suggestion prints on stderr where `--json` keeps it, the NDJSON stream carries only `push` events, and the Vite and Webpack plugins reload reliably after a link, including in WebContainers.

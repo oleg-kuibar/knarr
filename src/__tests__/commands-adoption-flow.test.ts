@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { chmod, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { platform } from "node:os";
 import { exists } from "../utils/fs.js";
@@ -618,11 +618,20 @@ describe("init", () => {
 });
 
 describe("migrate", () => {
-  async function writeYalc(packages: string[], indent: string | number = 2): Promise<void> {
+  async function writeYalc(
+    packages: string[],
+    indent: string | number = 2,
+    replaced: Record<string, unknown> = {}
+  ): Promise<void> {
     await mkdir(join(consumer, ".yalc"), { recursive: true });
     await writeFile(
       join(consumer, "yalc.lock"),
-      JSON.stringify({ version: "v1", packages: Object.fromEntries(packages.map((p) => [p, { version: "1.0.0" }])) })
+      JSON.stringify({
+        version: "v1",
+        packages: Object.fromEntries(
+          packages.map((p) => [p, { version: "1.0.0", ...(p in replaced ? { replaced: replaced[p] } : {}) }])
+        ),
+      })
     );
     await writeFile(
       join(consumer, "package.json"),
@@ -676,6 +685,90 @@ describe("migrate", () => {
     const pkgText = await readFile(join(consumer, "package.json"), "utf-8");
     expect(pkgText).toContain('\n\t"name"');
     expect(JSON.parse(pkgText).dependencies).toEqual({ react: "^18.0.0" });
+  });
+
+  it("restores the range yalc replaced, in every dependency field", async () => {
+    await writeYalc(["test-lib", "other-lib"], 2, { "test-lib": "^1.0.0", "other-lib": "~2.1.0 || latest" });
+    const pkg = await readJson(join(consumer, "package.json"));
+    pkg.devDependencies["other-lib"] = pkg.dependencies["other-lib"];
+    delete pkg.dependencies["other-lib"];
+    await writeFile(join(consumer, "package.json"), JSON.stringify(pkg, null, 2));
+
+    await migrate([], { yes: true });
+
+    const after = await readJson(join(consumer, "package.json"));
+    expect(after.dependencies).toEqual({ react: "^18.0.0", "test-lib": "^1.0.0" });
+    expect(after.devDependencies).toEqual({ vitest: "^1.0.0", "other-lib": "~2.1.0 || latest" });
+  });
+
+  it("removes the entry when yalc.lock has no replaced range", async () => {
+    await writeYalc(["test-lib"]);
+
+    await migrate([], { yes: true });
+
+    expect((await readJson(join(consumer, "package.json"))).dependencies).toEqual({ react: "^18.0.0" });
+  });
+
+  it.each([
+    "file:../evil",
+    "link:/etc",
+    "git+https://example.com/evil.git",
+    "https://example.com/evil.tgz",
+    "npm:other-lib@1.0.0",
+    "github:someone/evil",
+    "../../evil",
+    "^1.0.0\n",
+    "",
+    "x".repeat(300),
+    42,
+    { range: "^1.0.0" },
+  ])("keeps the removal and warns when yalc.lock replaced is %j", async (hostile) => {
+    await writeYalc(["test-lib"], 2, { "test-lib": hostile });
+
+    const run = await migrate([], { yes: true });
+
+    expect(run.stderr).toContain("Not restoring test-lib");
+    expect((await readJson(join(consumer, "package.json"))).dependencies).toEqual({ react: "^18.0.0" });
+  });
+
+  it("removes the node_modules link into .yalc instead of leaving it dangling", async () => {
+    await writeYalc(["test-lib"], 2, { "test-lib": "^1.0.0" });
+    const yalcCopy = join(consumer, ".yalc", "test-lib");
+    await mkdir(yalcCopy, { recursive: true });
+    await writeFile(join(yalcCopy, "package.json"), JSON.stringify({ name: "test-lib", version: "1.0.0" }));
+    const link = join(consumer, "node_modules", "test-lib");
+    await symlink(yalcCopy, link, "junction");
+
+    await migrate([], { yes: true });
+
+    expect(await exists(yalcCopy)).toBe(false);
+    await expect(lstat(link)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("leaves a node_modules link that does not point into .yalc", async () => {
+    await writeYalc(["test-lib"]);
+    const elsewhere = await tempDir("elsewhere");
+    const link = join(consumer, "node_modules", "test-lib");
+    await symlink(elsewhere, link, "junction");
+
+    await migrate([], { yes: true });
+
+    expect((await lstat(link)).isSymbolicLink()).toBe(true);
+    expect(await exists(elsewhere)).toBe(true);
+  });
+
+  it("plans a dry run without --yes and without a prompt, changing nothing", async () => {
+    await writeYalc(["test-lib"], 2, { "test-lib": "^1.0.0" });
+    const pkgBefore = await readFile(join(consumer, "package.json"), "utf-8");
+
+    const run = await runCli(migrateCommand, [], { cwd: consumer, flags: ["--dry-run", "--json"], answers: [] });
+
+    expect(run.prompts).toEqual([]);
+    expect(run.exitCode).toBeUndefined();
+    expect(run.json).toMatchObject({ migrated: true, packages: ["test-lib"], dryRun: true });
+    expect(await exists(join(consumer, ".yalc"))).toBe(true);
+    expect(await exists(join(consumer, "yalc.lock"))).toBe(true);
+    expect(await readFile(join(consumer, "package.json"), "utf-8")).toBe(pkgBefore);
   });
 
   it("drops the backup of a yalc link and warns that the undeclared link can be pruned", async () => {
