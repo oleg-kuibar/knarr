@@ -420,6 +420,31 @@ describe("publish", () => {
     expect(await readFile(storeIndex, "utf-8")).toBe('module.exports = "from-dist";');
   });
 
+  it("publishes a publishConfig.directory build whole inside an npm workspace", async () => {
+    const { publish } = await import("../core/publisher.js");
+    const pkgDir = join(testLib, "packages", "a");
+    await mkdir(join(pkgDir, "dist", "lib"), { recursive: true });
+    await writeFile(
+      join(testLib, "package.json"),
+      JSON.stringify({ name: "root", private: true, workspaces: ["packages/**"] })
+    );
+    await writeFile(join(pkgDir, ".gitignore"), "lib\n*.d.ts\n");
+    await writeFile(
+      join(pkgDir, "package.json"),
+      JSON.stringify({ name: "ws-dist", version: "1.0.0", publishConfig: { directory: "dist" } })
+    );
+    await writeFile(join(pkgDir, "dist", "package.json"), JSON.stringify({ name: "ws-dist", version: "1.0.0" }));
+    await writeFile(join(pkgDir, "dist", "index.js"), "");
+    await writeFile(join(pkgDir, "dist", "index.d.ts"), "");
+    await writeFile(join(pkgDir, "dist", "lib", "x.js"), "");
+
+    await publish(pkgDir);
+
+    const storePkg = join(testKNARRHome, "store", "ws-dist@1.0.0", "package");
+    expect(await exists(join(storePkg, "index.d.ts"))).toBe(true);
+    expect(await exists(join(storePkg, "lib", "x.js"))).toBe(true);
+  });
+
   it("allows a private root package when publishConfig.directory provides a public manifest", async () => {
     const { publish } = await import("../core/publisher.js");
 

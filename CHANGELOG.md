@@ -2,7 +2,7 @@
 
 ## 1.0.0
 
-First stable release. It is 1.0.0-canary.5 promoted to the `latest` dist-tag with no code changes. From here on, the [stability policy](docs/adr/0005-stability-policy-for-1-0.md) applies, so breaking changes need a major release. Upgrading from 0.3.x, read the Breaking list below.
+First stable release. It is 1.0.0-canary.6 promoted to the `latest` dist-tag with no code changes. From here on, the [stability policy](docs/adr/0005-stability-policy-for-1-0.md) applies, so breaking changes need a major release. Upgrading from 0.3.x, read the Breaking list below.
 
 ### Breaking
 
@@ -104,6 +104,11 @@ These change `--json` output, so scripts that parse it need updating. Each comma
 - `catalog:` versions resolve when `pnpm-workspace.yaml` indents the named catalogs under `catalogs:` by any amount, such as four spaces. Only two-space indentation was read, so the store copy kept the unresolved `catalog:` specifier (#88).
 - pnpm with `nodeLinker: hoisted` no longer warns that a declared package is not installed in the pnpm virtual store. Knarr reads the linker from `node_modules/.modules.yaml` and treats the install as a plain `node_modules` layout (#88).
 - `knarr add`, `knarr use` and `knarr publish` print an expected refusal, such as a corrupt `.knarr/state.json` or a Windows `EPERM`, as a message and a suggestion instead of a stack trace. `--verbose` still shows the stack (#88).
+- In an npm or Yarn workspace, `knarr publish` applies the workspace root's `.gitignore` or `.npmignore`, and those of the directories between the root and the package, as `npm pack` does. Knarr read ignore files only from the package directory down, so a file the root ignores, such as `secret.env`, was copied into the store and on to every consumer. A package the root's `workspaces` field doesn't list, every pnpm workspace, and every `publishConfig.directory` build keep their own rules only, as before (#100).
+
+## 1.0.0-canary.6
+
+Release candidate for 1.0.0, published under the `canary` dist-tag. Its changes are listed under 1.0.0.
 
 ## 1.0.0-canary.5
 

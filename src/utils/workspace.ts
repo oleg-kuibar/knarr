@@ -1,10 +1,10 @@
 import { readFile, readdir } from "node:fs/promises";
-import { join, dirname, resolve, relative } from "node:path";
+import { join, dirname, posix, resolve, relative } from "node:path";
 import picomatch from "picomatch";
 import { exists } from "./fs.js";
 import { normalizePath } from "./paths.js";
 import type { OwnRecord, PackageJson } from "../types.js";
-import { asPackageJson, isJsonObject, ownRecord, readJsonObject } from "./json.js";
+import { asPackageJson, isJsonObject, ownRecord, readJsonObject, type JsonObject } from "./json.js";
 
 export interface WorkspacePackage {
   name: string;
@@ -137,11 +137,7 @@ export async function findWorkspacePackages(startDir: string): Promise<string[]>
   if (!rootDir) return [];
 
   try {
-    // npm/Yarn: "workspaces": [...] or { "packages": [...] }
-    const rootPkg = await readJsonObject(join(rootDir, "package.json"));
-    const field = rootPkg["workspaces"];
-    const list: unknown = Array.isArray(field) ? field : isJsonObject(field) ? field["packages"] : [];
-    const workspaces = Array.isArray(list) ? list.filter((p): p is string => typeof p === "string") : [];
+    const workspaces = workspacePatterns(await readJsonObject(join(rootDir, "package.json")));
     if (workspaces.length === 0) return [];
     const positive = workspaces.filter((p) => !p.startsWith("!"));
     const negations = workspaces.filter((p) => p.startsWith("!")).map((p) => p.slice(1));
@@ -201,6 +197,41 @@ async function parsePnpmWorkspacePackages(workspaceRoot: string): Promise<string
   }
 
   return patterns;
+}
+
+function workspacePatterns(rootPkg: JsonObject): string[] {
+  const field = rootPkg["workspaces"];
+  const list: unknown = Array.isArray(field) ? field : isJsonObject(field) ? field["packages"] : [];
+  return Array.isArray(list) ? list.filter((p): p is string => typeof p === "string") : [];
+}
+
+/**
+ * The npm or Yarn workspace root whose `package.json#workspaces` lists
+ * `packageDir`, found as npm finds it: the nearest ancestor that claims it.
+ */
+export async function findClaimingWorkspaceRoot(packageDir: string): Promise<string | null> {
+  for (let dir = dirname(packageDir); ; dir = dirname(dir)) {
+    const patterns = await readJsonObject(join(dir, "package.json")).then(workspacePatterns, () => []);
+    if (listsWorkspace(normalizePath(relative(dir, packageDir)), patterns)) return dir;
+    if (dirname(dir) === dir) return null;
+  }
+}
+
+function listsWorkspace(rel: string, patterns: string[]): boolean {
+  const included: string[] = [];
+  let excluded: string[] = [];
+  for (const raw of patterns) {
+    const bangs = raw.length - raw.replace(/^!+/, "").length;
+    const pattern = posix.normalize(raw.slice(bangs).replace(/^\.?\/+/, "")).replace(/\/+$/, "");
+    if (bangs % 2 === 1) {
+      excluded.push(pattern);
+    } else {
+      excluded = excluded.filter((negated) => !picomatch(negated)(pattern));
+      included.push(pattern);
+    }
+  }
+  if (included.length === 0 || !picomatch(included)(rel)) return false;
+  return excluded.length === 0 || !picomatch(excluded)(rel);
 }
 
 /**
