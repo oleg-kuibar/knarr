@@ -13,7 +13,7 @@ import { formatBytes } from "../utils/format.js";
 import { isDryRun, verbose } from "../utils/logger.js";
 import { printDryRunReport } from "../utils/dry-run.js";
 import { suppressHumanOutput, output } from "../utils/output.js";
-import { getStorePath, normalizePath } from "../utils/paths.js";
+import { getStoreHistoryPath, getStorePath, normalizePath } from "../utils/paths.js";
 import { Timer } from "../utils/timer.js";
 
 const RECENT_MS = 5 * 60 * 1000;
@@ -117,9 +117,9 @@ export default defineCommand({
     // 4. Find orphaned temp/old directories
     const orphanDirs: string[] = [];
     const storePath = getStorePath();
-    if (await exists(storePath)) {
-      const allDirs = await readdir(storePath, { withFileTypes: true });
-      for (const dir of allDirs) {
+    const collectTempDirs = async (parent: string): Promise<void> => {
+      if (!(await exists(parent))) return;
+      for (const dir of await readdir(parent, { withFileTypes: true })) {
         const startedAt = dir.isDirectory() ? publishTempDirStartedAt(dir.name) : null;
         if (startedAt === null) continue;
         const age = Date.now() - startedAt;
@@ -127,8 +127,14 @@ export default defineCommand({
           verbose(`[clean] Skipping recent temp directory: ${dir.name} (${Math.round(age / 1000)}s old)`);
           continue;
         }
-        orphanDirs.push(dir.name);
+        orphanDirs.push(join(parent, dir.name));
       }
+    };
+    await collectTempDirs(storePath);
+    const removedKeys = new Set(entriesToRemove.map((entry) => `${entry.name}@${entry.version}`));
+    for (const entry of storeEntries) {
+      if (removedKeys.has(`${entry.name}@${entry.version}`)) continue;
+      await collectTempDirs(getStoreHistoryPath(entry.name, entry.version));
     }
 
     // Confirm before deleting
@@ -164,9 +170,7 @@ export default defineCommand({
     const entrySizes = await Promise.all(
       entriesToRemove.map((entry) => dirSize(entry.packageDir))
     );
-    const orphanSizes = await Promise.all(
-      orphanDirs.map((dirName) => dirSize(join(storePath, dirName)))
-    );
+    const orphanSizes = await Promise.all(orphanDirs.map((dir) => dirSize(dir)));
 
     // Remove unreferenced entries
     let removedEntries = 0;
@@ -184,7 +188,7 @@ export default defineCommand({
     let removedOrphans = 0;
     for (const [i, orphanDir] of orphanDirs.entries()) {
       verbose(`[clean] Removing orphaned directory: ${orphanDir}`);
-      await removeDir(join(storePath, orphanDir));
+      await removeDir(orphanDir);
       reclaimedBytes += orphanSizes[i] ?? 0;
       removedOrphans++;
     }
