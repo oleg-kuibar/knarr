@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- Watch mode survives a failed first push. `knarr dev`, `knarr dev --all` and `knarr push --all --watch` exited 1 before watching anything when the initial publish or push failed, so a broken `prepack` or one unreachable consumer ended the session instead of starting it. They now report the failure, start watching, and retry on the next save. `knarr push` without `--watch` still exits 1, and a dependency cycle still exits 1 in every mode (#85).
+- A `files` entry with a glob, such as `"dist/**/*.js"`, is watched again. Without a build command Knarr watches the directories in `package.json#files`, and chokidar 6 has no glob support, so such an entry matched nothing and only the initial push ever ran. Knarr now watches the directory above the first glob segment, `dist` here, and the package directory for a root-level glob such as `"*.js"` (#85).
+- Stopping watch mode stops the build it started. On Windows the build ran under `cmd.exe`, and closing the watcher terminated only that shell, leaving the build writing into your package seconds after Knarr had gone. The whole process tree is now terminated (#85).
+- `pnpm-workspace.yaml` with a flow-style list, `packages: ['packages/*']`, finds its packages. The parser only read block-style `- packages/*` entries, so `--all` and workspace version rewriting saw an empty workspace (#85).
+
 ## 1.0.0-canary.3
 
 Fourth 1.0 release candidate, published under the `canary` dist-tag. Knarr now publishes exactly the files `npm pack` would, `knarr remove` restores the package your package manager last installed, injecting keeps a package's nested `node_modules/`, linking never replaces another package's bin command, history holds only real builds, and the Webpack plugin works on webpack 5.105.
@@ -28,10 +37,6 @@ Fourth 1.0 release candidate, published under the `canary` dist-tag. Knarr now p
   - On Windows, a `files` entry whose case differed from the directory on disk, such as `"Dist"` for a `dist/` directory, published only `package.json`. Matching is case-insensitive now, as npm's is.
   - Knarr no longer drops `test/`, `tests/`, `coverage/`, `.github/`, `.vscode/`, `tsconfig.json` and the other names it used to exclude by itself. npm publishes them unless your `files` field or an ignore file says otherwise, so a linked package that used to be missing a directory now has it. Add it to `.npmignore` if you do not want it. Knarr still never publishes its own `.knarr/` directory. A `files` field that isn't an array of strings now fails that package's publish with a clear error, where it used to be ignored.
 - `new KnarrWebpackPlugin()` no longer breaks webpack's snapshot cache. The `snapshot.managedPaths` pattern it added had no capture group, so webpack 5.105 threw `TypeError: Cannot read properties of undefined (reading 'length')`, and newer webpack warned `Managed item ... isn't a directory or doesn't contain a package.json` and cached the wrong directory as a package. The pattern now captures the `node_modules` directory webpack asks for, and it excludes a scoped linked package on Windows paths as well as POSIX ones. The Vite plugin now merges its `node_modules` rule into the watcher's ignore list instead of replacing it, so your own `server.watch.ignored` patterns and Vite's cache and output directories stay ignored. (#87)
-- Watch mode survives a failed first push. `knarr dev`, `knarr dev --all` and `knarr push --all --watch` exited 1 before watching anything when the initial publish or push failed, so a broken `prepack` or one unreachable consumer ended the session instead of starting it. They now report the failure, start watching, and retry on the next save. `knarr push` without `--watch` still exits 1, and a dependency cycle still exits 1 in every mode (#85).
-- A `files` entry with a glob, such as `"dist/**/*.js"`, is watched again. Without a build command Knarr watches the directories in `package.json#files`, and chokidar 6 has no glob support, so such an entry matched nothing and only the initial push ever ran. Knarr now watches the directory above the first glob segment, `dist` here, and the package directory for a root-level glob such as `"*.js"` (#85).
-- Stopping watch mode stops the build it started. On Windows the build ran under `cmd.exe`, and closing the watcher terminated only that shell, leaving the build writing into your package seconds after Knarr had gone. The whole process tree is now terminated (#85).
-- `pnpm-workspace.yaml` with a flow-style list, `packages: ['packages/*']`, finds its packages. The parser only read block-style `- packages/*` entries, so `--all` and workspace version rewriting saw an empty workspace (#85).
 - Linking a package whose `bin` name is already taken in `node_modules/.bin` leaves the existing command alone and warns, naming the bin. A library declaring `bin: { vite: ... }` used to replace the consumer's real `vite` command, and `knarr remove` then deleted it, so `vite` was gone from `node_modules/.bin` entirely. Knarr now writes and deletes only a `.bin` entry that points into the package it is linking (#80).
 
 ## 1.0.0-canary.2
