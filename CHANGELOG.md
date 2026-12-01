@@ -30,6 +30,7 @@ After 1.0 the `--json` output of every command is a stability contract (`docs/ad
 
 ### Changes
 
+- `doPushAll()` resolves with a `PushAllSummary`, the aggregate that `knarr push --all --json` prints, instead of `void`. API callers get each package's `PushSummary` without parsing stdout. When a package fails it throws a `PushAllError` whose `summary` holds the same aggregate, so the failure case keeps the detail too. `PushAllSummary` and `PushAllError` are exported from `knarr`.
 - `PublishOptions.preflight` and `PushOptions.preflight` take `"report"` or `"enforce"`. Omitted, no checks run, so existing callers are unaffected. `"enforce"` throws the new `PreflightError`.
 - `PreflightIssue.code` is now the `PreflightCode` union instead of `string`. New exports: `PREFLIGHT_CODES`, `PreflightError`, `PreflightCode`, `PreflightMode`.
 - `knarr migrate` publishes and links the `--from` source before it removes `.yalc/`, `yalc.lock` and the `file:.yalc/` dependencies, and it takes `--no-check`. A refused publish used to land after the cleanup, which left the project on neither yalc nor Knarr with nothing to retry from, and the command had no way to skip the checks. For a package that `package.json` no longer declares afterwards, migrate drops the backup it took of the yalc copy, which pointed into the `.yalc/` it deletes, and says that the next install can prune the link. A registry install that is still declared keeps its backup, so `knarr remove` restores it.
@@ -60,6 +61,7 @@ After 1.0 the `--json` output of every command is a stability contract (`docs/ad
 - The Vite plugin keeps polling and reloading across a `server.restart()`. Vite configures the new server before it closes the old one, and both shared the plugin's timers, so closing the old server cancelled the new one's pending reload and its WebContainer `state.json` poll, which never came back. Each dev server now owns its timers.
 - The Vite plugin clears its pending reload and restart timers when the dev server closes in middleware mode. It only cleaned up on an HTTP server close, so an embedded Vite server (SSR frameworks, tests) left timers behind that could reload or restart a server that was already gone.
 - The Vite and Webpack/rspack plugins name a link in `.knarr/state.json` whose package name or version Knarr cannot use, as the CLI does. They skipped it without a word and watched the rest.
+- `knarr dev --all --json` and `knarr push --all --watch --json` in a workspace with no publishable package print nothing on stdout. They printed the `push --all` aggregate, a line without the `event` key every NDJSON line is documented to carry.
 
 ## 1.0.0-canary.6
 
