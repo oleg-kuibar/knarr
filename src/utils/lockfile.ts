@@ -1,4 +1,4 @@
-import { mkdir, stat, rm } from "node:fs/promises";
+import { mkdir, stat, rm, utimes } from "node:fs/promises";
 import { dirname } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { isNodeError } from "./fs.js";
@@ -6,12 +6,17 @@ import { isDryRun } from "./logger.js";
 import { recordMutation } from "./dry-run.js";
 
 const DEFAULTS = {
-  retries: 5,
+  wait: 2500,
   minTimeout: 100,
   maxTimeout: 1000,
   factor: 2,
   stale: 30000,
 };
+
+interface FileLockOptions {
+  staleMs?: number;
+  waitMs?: number;
+}
 
 /**
  * Execute a function while holding a directory-based lock.
@@ -21,7 +26,7 @@ const DEFAULTS = {
 export async function withFileLock<T>(
   filePath: string,
   fn: () => Promise<T>,
-  lockOptions?: { stale?: number }
+  lockOptions?: FileLockOptions
 ): Promise<T> {
   if (isDryRun()) {
     recordMutation({ type: "lock-skip", path: filePath });
@@ -31,51 +36,62 @@ export async function withFileLock<T>(
   await mkdir(dirname(filePath), { recursive: true });
 
   const lockDir = filePath + ".lk";
-  const stale = lockOptions?.stale ?? DEFAULTS.stale;
+  const stale = lockOptions?.staleMs ?? DEFAULTS.stale;
+  const wait = lockOptions?.waitMs ?? DEFAULTS.wait;
+  const deadline = Date.now() + wait;
 
-  let acquired = false;
-
-  for (let attempt = 0; attempt <= DEFAULTS.retries; attempt++) {
-    try {
-      await mkdir(lockDir);
-      acquired = true;
-      break;
-    } catch (err) {
-      if (isNodeError(err) && err.code === "EEXIST") {
-        // Check if the lock is stale
-        try {
-          const s = await stat(lockDir);
-          if (Date.now() - s.mtimeMs > stale) {
-            await rm(lockDir, { recursive: true, force: true });
-            continue; // Retry immediately after removing stale lock
-          }
-        } catch {
-          // stat failed — lock may have been released, retry
-          continue;
-        }
-
-        if (attempt < DEFAULTS.retries) {
-          const delay = Math.min(
-            DEFAULTS.minTimeout * DEFAULTS.factor ** attempt,
-            DEFAULTS.maxTimeout,
-          );
-          await sleep(delay);
-        }
-      } else {
-        throw err;
-      }
+  for (let attempt = 0; !(await tryLock(lockDir, stale)); attempt++) {
+    const remaining = deadline - Date.now();
+    if (!(remaining > 0)) {
+      throw new Error(
+        `Failed to acquire lock after waiting ${Math.round(wait / 1000)}s. Another Knarr process may be running. If this persists, delete ${lockDir} and retry.`,
+      );
     }
+    await sleep(Math.min(DEFAULTS.minTimeout * DEFAULTS.factor ** attempt, DEFAULTS.maxTimeout, remaining));
   }
 
-  if (!acquired) {
-    throw new Error(
-      `Failed to acquire lock after ${DEFAULTS.retries} attempts. Another Knarr process may be running. If this persists, delete ${lockDir} and retry.`,
-    );
-  }
+  const heartbeat = setInterval(() => {
+    const now = new Date();
+    utimes(lockDir, now, now).catch(() => undefined);
+  }, stale / 3);
+  heartbeat.unref();
 
   try {
     return await fn();
   } finally {
+    clearInterval(heartbeat);
     await rm(lockDir, { recursive: true, force: true });
   }
+}
+
+async function tryLock(lockDir: string, stale: number): Promise<boolean> {
+  if (await makeDir(lockDir)) return true;
+  if (!(await isStale(lockDir, stale))) return false;
+
+  const takeover = `${lockDir}.takeover`;
+  if (!(await makeDir(takeover))) {
+    if (await isStale(takeover, stale)) await rm(takeover, { recursive: true, force: true });
+    return false;
+  }
+  try {
+    if (await isStale(lockDir, stale)) await rm(lockDir, { recursive: true, force: true });
+  } finally {
+    await rm(takeover, { recursive: true, force: true });
+  }
+  return makeDir(lockDir);
+}
+
+async function makeDir(dir: string): Promise<boolean> {
+  try {
+    await mkdir(dir);
+    return true;
+  } catch (err) {
+    if (isNodeError(err) && err.code === "EEXIST") return false;
+    throw err;
+  }
+}
+
+async function isStale(dir: string, stale: number): Promise<boolean> {
+  const modifiedAt = await stat(dir).then((s) => s.mtimeMs, () => null);
+  return modifiedAt !== null && Date.now() - modifiedAt > stale;
 }
