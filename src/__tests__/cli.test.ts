@@ -5,20 +5,6 @@ import { tmpdir } from "node:os";
 import { stdin } from "node:process";
 import { exists } from "../utils/fs.js";
 
-const cliRuns = vi.hoisted(() => [] as Promise<void>[]);
-
-vi.mock("citty", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("citty")>();
-  return {
-    ...actual,
-    runMain: (...args: Parameters<typeof actual.runMain>) => {
-      const run = actual.runMain(...args);
-      cliRuns.push(run);
-      return run;
-    },
-  };
-});
-
 let dir: string;
 let stdout: string[];
 let stderr: string[];
@@ -30,11 +16,9 @@ const originalIsTTY = stdin.isTTY;
 async function runCli(argv: string[], beforeImport?: (modules: { consola: typeof import("../utils/console.js").consola }) => void) {
   process.argv = ["node", "knarr", ...argv];
   vi.resetModules();
-  cliRuns.length = 0;
   const { consola } = await import("../utils/console.js");
   beforeImport?.({ consola });
   await import("../cli.js");
-  await Promise.all(cliRuns);
   return { stdout: stdout.join("\n"), stderr: stderr.join("\n"), exitCodes };
 }
 
