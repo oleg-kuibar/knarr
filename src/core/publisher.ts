@@ -1,4 +1,5 @@
-import { readFile, stat } from "node:fs/promises";
+import { readFile, realpath, stat } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { delimiter, join, relative, dirname, resolve } from "node:path";
 import { killProcessTree, spawnShell } from "../utils/shell.js";
 import { platform } from "node:os";
@@ -6,7 +7,7 @@ import { consola } from "../utils/console.js";
 import pLimit from "../utils/concurrency.js";
 import { availableParallelism } from "node:os";
 import type { PackageJson, KnarrMeta } from "../types.js";
-import { getStoreEntryPath, getStoreHistoryPath } from "../utils/paths.js";
+import { getKnarrHome, getStoreEntryPath, getStoreHistoryPath } from "../utils/paths.js";
 import { resolvePackFiles } from "../utils/pack-list.js";
 import { computeContentHash } from "../utils/hash.js";
 import { copyWithCoW, ensureDir, ensurePrivateDir, removeDir, moveDir, exists, atomicWriteFile } from "../utils/fs.js";
@@ -56,6 +57,19 @@ const copyLimit = pLimit(Math.max(availableParallelism(), 8));
 export async function publish(
   packageDir: string,
   options: PublishOptions = {}
+): Promise<PublishResult> {
+  const sourceDir = await realpath(packageDir).catch(() => resolve(packageDir));
+  const sourceKey = createHash("sha256").update(sourceDir).digest("hex").slice(0, 16);
+  return withFileLock(
+    join(getKnarrHome(), "locks", `source-${sourceKey}`),
+    () => publishLocked(packageDir, options),
+    { waitMs: publishLockWaitMs() }
+  );
+}
+
+async function publishLocked(
+  packageDir: string,
+  options: PublishOptions
 ): Promise<PublishResult> {
   // 1. Read and validate package.json
   const pkgPath = join(packageDir, "package.json");
@@ -312,7 +326,7 @@ async function storePackedFiles(
         buildId,
       } satisfies PublishResult;
     },
-    { stale: 60000 }
+    { staleMs: 60000, waitMs: publishLockWaitMs() }
   );
 }
 
@@ -329,6 +343,10 @@ function hookTimeoutMs(): number {
     );
   }
   return ms;
+}
+
+function publishLockWaitMs(): number {
+  return 4 * hookTimeoutMs() + 60_000;
 }
 
 function pathEnvKey(env: NodeJS.ProcessEnv): string {

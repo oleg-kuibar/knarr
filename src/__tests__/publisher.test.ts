@@ -249,6 +249,30 @@ describe("publish lifecycle hooks", () => {
       expect(await exists(join(lib, "hook-outlived-timeout"))).toBe(false);
     }, 30_000);
   });
+
+  it("runs the hooks of concurrent publishes of one directory one publish at a time", async () => {
+    const scripts = { prepack: "node strip.cjs", postpack: "node restore.cjs" };
+    await writeLib({ ...libManifest, scripts });
+    await writeFile(
+      join(lib, "strip.cjs"),
+      [
+        "const fs = require('fs');",
+        "fs.copyFileSync('package.json', 'package.json.backup');",
+        "const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));",
+        "delete pkg.scripts;",
+        "fs.writeFileSync('package.json', JSON.stringify(pkg));",
+      ].join("\n")
+    );
+    await writeFile(join(lib, "restore.cjs"), "require('fs').renameSync('package.json.backup', 'package.json');\n");
+    await publish(lib);
+
+    const results = await Promise.allSettled([publish(lib), publish(lib)]);
+
+    expect(results.map((r) => r.status)).toEqual(["fulfilled", "fulfilled"]);
+    const manifest = JSON.parse(await readFile(join(lib, "package.json"), "utf-8")) as { scripts?: unknown };
+    expect(manifest.scripts).toEqual(scripts);
+    expect(await exists(join(lib, "package.json.backup"))).toBe(false);
+  });
 });
 
 describe("publish under --dry-run", () => {

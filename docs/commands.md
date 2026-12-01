@@ -644,7 +644,7 @@ Set these in the linked package's `package.json` under `knarr`. A command-line f
 | Variable | Description |
 |---|---|
 | `KNARR_HOME` | Override the store location (default: `~/.knarr/`) |
-| `KNARR_HOOK_TIMEOUT` | Lifecycle hook timeout in milliseconds (default: `30000`). Must be a whole number from 1 to 2147483647; any other value stops a publish that runs a hook with an error before the hook starts. |
+| `KNARR_HOOK_TIMEOUT` | Lifecycle hook timeout in milliseconds (default: `30000`). Must be a whole number from 1 to 2147483647; any other value stops a publish with an error before it starts. A publish that waits for another publish of the same package waits up to four times this value plus a minute. |
 | `KNARR_VERBOSE` | Set to `1` to make the Vite plugin log its watcher setup, like `knarr({ verbose: true })` |
 
 ```bash
