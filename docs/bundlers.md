@@ -43,7 +43,7 @@ export default defineConfig({
 })
 ```
 
-> **Auto-injection:** Both `knarr add` and `knarr init` automatically add the Knarr Vite plugin to your config when they detect Vite. `knarr remove` removes it when the last Knarr-linked package is unlinked. You typically don't need to add it manually.
+> **Auto-injection:** Both `knarr add` and `knarr init` automatically add the Knarr Vite plugin to your config when they detect Vite, in the top-level `plugins` array of the config object you export. `knarr remove` removes it when the last Knarr-linked package is unlinked. When Knarr cannot read your config with certainty, it changes nothing and prints the edit for you to make by hand. You typically don't need to add it manually.
 
 Excluding a linked package also stops Vite from scanning its imports, so the plugin adds each of the package's JavaScript `dependencies` to `optimizeDeps.include` as `linked-pkg > dep`. CommonJS dependencies (such as `prop-types`) then still get converted to ESM. CSS-only and types-only dependencies are skipped, because Vite can't pre-bundle them.
 
@@ -89,7 +89,7 @@ In your main CSS file, add an `@source` directive for each Knarr-linked package:
 
 This tells Tailwind's scanner to walk that directory despite it being gitignored. Without it, classes used only in Knarr-linked packages will have no CSS rules.
 
-> **Auto-injection:** `knarr add` automatically inserts the `@source` directive when it detects a Tailwind v4 CSS file (one containing `@import "tailwindcss"`). `knarr remove` cleans it up per-package. You typically don't need to add it manually.
+> **Auto-injection:** `knarr add` automatically inserts the `@source` directive when it detects a Tailwind v4 CSS file (one containing `@import "tailwindcss"`). It goes after the last top-level `@import`, `@source` or `@plugin`, never inside an `@theme { }` block. `knarr remove` takes back only the line `knarr add` wrote, so an `@source` you added yourself stays. You typically don't need to add it manually.
 
 ### How it works
 
