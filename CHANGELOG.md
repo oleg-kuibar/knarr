@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.0.0-canary.4
+
+Fifth 1.0 release candidate, published under the `canary` dist-tag. Watch mode survives a failed first push and watches glob `files` entries again, concurrent publishes of one package run one after another with their hooks, a mistyped flag exits 1 instead of being ignored, `--json` keeps stdout machine-readable on usage errors, the Vite, Next.js and Tailwind config rewriters leave code they cannot be sure of alone, `knarr remove` only takes back the config entries `knarr add` wrote, and Windows stops a timed-out hook or a closed watcher's build along with everything it started.
 
 ### Fixes
 
