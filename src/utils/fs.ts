@@ -216,6 +216,11 @@ async function removeDestinationConflicts(
   }
 }
 
+function knarrOwnsDestPath(relPath: string): boolean {
+  const parts = relPath.split(/[\\/]/);
+  return relPath !== INJECTED_MARKER && !parts.includes("node_modules");
+}
+
 const COMPARE_CHUNK = 1024 * 1024;
 
 async function sameContent(a: string, b: string, size: number): Promise<boolean> {
@@ -331,7 +336,7 @@ export async function incrementalCopy(
   const srcRelPaths = new Set(srcFiles.map((f) => relative(srcDir, f)));
   const filesToRemove = destFiles.filter((f) => {
     const rel = relative(destDir, f);
-    return !srcRelPaths.has(rel) && rel !== INJECTED_MARKER && !isInFlightCopyTemp(f);
+    return !srcRelPaths.has(rel) && knarrOwnsDestPath(rel) && !isInFlightCopyTemp(f);
   });
   await Promise.all(
     filesToRemove.map((destFile) =>

@@ -112,6 +112,21 @@ describe("knarr use and add", () => {
     expect(run.json).toMatchObject({ package: "test-lib", version: "1.0.0" });
     expect(await exists(join(installed(), "dist", "index.js"))).toBe(true);
   });
+
+  it("keeps the installed package's nested node_modules", async () => {
+    await installOriginal();
+    const nested = join(installed(), "node_modules", "dep");
+    await mkdir(nested, { recursive: true });
+    await writeJson(join(nested, "package.json"), { name: "dep", version: "2.0.0" });
+
+    await linkLib(sb);
+
+    expect(await exists(join(installed(), "dist", "index.js"))).toBe(true);
+    expect((await readJson(join(nested, "package.json"))).version).toBe("2.0.0");
+
+    await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer, flags: [] });
+    expect((await readJson(join(nested, "package.json"))).version).toBe("2.0.0");
+  });
 });
 
 describe("knarr remove", () => {

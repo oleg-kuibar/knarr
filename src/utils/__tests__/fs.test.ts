@@ -306,6 +306,25 @@ describe("incrementalCopy", () => {
     expect(await exists(join(dest, "old.txt"))).toBe(false);
   });
 
+  it("keeps a nested node_modules the package manager owns", async () => {
+    const src = join(tempDir, "src");
+    const dest = join(tempDir, "dest");
+    await mkdir(src, { recursive: true });
+    await mkdir(join(dest, "node_modules", "dep"), { recursive: true });
+    await mkdir(join(dest, "dist", "node_modules", "deep"), { recursive: true });
+    await writeFile(join(src, "a.txt"), "aaa");
+    await writeFile(join(dest, "node_modules", "dep", "package.json"), '{"version":"2.0.0"}');
+    await writeFile(join(dest, "dist", "node_modules", "deep", "index.js"), "deep");
+    await writeFile(join(dest, "old.txt"), "old");
+
+    const result = await incrementalCopy(src, dest);
+
+    expect(result.removed).toBe(1);
+    expect(await readFile(join(dest, "node_modules", "dep", "package.json"), "utf-8")).toBe('{"version":"2.0.0"}');
+    expect(await exists(join(dest, "dist", "node_modules", "deep", "index.js"))).toBe(true);
+    expect(await exists(join(dest, "old.txt"))).toBe(false);
+  });
+
   it("does not touch destinations when copying new files in dry-run mode", async () => {
     const src = join(tempDir, "src");
     const dest = join(tempDir, "dest");
