@@ -4,7 +4,7 @@ import { platform, release } from "node:os";
 import { join } from "node:path";
 import { consola } from "../utils/console.js";
 import { ringBell } from "../utils/bell.js";
-import { spawnShell } from "../utils/shell.js";
+import { killProcessTree, spawnShell } from "../utils/shell.js";
 import type { WatchOptions } from "../types.js";
 
 /** Module-level references to active child processes for signal cleanup */
@@ -16,17 +16,28 @@ interface PollingEnvironment {
   webcontainer: boolean;
 }
 
-/** Kill the active build process if one is running */
+/** Kill the active build process, and everything it spawned, if one is running */
 export function killActiveBuild(): void {
   for (const child of activeChildren) {
-    if (!child.killed) {
-      child.kill("SIGTERM");
-    }
+    killProcessTree(child);
   }
   activeChildren.clear();
 }
 
 const IGNORED_DIRS = new Set(["node_modules", ".git", ".knarr"]);
+
+const GLOB_CHARS = /[*?[\]{}]/;
+
+/**
+ * chokidar 6 dropped glob support, and `package.json#files` entries are globs,
+ * so reduce a pattern to the deepest directory above its first glob segment.
+ */
+function toWatchableDir(pattern: string): string {
+  const segments = pattern.split(/[/\\]/);
+  const globAt = segments.findIndex((segment) => GLOB_CHARS.test(segment));
+  if (globAt === -1) return pattern;
+  return segments.slice(0, globAt).join("/") || ".";
+}
 
 export function shouldUsePolling(
   watchDir: string,
@@ -109,7 +120,8 @@ export async function startWatcher(
 
   // Default to source directories only; dist is added by resolveWatchConfig when no build command
   const patterns = options.patterns ?? ["src", "lib"];
-  const watchPaths = patterns.map((p) =>
+  const watchTargets = [...new Set(patterns.map(toWatchableDir))];
+  const watchPaths = watchTargets.map((p) =>
     p.startsWith("/") || p.includes(":") ? p : `${watchDir}/${p}`
   );
 
@@ -294,7 +306,7 @@ export async function startWatcher(
     },
   };
 
-  consola.info(`${prefix}Watching for changes in: ${patterns.join(", ")}`);
+  consola.info(`${prefix}Watching for changes in: ${watchTargets.join(", ")}`);
 
   return watcherHandle;
 }

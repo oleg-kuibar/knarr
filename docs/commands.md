@@ -182,13 +182,13 @@ With `--all`, `--json` prints one aggregate document instead of a summary per pa
 
 `{ packages, pushed, failed, skipped, elapsed, summaries }`
 
-`packages` is how many publishable workspace packages were ordered, and `pushed` how many of them succeeded. `failed` and `skipped` are arrays of package names, the skipped ones being those whose dependency failed first. `summaries` holds the push summary of each package that ran, in dependency order. A failed package makes the command exit 1 after printing the document.
+`packages` is how many publishable workspace packages were ordered, and `pushed` how many of them succeeded. `failed` and `skipped` are arrays of package names, the skipped ones being those whose dependency failed first. `summaries` holds the push summary of each package that ran, in dependency order. Without `--watch`, a failed package makes the command exit 1 after printing the document.
 
 With `--watch`, each push prints its summary as one compact line, so stdout is NDJSON for as long as the watcher runs. `--all --watch` prints no aggregate document. Each package's push is its own line, so every line is a push summary.
 
-With `--watch`, Knarr resolves the build command, runs it once before the initial publish + push, then enters continuous watch mode. If that initial build fails, Knarr skips the initial push so stale output is not published, but the watcher still starts. File changes are detected immediately, then coalesced — rapid saves within the debounce window collapse into a single push. If new changes arrive while a push is in progress, Knarr automatically re-pushes after it finishes so the final state is always pushed.
+With `--watch`, Knarr resolves the build command, runs it once before the initial publish + push, then enters continuous watch mode. If that initial build fails, Knarr skips the initial push so stale output is not published, but the watcher still starts. A failed initial push, from a failing `prepack` or a consumer Knarr can't write to, is reported and the watcher starts too, so the next save retries it. File changes are detected immediately, then coalesced — rapid saves within the debounce window collapse into a single push. If new changes arrive while a push is in progress, Knarr automatically re-pushes after it finishes so the final state is always pushed.
 
-**Build command auto-detection:** When no `--build` command is specified and `--skip-build` is not set, Knarr auto-detects the build command from `package.json` scripts (checks `build`, `compile`, `bundle`, `tsc` in order). If no build script is found, the watcher monitors paths from the `files` field (typically `dist/`). With a build command, it watches source directories that exist (`src/`, `lib/`, `source/`, `app/`, `pages/`, `components/`), skipping any that hold build output (listed in `files`, or the top-level directory of `main`, `module`, or `types`), and falls back to `src/` if none are left. Set `package.json#knarr.watchPatterns` to choose the paths yourself. Build failures get logged but don't kill the watcher.
+**Build command auto-detection:** When no `--build` command is specified and `--skip-build` is not set, Knarr auto-detects the build command from `package.json` scripts (checks `build`, `compile`, `bundle`, `tsc` in order). If no build script is found, the watcher monitors paths from the `files` field (typically `dist/`). A `files` entry that is a glob is watched as the directory above its first glob segment, so `"dist/**/*.js"` watches `dist/`, and a root-level glob such as `"*.js"` watches the package directory. With a build command, it watches source directories that exist (`src/`, `lib/`, `source/`, `app/`, `pages/`, `components/`), skipping any that hold build output (listed in `files`, or the top-level directory of `main`, `module`, or `types`), and falls back to `src/` if none are left. Set `package.json#knarr.watchPatterns` to choose the paths yourself. Build failures get logged but don't kill the watcher.
 
 When watching output dirs directly (no build command), `awaitWriteFinish` is auto-enabled (200ms stability threshold) to avoid triggering on partially-written files.
 
@@ -258,7 +258,7 @@ On startup, `knarr dev`:
 4. Starts watching for file changes
 5. On each change: coalesce → build → publish → push to all consumers
 
-Each watch cycle prints a compact start line and the shared push summary. Build failures do not stop the watcher; Knarr skips that push and shows when the last successful push completed.
+Each watch cycle prints a compact start line and the shared push summary. Build and push failures do not stop the watcher; Knarr reports the failure, shows when the last successful push completed, and retries on your next save. On Windows, stopping the watcher stops the build it started, including what it runs under `cmd.exe`. On Linux and macOS it stops the shell that runs the build, and a build the shell forked can keep running until it finishes.
 
 This is the ideal workflow for library authors:
 
