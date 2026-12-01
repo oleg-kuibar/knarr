@@ -3,9 +3,10 @@ import { resolve, join } from "node:path";
 import { consola } from "../utils/console.js";
 import { pc } from "../utils/colors.js";
 import pLimit from "../utils/concurrency.js";
-import { readConsumerState } from "../core/tracker.js";
+import { readConsumerStateSafe, unreliableStateMessage } from "../core/tracker.js";
 import { getStoreEntry } from "../core/store.js";
 import { exists } from "../utils/fs.js";
+import { errorWithSuggestion } from "../utils/errors.js";
 import { suppressHumanOutput, output } from "../utils/output.js";
 
 const checkLimit = pLimit(4);
@@ -27,8 +28,14 @@ export default defineCommand({
   async run() {
     suppressHumanOutput();
     const consumerPath = resolve(".");
-    const state = await readConsumerState(consumerPath);
-    const links = Object.entries(state.links);
+    const read = await readConsumerStateSafe(consumerPath);
+    if (!read.reliable) {
+      errorWithSuggestion(unreliableStateMessage(consumerPath, read.reason));
+      output({ packages: [] });
+      process.exitCode = 1;
+      return;
+    }
+    const links = Object.entries(read.state.links);
 
     if (links.length === 0) {
       consola.info("No linked packages in this project");

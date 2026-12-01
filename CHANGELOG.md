@@ -8,6 +8,9 @@
 
 ### Fixes
 
+- `knarr status`, `knarr list`, `knarr list --history`, `knarr update`, `knarr restore`, `knarr remove` and `knarr remove --all` exit 1 when they cannot read every link in `.knarr/state.json`. They printed a warning, then an empty list or zero counts, and exited 0, so a script read a successful run off a project whose links Knarr could not see. The error now says which of the four cases it is, and a file a newer Knarr wrote asks you to upgrade Knarr instead of telling you to delete it. `--force` does not override this, because a removal that cannot see a link cannot restore its backup either. Under `--json` the commands still print their one document, with every count at `0`, and the exit code is what reports the failure. `doctor` and `explain` still diagnose such a file, `clean` still keeps the store entries of a project it cannot read, and `reset` is unchanged.
+- A `.knarr/state.json` holding an entry whose package name and version Knarr cannot resolve now stops those commands too, instead of reporting the links that remain and exiting 0. 1.0.0-canary.4 made them work on the remaining links, but Knarr already refuses to write such a file, so `add`, `use` and `push` stopped while `list` and `restore` reported a project that looked healthy and was short a link. The warning still names every entry to remove.
+- The programmatic `readConsumerStateSafe()` returns `reason` alongside `reliable: false`, one of `"corrupt"`, `"newer-version"`, `"dropped-links"` or `"unreadable"`. `readConsumerState()` is unchanged and still drops that detail.
 - `knarr add --from <path> --json` and `knarr use <path> --json` run the source package's detected build, as a run without a terminal does. They used to skip the build under `--json`, so a script linked stale output while the same command without `--json` built first.
 
 ## 1.0.0-canary.6

@@ -4,8 +4,10 @@ import { consola } from "../utils/console.js";
 import type {
   ConfigEdit,
   ConsumerState,
+  ConsumerStateRead,
   ConsumersRegistry,
   LinkEntry,
+  UnreliableStateReason,
 } from "../types.js";
 import {
   getConsumersPath,
@@ -21,7 +23,7 @@ import {
   parseConsumerState,
   parseConsumersRegistry,
 } from "../utils/validators.js";
-import { ownRecord, parseJson } from "../utils/json.js";
+import { isJsonObject, ownRecord, parseJson } from "../utils/json.js";
 
 // ── Consumer State (.knarr/state.json in each consumer project) ──
 
@@ -33,40 +35,79 @@ export async function readConsumerState(
   return state;
 }
 
+function emptyConsumerState(): ConsumerState {
+  return { version: "1", links: ownRecord() };
+}
+
+function declaresNewerStateVersion(value: unknown): boolean {
+  return isJsonObject(value) && typeof value.version === "string" && value.version !== "1";
+}
+
 /**
- * Read consumer state with reliability information.
- * Returns `reliable: true` when the state is trustworthy (valid file or ENOENT).
- * Returns `reliable: false` when the file exists but is corrupt/unreadable,
- * meaning the consumer might have links we can't see.
+ * The error a command prints when it cannot trust `.knarr/state.json`.
+ * Pair it with `errorWithSuggestion()`, whose table holds the recovery step
+ * for each wording here.
+ */
+export function unreliableStateMessage(
+  consumerPath: string,
+  reason: UnreliableStateReason
+): string {
+  const statePath = getConsumerStatePath(consumerPath);
+  switch (reason) {
+    case "corrupt":
+      return `Cannot tell which packages this project has linked: ${statePath} is corrupt.`;
+    case "newer-version":
+      return `Cannot tell which packages this project has linked: ${statePath} was written by a newer version of Knarr.`;
+    case "dropped-links":
+      return `Cannot tell which packages this project has linked: ${statePath} holds entries Knarr cannot use.`;
+    case "unreadable":
+      return `Cannot tell which packages this project has linked: ${statePath} could not be read.`;
+  }
+}
+
+/**
+ * Read consumer state, saying whether it lists every link the project has.
+ * A valid file or a missing one is `reliable: true`. Anything else carries the
+ * `reason`, because the returned `state` then hides links a command must not
+ * report success without.
  */
 export async function readConsumerStateSafe(
   consumerPath: string
-): Promise<{ state: ConsumerState; reliable: boolean }> {
+): Promise<ConsumerStateRead> {
   const statePath = getConsumerStatePath(consumerPath);
+  let content: string;
   try {
-    const content = await readFile(statePath, "utf-8");
-    const parsed = parseConsumerState(parseJson(content));
-    if (!parsed) {
-      consola.warn(`Invalid consumer state in ${statePath}, using defaults`);
-      return { state: { version: "1", links: ownRecord() }, reliable: false };
-    }
-    if (parsed.droppedLinks.length > 0) {
-      const names = parsed.droppedLinks.map((name) => JSON.stringify(name)).join(", ");
-      consola.warn(
-        `Ignoring ${names} in ${statePath}: not a package name and version Knarr can resolve. ` +
-        `Knarr refuses to write to this file until you remove them, so its other links still work.`
-      );
-      return { state: parsed.state, reliable: false };
-    }
-    return { state: parsed.state, reliable: true };
+    content = await readFile(statePath, "utf-8");
   } catch (err) {
     if (isNodeError(err) && err.code === "ENOENT") {
-      // No state file → no links, this is reliable
-      return { state: { version: "1", links: ownRecord() }, reliable: true };
+      return { state: emptyConsumerState(), reliable: true };
     }
     consola.warn(`Failed to read consumer state: ${err instanceof Error ? err.message : String(err)}`);
-    return { state: { version: "1", links: ownRecord() }, reliable: false };
+    return { state: emptyConsumerState(), reliable: false, reason: "unreadable" };
   }
+
+  let value: unknown;
+  try {
+    value = parseJson(content);
+  } catch (err) {
+    consola.warn(`Invalid JSON in ${statePath}: ${err instanceof Error ? err.message : String(err)}`);
+    return { state: emptyConsumerState(), reliable: false, reason: "corrupt" };
+  }
+
+  const parsed = parseConsumerState(value);
+  if (!parsed) {
+    const reason = declaresNewerStateVersion(value) ? "newer-version" : "corrupt";
+    consola.warn(unreliableStateMessage(consumerPath, reason));
+    return { state: emptyConsumerState(), reliable: false, reason };
+  }
+  if (parsed.droppedLinks.length > 0) {
+    const names = parsed.droppedLinks.map((name) => JSON.stringify(name)).join(", ");
+    consola.warn(
+      `Ignoring ${names} in ${statePath}: not a package name and version Knarr can resolve.`
+    );
+    return { state: parsed.state, reliable: false, reason: "dropped-links" };
+  }
+  return { state: parsed.state, reliable: true };
 }
 
 async function writeConsumerState(
@@ -89,13 +130,14 @@ export async function updateConsumerState(
 ): Promise<void> {
   const statePath = getConsumerStatePath(consumerPath);
   await withFileLock(statePath, async () => {
-    const { state, reliable } = await readConsumerStateSafe(consumerPath);
-    if (!reliable) {
+    const read = await readConsumerStateSafe(consumerPath);
+    if (!read.reliable) {
       throw new Error(
-        `Consumer state in ${statePath} is corrupt — refusing to write to avoid destroying existing links. ` +
-        `Delete .knarr/state.json and re-run 'knarr add' for each package.`
+        `${unreliableStateMessage(consumerPath, read.reason)} ` +
+        `Refusing to write to it, which would destroy links Knarr cannot see.`
       );
     }
+    const { state } = read;
     const before = JSON.stringify(state);
     mutate(state);
     if (JSON.stringify(state) === before && (await exists(statePath))) return;

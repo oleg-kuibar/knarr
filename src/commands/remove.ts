@@ -2,7 +2,7 @@ import { defineCommand } from "citty";
 import { resolve, basename } from "node:path";
 import { consola } from "../utils/console.js";
 import { copyBackupIntoPlace, discardBackup, linkedTargetIsKnarrCopy, removeInjected } from "../core/injector.js";
-import { getLink, removeLink, readConsumerState } from "../core/tracker.js";
+import { removeLink, readConsumerStateSafe, unreliableStateMessage } from "../core/tracker.js";
 import { unregisterConsumer, warnOnRefusedRegistryWrite } from "../core/tracker.js";
 import { detectBundler } from "../utils/bundler-detect.js";
 import { removeFromTranspilePackages } from "../utils/nextjs-config.js";
@@ -52,10 +52,16 @@ export default defineCommand({
     const timer = new Timer();
     const consumerPath = resolve(".");
 
+    const read = await readConsumerStateSafe(consumerPath);
+    if (!read.reliable) {
+      errorWithSuggestion(unreliableStateMessage(consumerPath, read.reason));
+      output({ removed: [], failed: [], elapsed: timer.elapsedMs() } satisfies RemoveOutput);
+      process.exitCode = 1;
+      return;
+    }
+
     if (args.all) {
-      // Remove all linked packages
-      const state = await readConsumerState(consumerPath);
-      const links = Object.entries(state.links);
+      const links = Object.entries(read.state.links);
 
       if (links.length === 0) {
         consola.info("No linked packages to remove");
@@ -104,7 +110,7 @@ export default defineCommand({
       process.exit(1);
     }
 
-    const link = await getLink(consumerPath, packageName);
+    const link = read.state.links[packageName];
     if (!link) {
       if (args.force) {
         consola.warn(`Package "${packageName}" is not linked, skipping`);
@@ -214,8 +220,8 @@ export async function removeSinglePackage(
 
   // Remove Vite plugin if this was the last linked package
   if (bundler.type === "vite" && bundler.configFile) {
-    const state = await readConsumerState(consumerPath);
-    if (Object.keys(state.links).length === 0) {
+    const read = await readConsumerStateSafe(consumerPath);
+    if (read.reliable && Object.keys(read.state.links).length === 0) {
       const { removeFromViteConfig } = await import("../utils/vite-config.js");
       const result = await removeFromViteConfig(bundler.configFile);
       if (result.modified) {
