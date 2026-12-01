@@ -128,6 +128,13 @@ describe("knarr CLI entry", () => {
     expect(result.exitCodes).toEqual([1]);
   });
 
+  it("rejects a command flag placed before the command instead of running without it", async () => {
+    const result = await runCli(["--no-scripts", "publish"]);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain('Unknown flag "--no-scripts"');
+    expect(result.exitCodes).toEqual([1]);
+  });
+
   it("names the closest known flag for a mistyped global flag", async () => {
     const result = await runCli(["publish", "--dryrun"]);
     expect(result.stderr).toContain('Unknown flag "--dryrun"');

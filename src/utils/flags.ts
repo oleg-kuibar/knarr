@@ -105,13 +105,19 @@ export function booleanFlag(rawArgs: string[], name: string, alias?: string): bo
 }
 
 export function findUnknownFlag(rawArgs: string[], commandArgs: ArgsDef): UnknownFlag | null {
-  const { accepted, takesValue, longNames } = flagSurface(commandArgs);
+  const beforeCommand = flagSurface({});
+  const afterCommand = flagSurface(commandArgs);
+  let surface = beforeCommand;
 
   for (let i = 0; i < rawArgs.length; i++) {
     const token = rawArgs[i];
     if (token === undefined || token === "--") break;
-    if (token === "-" || !token.startsWith("-")) continue;
+    if (token === "-" || !token.startsWith("-")) {
+      surface = afterCommand;
+      continue;
+    }
 
+    const { accepted, takesValue, longNames } = surface;
     const [flag = token, inlineValue] = token.split("=");
     const name = flag.replace(/^--?/, "");
     if (!accepted.has(name)) {

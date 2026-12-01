@@ -38,6 +38,13 @@ describe("findUnknownFlag", () => {
     expect(findUnknownFlag(["add", "pkg", "--from", "--odd-dir-name"], argsOf(addCommand))).toBeNull();
   });
 
+  it("rejects a command flag placed before the command name, which citty would drop", () => {
+    expect(findUnknownFlag(["--no-scripts", "publish"], argsOf(publishCommand))).toMatchObject({
+      flag: "--no-scripts",
+    });
+    expect(findUnknownFlag(["--verbose", "--json", "publish", "--no-scripts"], argsOf(publishCommand))).toBeNull();
+  });
+
   it("ignores positionals and everything after --", () => {
     expect(findUnknownFlag(["publish", "./some-dir"], argsOf(publishCommand))).toBeNull();
     expect(findUnknownFlag(["publish", "--", "--dryrun"], argsOf(publishCommand))).toBeNull();
