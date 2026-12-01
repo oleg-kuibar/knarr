@@ -10,6 +10,12 @@ declare module "npm-packlist" {
     };
   }
 
-  const packlist: (tree: PackTree) => Promise<string[]>;
+  interface PackOptions {
+    path: string;
+    prefix: string;
+    workspaces: string[];
+  }
+
+  const packlist: (tree: PackTree, options?: PackOptions) => Promise<string[]>;
   export default packlist;
 }

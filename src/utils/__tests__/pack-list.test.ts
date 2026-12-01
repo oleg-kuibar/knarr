@@ -175,6 +175,7 @@ interface PackCase {
   pkg: PackageJson;
   tree: Record<string, string>;
   linkOutside?: { name: string; tree: Record<string, string> };
+  workspaceRoot?: { workspaces: string[] | { packages: string[] }; at: string; tree: Record<string, string> };
 }
 
 const canLinkDirectories = platform() === "win32" || canCreateSymlinks;
@@ -294,6 +295,28 @@ const PACK_CASES: PackCase[] = [
     tree: { "dist/index.js": "" },
   },
   {
+    name: "npm workspace root .gitignore",
+    pkg: { name: "ws-a", version: "1.0.0" },
+    tree: { "index.js": "i", "secret.env": "TOKEN=abc", "kept.js": "k" },
+    workspaceRoot: { workspaces: ["packages/*"], at: "packages/a", tree: { ".gitignore": "secret.env\n" } },
+  },
+  {
+    name: "Yarn-style workspaces object with ignore files between the root and the package",
+    pkg: { name: "ws-b", version: "1.0.0" },
+    tree: { "index.js": "i", "debug.log": "l", "notes.md": "n" },
+    workspaceRoot: {
+      workspaces: { packages: ["./packages/group/*/"] },
+      at: "packages/group/b",
+      tree: { ".gitignore": "*.md\n", "packages/.npmignore": "*.log\n" },
+    },
+  },
+  {
+    name: "package that the root's workspaces leave out",
+    pkg: { name: "ws-c", version: "1.0.0" },
+    tree: { "index.js": "i", "secret.env": "TOKEN=abc" },
+    workspaceRoot: { workspaces: ["packages/*", "!packages/c"], at: "packages/c", tree: { ".gitignore": "secret.env\n" } },
+  },
+  {
     name: "string bin written with a leading ./",
     pkg: { name: "dotbin", version: "1.0.0", files: ["dist"], bin: "./bin/cli.js" },
     tree: { "dist/index.js": "i", "bin/cli.js": "cli", "src/index.ts": "src" },
@@ -352,7 +375,14 @@ describe("resolvePackFiles matches npm pack", () => {
     it.skipIf(needsLink && !canLinkDirectories)(
       packCase.name,
       async () => {
-        const dir = join(tempDir, "pkg");
+        const root = packCase.workspaceRoot;
+        const dir = join(tempDir, root?.at ?? "pkg");
+        if (root) {
+          await writeTree(tempDir, {
+            ...root.tree,
+            "package.json": JSON.stringify({ name: "root", private: true, workspaces: root.workspaces }),
+          });
+        }
         await writeTree(dir, {
           ...packCase.tree,
           "package.json": JSON.stringify(packCase.pkg, null, 2),

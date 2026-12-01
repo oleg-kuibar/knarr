@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- In an npm or Yarn workspace, `knarr publish` applies the workspace root's `.gitignore` or `.npmignore`, and those of the directories between the root and the package, as `npm pack` does. Knarr read ignore files only from the package directory down, so a file the root ignores, such as `secret.env`, was copied into the store and on to every consumer. A package the root's `workspaces` field doesn't list, and every pnpm workspace, keeps its own rules only, as before (#100).
+
 ## 1.0.0-canary.5
 
 Sixth 1.0 release candidate, published under the `canary` dist-tag. On Linux and macOS, stopping watch mode or timing out a lifecycle hook now stops everything the build or hook started, as it already did on Windows.
