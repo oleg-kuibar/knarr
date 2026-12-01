@@ -153,7 +153,7 @@ describe("the --json contract on the built CLI", () => {
     const run = knarr(["remove", "contract-lib", "--json"], app);
 
     expect(run.status).toBe(1);
-    expect(oneDocument(run)).toMatchObject({ removed: [], failed: ["contract-lib"] });
+    expect(oneDocument(run)).toMatchObject({ removedPackages: [], failedPackages: ["contract-lib"] });
     expect(run.stderr).toContain("Failed to remove contract-lib");
   });
 
@@ -171,7 +171,12 @@ describe("the --json contract on the built CLI", () => {
     const run = knarr(["push", "--json"], lib);
 
     expect(run.status).toBe(1);
-    expect(oneDocument(run)).toMatchObject({ name: "contract-lib", failedConsumers: 1 });
+    expect(oneDocument(run)).toMatchObject({
+      event: "push",
+      name: "contract-lib",
+      consumerCount: 1,
+      failedConsumers: 1,
+    });
   });
 
   it("prints one aggregate document for push --all", async () => {
@@ -183,7 +188,7 @@ describe("the --json contract on the built CLI", () => {
 
     expect(run.status).toBe(0);
     const payload = oneDocument(run);
-    expect(payload).toMatchObject({ packages: 2, pushed: 2, failed: [], skipped: [] });
+    expect(payload).toMatchObject({ packageCount: 2, pushed: 2, failedPackages: [], skippedPackages: [] });
     expect(payload.summaries).toHaveLength(2);
   });
 
@@ -197,6 +202,7 @@ describe("the --json contract on the built CLI", () => {
     expect(run.status).toBe(0);
     const lines = run.stdout.trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
     expect(lines.map((line) => line.name)).toEqual(["ws-a", "ws-b"]);
+    expect(lines.map((line) => line.event)).toEqual(["push", "push"]);
     expect(lines.every((line) => Array.isArray(line.consumerResults))).toBe(true);
   });
 
@@ -207,7 +213,7 @@ describe("the --json contract on the built CLI", () => {
 
     expect(run.status).toBe(0);
     expect(run.stdout.trim().split("\n")).toHaveLength(1);
-    expect(oneDocument(run)).toMatchObject({ name: "contract-lib", dryRun: true });
+    expect(oneDocument(run)).toMatchObject({ event: "push", name: "contract-lib", dryRun: true });
   });
 
   it("exits 1 when publish -r fails a package, and skips private ones", async () => {
@@ -224,7 +230,7 @@ describe("the --json contract on the built CLI", () => {
     const run = knarr(["publish", "-r", "--json"], root);
 
     expect(run.status).toBe(1);
-    expect(oneDocument(run)).toMatchObject({ packages: 3, published: 1, skipped: 1, failed: 1 });
+    expect(oneDocument(run)).toMatchObject({ packageCount: 3, published: 1, skipped: 1, failed: 1 });
   });
 
   it("exits 0 when publish -r only skips private packages, versioned or not", async () => {
@@ -239,7 +245,7 @@ describe("the --json contract on the built CLI", () => {
     const run = knarr(["publish", "-r", "--json"], root);
 
     expect(run.status).toBe(0);
-    expect(oneDocument(run)).toMatchObject({ packages: 2, published: 1, skipped: 1, failed: 0 });
+    expect(oneDocument(run)).toMatchObject({ packageCount: 2, published: 1, skipped: 1, failed: 0 });
   });
 
   it("publish -r publishes a private package whose publishConfig.directory manifest is public", async () => {
@@ -259,7 +265,7 @@ describe("the --json contract on the built CLI", () => {
     const run = knarr(["publish", "-r", "--json"], root);
 
     expect(run.status).toBe(0);
-    expect(oneDocument(run)).toMatchObject({ packages: 1, published: 1, skipped: 0, failed: 0 });
+    expect(oneDocument(run)).toMatchObject({ packageCount: 1, published: 1, skipped: 0, failed: 0 });
   });
 
   it("exits 1 when remove --all fails to remove a package", async () => {
@@ -269,7 +275,7 @@ describe("the --json contract on the built CLI", () => {
     const run = knarr(["remove", "--all", "--yes", "--json"], app);
 
     expect(run.status).toBe(1);
-    expect(oneDocument(run)).toMatchObject({ removed: [], failed: ["contract-lib"] });
+    expect(oneDocument(run)).toMatchObject({ removedPackages: [], failedPackages: ["contract-lib"] });
   });
 
   it("exits 1 when rollback names a build that is not in history", async () => {

@@ -160,7 +160,7 @@ async function checkMissingDeps(
 
 ### `doPush(packageDir, options?)`
 
-Publish a package to the store, then inject into all registered consumers. Used internally by both `push` and `dev` commands. It resolves with a `PushSummary`: the package `name`, `version` and `buildId`, whether the store was unchanged (`noChange`), consumer counts (`consumers`, `updatedConsumers`, `failedConsumers`, `skippedConsumers`), file counts, `elapsed` milliseconds, and one `PushConsumerResult` per consumer in `consumerResults`.
+Publish a package to the store, then inject into all registered consumers. Used internally by both `push` and `dev` commands. It resolves with a `PushSummary`: `event` (always `"push"`, the discriminator for watch-mode NDJSON readers), the package `name`, `version` and `buildId`, whether the store was unchanged (`noChange`), consumer counts (`consumerCount`, `updatedConsumers`, `failedConsumers`, `skippedConsumers`), file counts, `elapsed` milliseconds, and one `PushConsumerResult` per consumer in `consumerResults`.
 
 ```typescript
 async function doPush(

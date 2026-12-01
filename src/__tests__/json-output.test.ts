@@ -142,16 +142,16 @@ describe("--json output keeps one shape per command", () => {
 
   it("remove", async () => {
     const emptyAll = await runJson(remove, ["--all", "--yes"]);
-    const notLinked = await runJson(remove, ["test-lib", "--force"]);
+    const notLinked = await runJson(remove, ["test-lib"]);
     await linkTestLib();
     const single = await runJson(remove, ["test-lib"]);
     await linkTestLib();
     const all = await runJson(remove, ["--all", "--yes"]);
 
-    expect(emptyAll).toMatchObject({ removed: [], failed: [] });
-    expect(notLinked).toMatchObject({ removed: [], failed: [] });
-    expect(single).toMatchObject({ removed: ["test-lib"], failed: [] });
-    expect(all).toMatchObject({ removed: ["test-lib"], failed: [] });
+    expect(emptyAll).toMatchObject({ removedPackages: [], failedPackages: [] });
+    expect(notLinked).toMatchObject({ removedPackages: [], failedPackages: [] });
+    expect(single).toMatchObject({ removedPackages: ["test-lib"], failedPackages: [] });
+    expect(all).toMatchObject({ removedPackages: ["test-lib"], failedPackages: [] });
     for (const payload of [notLinked, single, all]) {
       expect(keys(payload)).toEqual(keys(emptyAll));
     }
@@ -199,7 +199,7 @@ describe("--json keeps stdout to one document", () => {
     await linkTestLib();
     cancelPrompts();
 
-    expect(await runJson(remove, ["--all"])).toMatchObject({ removed: [], failed: [] });
+    expect(await runJson(remove, ["--all"])).toMatchObject({ removedPackages: [], failedPackages: [] });
   });
 
   it("reset prints the empty shape when the confirm is cancelled", async () => {

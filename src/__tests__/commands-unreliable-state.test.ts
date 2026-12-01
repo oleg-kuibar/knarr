@@ -82,12 +82,12 @@ const COMMANDS: [
   [
     "remove",
     (cwd) => runCli(removeCommand, ["test-lib"], { cwd }),
-    { removed: [], failed: [] },
+    { removedPackages: [], failedPackages: [] },
   ],
   [
     "remove --all",
     (cwd) => runCli(removeCommand, ["--all", "--yes"], { cwd }),
-    { removed: [], failed: [] },
+    { removedPackages: [], failedPackages: [] },
   ],
 ];
 
@@ -105,12 +105,12 @@ describe.each(BROKEN_STATE)("state.json with %s", (_label, content, message) => 
 });
 
 describe("knarr remove with state.json it cannot read", () => {
-  it("leaves the file and the injected package alone, even with --force", async () => {
+  it("leaves the file and the injected package alone", async () => {
     await linkLib(sb);
     const corrupt = "{not json";
     await writeState(corrupt);
 
-    const result = await runCli(removeCommand, ["test-lib", "--force"], { cwd: sb.consumer });
+    const result = await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer });
 
     expect(result.exitCode).toBe(1);
     expect(await readFile(statePath(), "utf-8")).toBe(corrupt);

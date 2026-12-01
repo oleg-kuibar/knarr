@@ -13,6 +13,15 @@ import { objectField, readJsonObject, stringField } from "../utils/json.js";
 
 const publishLimit = pLimit(4);
 
+export interface PublishRecursiveOutput {
+  recursive: true;
+  packageCount: number;
+  published: number;
+  skipped: number;
+  failed: number;
+  elapsed: number;
+}
+
 export default defineCommand({
   meta: {
     name: "publish",
@@ -118,12 +127,12 @@ export default defineCommand({
       );
       output({
         recursive: true,
-        packages: packages.length,
+        packageCount: packages.length,
         published,
         skipped,
         failed,
         elapsed: timer.elapsedMs(),
-      });
+      } satisfies PublishRecursiveOutput);
       if (failed > 0) process.exitCode = 1;
     } else {
       verbose(`[publish] Publishing from ${dir}`);

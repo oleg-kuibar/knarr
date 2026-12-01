@@ -17,6 +17,19 @@ import { ownRecord } from "../utils/json.js";
 import type { OwnRecord } from "../types.js";
 import { suppressHumanOutput, output } from "../utils/output.js";
 
+export interface ListStoreOutput {
+  entries: {
+    name: string;
+    version: string;
+    buildId: string | null;
+    publishedAt: string;
+    sourcePath: string;
+    consumerCount: number;
+    size: number;
+  }[];
+  totalSize: number;
+}
+
 export interface ListHistoryOutput {
   history: OwnRecord<
     { buildId: string; publishedAt: string; replacedAt: string; contentHash: string }[]
@@ -42,6 +55,12 @@ export default defineCommand({
   },
   async run({ args }) {
     suppressHumanOutput();
+    if (args.store && args.history) {
+      errorWithSuggestion(
+        "--store and --history list different things. Run `knarr list --store` for the global store, or `knarr list --history` for this project's build history."
+      );
+      process.exit(1);
+    }
     if (args.store) {
       await listStore();
     } else if (args.history) {
@@ -101,7 +120,7 @@ async function listStore() {
 
   if (entries.length === 0) {
     consola.info("Knarr store is empty");
-    output({ entries: [], totalSize: 0 });
+    output({ entries: [], totalSize: 0 } satisfies ListStoreOutput);
     return;
   }
 
@@ -113,14 +132,14 @@ async function listStore() {
   const totalSize = sizes.reduce((sum, s) => sum + s, 0);
 
   consola.info(`Store entries (${entries.length}, ${formatBytes(totalSize)} total):\n`);
-  const storeEntries = [];
+  const storeEntries: ListStoreOutput["entries"] = [];
   for (const [i, entry] of entries.entries()) {
     const size = sizes[i] ?? 0;
     const age = getRelativeTime(new Date(entry.meta.publishedAt));
     const buildTag = entry.meta.buildId ? `[${entry.meta.buildId}]` : "[--------]";
-    const consumers = registry[entry.name]?.length ?? 0;
-    const consumersTag = consumers > 0
-      ? pc.green(`${consumers} consumer${consumers > 1 ? "s" : ""}`)
+    const consumerCount = registry[entry.name]?.length ?? 0;
+    const consumersTag = consumerCount > 0
+      ? pc.green(`${consumerCount} consumer${consumerCount > 1 ? "s" : ""}`)
       : pc.dim("no consumers");
     consola.log(
       `  ${pc.cyan(entry.name)} ${pc.dim("@" + entry.version)} ${pc.dim(buildTag)}  ${pc.dim(formatBytes(size))}  ${pc.dim(`published ${age}`)}  ${consumersTag}`
@@ -132,11 +151,11 @@ async function listStore() {
       buildId: entry.meta.buildId ?? null,
       publishedAt: entry.meta.publishedAt,
       sourcePath: entry.meta.sourcePath,
-      consumers,
+      consumerCount,
       size,
     });
   }
-  output({ entries: storeEntries, totalSize });
+  output({ entries: storeEntries, totalSize } satisfies ListStoreOutput);
 }
 
 async function listHistory() {

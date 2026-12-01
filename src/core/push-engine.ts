@@ -42,12 +42,13 @@ export interface PushConsumerResult {
 }
 
 export interface PushSummary {
+  event: "push";
   name: string;
   version: string;
   buildId: string;
   noChange: boolean;
   skippedReason: string | null;
-  consumers: number;
+  consumerCount: number;
   updatedConsumers: number;
   failedConsumers: number;
   skippedConsumers: number;
@@ -109,7 +110,7 @@ export async function doPush(
     const consumers = await getConsumers(result.name);
     const summary = createEmptySummary(result.name, result.version, result.buildId, timer.elapsedMs());
     summary.skippedReason = "dry-run";
-    summary.consumers = consumers.length;
+    summary.consumerCount = consumers.length;
     summary.skippedConsumers = consumers.length;
     summary.consumerResults = consumers.map((consumerPath) => ({
       consumerPath,
@@ -350,12 +351,13 @@ export async function pushStoreEntry(
   }
 
   const summary: PushSummary = {
+    event: "push",
     name: entry.name,
     version: entry.version,
     buildId,
     noChange: false,
     skippedReason: null,
-    consumers: consumers.length,
+    consumerCount: consumers.length,
     updatedConsumers: updatedCount,
     failedConsumers: failedCount,
     skippedConsumers: skippedCount,
@@ -381,12 +383,13 @@ function createEmptySummary(
   elapsed: number
 ): PushSummary {
   return {
+    event: "push",
     name,
     version,
     buildId,
     noChange: false,
     skippedReason: null,
-    consumers: 0,
+    consumerCount: 0,
     updatedConsumers: 0,
     failedConsumers: 0,
     skippedConsumers: 0,

@@ -137,7 +137,7 @@ describe("knarr publish", () => {
     });
 
     const run = await runCli(publishCommand, ["--recursive"], { cwd: root });
-    expect(run.json).toMatchObject({ recursive: true, packages: 2, published: 2, skipped: 0, failed: 0 });
+    expect(run.json).toMatchObject({ recursive: true, packageCount: 2, published: 2, skipped: 0, failed: 0 });
     expect(await exists(join(storePackage("pkg-a"), "dist", "index.js"))).toBe(true);
     expect(await exists(join(storePackage("pkg-b"), "dist", "index.js"))).toBe(true);
 
@@ -152,7 +152,7 @@ describe("knarr publish", () => {
     });
 
     const run = await runCli(publishCommand, ["--recursive"], { cwd: root, flags: ["--json"] });
-    expect(run.json).toMatchObject({ packages: 2, published: 1, failed: 1 });
+    expect(run.json).toMatchObject({ packageCount: 2, published: 1, failed: 1 });
     expect(await exists(storePackage("pkg-a"))).toBe(true);
     expect(await exists(storePackage("pkg-b"))).toBe(false);
   });

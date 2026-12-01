@@ -2,13 +2,25 @@
 
 ## Unreleased
 
+### Breaking
+
+After 1.0 the `--json` output of every command is a stability contract (`docs/adr/0005-stability-policy-for-1-0.md`), so these keys are renamed now, while renaming them is still free. A key that holds a count ends in `Count`, and a key that holds a list of package names ends in `Packages`.
+
+- `knarr publish --recursive --json` renames `packages` to `packageCount`. The key held a count, not the list of packages its name promised.
+- `knarr push --all --json` renames `packages` to `packageCount`, `failed` to `failedPackages` and `skipped` to `skippedPackages`, so each name says whether it holds a count or a list of package names. `pushed` is unchanged.
+- `knarr push --json` and `knarr dev --json` rename the push summary's `consumers` to `consumerCount`, and every summary now carries `event: "push"`. In watch mode each line of NDJSON is one such summary, so a reader switches on `event` instead of guessing a line's kind from its other keys. The programmatic `PushSummary` type changes with it.
+- `knarr remove --json` renames `removed` to `removedPackages` and `failed` to `failedPackages`.
+- `knarr remove <package>` on a package that is not linked now says there is nothing to remove and exits 0, where it printed an error and exited 1. Removing the same package twice ends the same way as removing it once, so a teardown script no longer has to know whether the link survived. `remove --force` is gone, because skipping that one error was all it did, and Knarr now reports it as an unknown flag and exits 1. Drop it from any script that passes it.
+- `knarr list --store --json` renames each entry's `consumers` to `consumerCount`.
+- `knarr list --store --history` exits 1 and names the conflict. It used to list the store and ignore `--history` without a word.
+
 ### Changes
 
 - `~/.knarr/consumers.json` now carries a format version: `{ "version": "1", "consumers": { "<package>": ["<project>"] } }`. The registry used to be a bare map of package name to project paths, which left no room to mark a later format change. Knarr still reads the old flat form and rewrites it in the new form on the next registry write, so no action is needed. A registry whose `version` is not `"1"` was written by a newer Knarr: `add`, `remove` and `clean` refuse to touch it and `doctor` fails its "Global registry" check, rather than treating it as empty. Knarr 1.0.0-canary.6 and earlier cannot read a registry this version has written. Downgrading means deleting `~/.knarr/consumers.json` and re-running `knarr add` in each consumer project.
 
 ### Fixes
 
-- `knarr status`, `knarr list`, `knarr list --history`, `knarr update`, `knarr restore`, `knarr remove` and `knarr remove --all` exit 1 when they cannot read every link in `.knarr/state.json`. They printed a warning, then an empty list or zero counts, and exited 0, so a script read a successful run off a project whose links Knarr could not see. The error now says which of the four cases it is, and a file a newer Knarr wrote asks you to upgrade Knarr instead of telling you to delete it. `--force` does not override this, because a removal that cannot see a link cannot restore its backup either. Under `--json` the commands still print their one document, with every count at `0`, and the exit code is what reports the failure. `doctor` and `explain` still diagnose such a file, `clean` still keeps the store entries of a project it cannot read, and `reset` is unchanged.
+- `knarr status`, `knarr list`, `knarr list --history`, `knarr update`, `knarr restore`, `knarr remove` and `knarr remove --all` exit 1 when they cannot read every link in `.knarr/state.json`. They printed a warning, then an empty list or zero counts, and exited 0, so a script read a successful run off a project whose links Knarr could not see. The error now says which of the four cases it is, and a file a newer Knarr wrote asks you to upgrade Knarr instead of telling you to delete it. Under `--json` the commands still print their one document, with every count at `0`, and the exit code is what reports the failure. `doctor` and `explain` still diagnose such a file, `clean` still keeps the store entries of a project it cannot read, and `reset` is unchanged.
 - A `.knarr/state.json` holding an entry whose package name and version Knarr cannot resolve now stops those commands too, instead of reporting the links that remain and exiting 0. 1.0.0-canary.4 made them work on the remaining links, but Knarr already refuses to write such a file, so `add`, `use` and `push` stopped while `list` and `restore` reported a project that looked healthy and was short a link. The warning still names every entry to remove.
 - The programmatic `readConsumerStateSafe()` returns `reason` alongside `reliable: false`, one of `"corrupt"`, `"newer-version"`, `"dropped-links"` or `"unreadable"`. `readConsumerState()` is unchanged and still drops that detail.
 - `knarr add --from <path> --json` and `knarr use <path> --json` run the source package's detected build, as a run without a terminal does. They used to skip the build under `--json`, so a script linked stale output while the same command without `--json` built first.
