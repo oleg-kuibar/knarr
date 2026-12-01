@@ -141,6 +141,21 @@ describe("knarr CLI entry", () => {
     expect(result.exitCodes).toEqual([]);
   });
 
+  it("honors a global flag in the camelCase spelling it accepts", async () => {
+    const result = await runCli(["list", "--dryRun", "--json"]);
+    expect(JSON.parse(result.stdout)).toMatchObject({ dryRun: true });
+  });
+
+  it("honors a global flag given as --flag=value", async () => {
+    const result = await runCli(["list", "--json=true"]);
+    expect(JSON.parse(result.stdout)).toEqual({ packages: [] });
+  });
+
+  it("treats --no-dry-run as off", async () => {
+    const result = await runCli(["list", "--dry-run", "--no-dry-run", "--json"]);
+    expect(JSON.parse(result.stdout)).toEqual({ packages: [] });
+  });
+
   it("prints the version as one JSON document and no usage text for --version --json", async () => {
     const result = await runCli(["--version", "--json"]);
     expect(JSON.parse(result.stdout)).toEqual({ version: "0.0.0-dev" });

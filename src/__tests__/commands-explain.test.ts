@@ -3,6 +3,7 @@ import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import explainCommand from "../commands/explain.js";
 import { publish } from "../core/publisher.js";
+import { normalizePath } from "../utils/paths.js";
 import { createSandbox, destroySandbox, linkLib, readJson, runCli, writeJson, type Sandbox } from "./helpers/cli.js";
 
 let sb: Sandbox;
@@ -168,6 +169,19 @@ describe("knarr explain", () => {
       issues: ["current project is not registered for pushes"],
       suggestedAction: "Run 'knarr add test-lib' again to refresh registration.",
     });
+  });
+
+  it("counts a registration whose path differs only by case as this project on win32", async () => {
+    const originalPlatform = process.platform;
+    await linkLib(sb);
+    await writeJson(registryPath(), { "test-lib": [normalizePath(sb.consumer).toUpperCase()] });
+    Object.defineProperty(process, "platform", { value: "win32", configurable: true });
+    try {
+      const pkg = await explainLib();
+      expect(pkg.issues).not.toContain("current project is not registered for pushes");
+    } finally {
+      Object.defineProperty(process, "platform", { value: originalPlatform, configurable: true });
+    }
   });
 
   it("describes other registered consumers, including deleted and corrupt ones", async () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ArgsDef, CommandDef } from "citty";
-import { findUnknownFlag } from "../flags.js";
+import { booleanFlag, findUnknownFlag } from "../flags.js";
 import addCommand from "../../commands/add.js";
 import devCommand from "../../commands/dev.js";
 import publishCommand from "../../commands/publish.js";
@@ -78,5 +78,26 @@ describe("findUnknownFlag", () => {
       flag: "--debounc",
       suggestion: "--debounce",
     });
+  });
+});
+
+describe("booleanFlag", () => {
+  it("reads every spelling findUnknownFlag accepts", () => {
+    expect(booleanFlag(["publish", "--dry-run"], "dry-run")).toBe(true);
+    expect(booleanFlag(["publish", "--dryRun"], "dry-run")).toBe(true);
+    expect(booleanFlag(["publish", "--dry-run=true"], "dry-run")).toBe(true);
+    expect(booleanFlag(["publish", "-v"], "verbose", "v")).toBe(true);
+  });
+
+  it("is off when absent, negated or set to false", () => {
+    expect(booleanFlag(["publish"], "dry-run")).toBe(false);
+    expect(booleanFlag(["publish", "--no-dry-run"], "dry-run")).toBe(false);
+    expect(booleanFlag(["publish", "--dry-run", "--no-dry-run"], "dry-run")).toBe(false);
+    expect(booleanFlag(["publish", "--dry-run=false"], "dry-run")).toBe(false);
+  });
+
+  it("ignores a matching word that is not a flag", () => {
+    expect(booleanFlag(["add", "json"], "json")).toBe(false);
+    expect(booleanFlag(["publish", "--", "--dry-run"], "dry-run")).toBe(false);
   });
 });
