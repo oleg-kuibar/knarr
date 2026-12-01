@@ -317,9 +317,6 @@ async function maybeBuildSource(
       consola.info("Skipping build before publish");
       return { buildCmd, ran: false, skipped: true };
     }
-  } else if (!explicit && isJsonOutput() && !options.yes) {
-    verbose(`[add] Detected build command but skipping in json mode: ${buildCmd}`);
-    return { buildCmd, ran: false, skipped: true };
   }
 
   consola.info(
@@ -354,11 +351,11 @@ async function workspaceRootFor(sourcePath: string): Promise<string | null> {
 async function explainBuildFailure(sourcePath: string): Promise<void> {
   if (!(await exists(join(sourcePath, "node_modules")))) {
     const pm = (await inspectProjectPackageManager(sourcePath)).resolve().packageManager;
-    consola.info(
+    consola.warn(
       `Suggestion: ${sourcePath} has no node_modules. Run \`${pm} install\` there, then retry.`
     );
   }
-  consola.info("Suggestion: if the package is already built, re-run with --skip-build.");
+  consola.warn("Suggestion: if the package is already built, re-run with --skip-build.");
 }
 
 async function handleMissingDeps(

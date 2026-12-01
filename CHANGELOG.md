@@ -7,17 +7,18 @@
 - A `main`, `module`, `types`, `typings`, `exports` or `bin` target that does not exist on disk is now a pre-flight error, not a warning. `knarr check` exits 1 for it, and `knarr publish`, `knarr push`, `knarr add --from` and `knarr use` stop before anything reaches the store and list the issues. Every one of those commands takes `--no-check` to publish anyway. A package that published while its entry points pointed nowhere now fails, which is the point: the consumer got a copy it could not import.
 - `knarr check` exits 1 whenever an issue has severity `error`. It exited 0 for a missing entry point because every path check was a warning, so the command passed a package that no consumer could import.
 
+### Changes
+
+- `PublishOptions.preflight` and `PushOptions.preflight` take `"report"` or `"enforce"`. Omitted, no checks run, so existing callers are unaffected. `"enforce"` throws the new `PreflightError`.
+- `PreflightIssue.code` is now the `PreflightCode` union instead of `string`. New exports: `PREFLIGHT_CODES`, `PreflightError`, `PreflightCode`, `PreflightMode`.
+
 ### Fixes
 
 - `--no-check` does something. Pre-flight checks ran and printed, then published regardless, so the flag only changed the output.
 - A missing `bin` target reports `BIN_PATH_MISSING`. The code was documented but never emitted, because every path check reported `MISSING_PATH`. `PREFLIGHT_CODES` now lists every code the checks emit, and a test holds it to the set documented in `docs/commands.md`.
 - Pre-flight checks resolve paths against the tree that will be published. `publishConfig.main`, `publishConfig.exports` and the other path overrides win over the top-level fields, and a `publishConfig.directory` is checked from that directory. Such a package was reported as broken when it was not.
 - `knarr push --watch` and `knarr dev` print pre-flight errors and push anyway, so a save that leaves an entry point missing mid-build does not stop the watcher.
-
-### API
-
-- `PublishOptions.preflight` and `PushOptions.preflight` take `"report"` or `"enforce"`. Omitted, no checks run, so existing callers are unaffected. `"enforce"` throws the new `PreflightError`.
-- `PreflightIssue.code` is now the `PreflightCode` union instead of `string`. New exports: `PREFLIGHT_CODES`, `PreflightError`, `PreflightCode`, `PreflightMode`.
+- `knarr add --from <path> --json` and `knarr use <path> --json` run the source package's detected build, as a run without a terminal does. They used to skip the build under `--json`, so a script linked stale output while the same command without `--json` built first.
 
 ## 1.0.0-canary.6
 
