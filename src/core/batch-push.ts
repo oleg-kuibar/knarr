@@ -53,6 +53,7 @@ export async function doPushAll(
   options: PushAllOptions = {}
 ): Promise<PushAllSummary> {
   const timer = new Timer();
+  const streamEachPush = isNdjsonOutput();
 
   const discovered = await buildWorkspaceGraph(startDir);
   const graph = filterPublishableWorkspaceGraph(discovered);
@@ -66,7 +67,7 @@ export async function doPushAll(
       elapsed: timer.elapsedMs(),
       summaries: [],
     };
-    output(empty);
+    if (!streamEachPush) output(empty);
     return empty;
   }
   const privateCount = discovered.packages.length - graph.packages.length;
@@ -101,7 +102,6 @@ export async function doPushAll(
   const failed: string[] = [];
   const skipped: string[] = [];
   const summaries: PushSummary[] = [];
-  const streamEachPush = isNdjsonOutput();
 
   for (const name of ordered) {
     const dir = nameToDir.get(name);
