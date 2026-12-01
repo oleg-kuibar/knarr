@@ -230,10 +230,7 @@ export async function startWatcher(
   // Disabled when a build command manages the pipeline (build finishes before push).
   const awfOption = options.buildCmd
     ? false
-    : options.awaitWriteFinish ?? {
-        stabilityThreshold: 200,
-        pollInterval: 50,
-      };
+    : { stabilityThreshold: 200, pollInterval: 50 };
 
   // WebContainers and WSL Windows mounts can miss native fs events.
   const usePolling = shouldUsePolling(watchDir);

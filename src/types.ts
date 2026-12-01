@@ -107,10 +107,6 @@ export interface WatchOptions {
   notify?: boolean;
   /** Prefix for log lines, e.g. the package name when several watchers run (dev --all) */
   label?: string;
-  /** Enable awaitWriteFinish for large/slow writes (auto-enabled when no buildCmd) */
-  awaitWriteFinish?:
-    | boolean
-    | { stabilityThreshold: number; pollInterval: number };
 }
 
 /** Package.json fields we care about */

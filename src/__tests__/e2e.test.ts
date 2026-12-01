@@ -372,7 +372,7 @@ describe("backup, restore, and remove flow", () => {
   });
 
   it("restores backup after remove", async () => {
-    const { backupExisting, restoreBackup } = await import("../core/injector.js");
+    const { backupExisting, copyBackupIntoPlace, discardBackup } = await import("../core/injector.js");
 
     // Create original installation
     const nmDir = join(consumer1, "node_modules", "@example", "api-client");
@@ -386,8 +386,9 @@ describe("backup, restore, and remove flow", () => {
     await writeFile(join(nmDir, "index.js"), "// Knarr version");
 
     // Restore
-    const restored = await restoreBackup(consumer1, "@example/api-client", "npm");
+    const restored = await copyBackupIntoPlace(consumer1, "@example/api-client", "npm");
     expect(restored).toBe(true);
+    await discardBackup(consumer1, "@example/api-client");
 
     const content = await readFile(join(nmDir, "index.js"), "utf-8");
     expect(content).toBe("// npm-installed v0.9.0");
@@ -398,8 +399,8 @@ describe("backup, restore, and remove flow", () => {
   });
 
   it("returns false when no backup exists", async () => {
-    const { restoreBackup } = await import("../core/injector.js");
-    const result = await restoreBackup(consumer1, "@example/api-client", "npm");
+    const { copyBackupIntoPlace } = await import("../core/injector.js");
+    const result = await copyBackupIntoPlace(consumer1, "@example/api-client", "npm");
     expect(result).toBe(false);
   });
 
