@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { consola } from "../utils/console.js";
 import type {
+  ConfigEdit,
   ConsumerState,
   ConsumersRegistry,
   LinkEntry,
@@ -11,6 +12,7 @@ import {
   getConsumerStatePath,
   getConsumerKnarrDir,
   normalizePath,
+  samePath,
 } from "../utils/paths.js";
 import { ensureDir, ensurePrivateDir, exists, atomicWriteFile, isNodeError } from "../utils/fs.js";
 import { withFileLock } from "../utils/lockfile.js";
@@ -39,12 +41,20 @@ export async function readConsumerStateSafe(
   const statePath = getConsumerStatePath(consumerPath);
   try {
     const content = await readFile(statePath, "utf-8");
-    const state = parseConsumerState(parseJson(content));
-    if (!state) {
+    const parsed = parseConsumerState(parseJson(content));
+    if (!parsed) {
       consola.warn(`Invalid consumer state in ${statePath}, using defaults`);
       return { state: { version: "1", links: ownRecord() }, reliable: false };
     }
-    return { state, reliable: true };
+    if (parsed.droppedLinks.length > 0) {
+      const names = parsed.droppedLinks.map((name) => JSON.stringify(name)).join(", ");
+      consola.warn(
+        `Ignoring ${names} in ${statePath}: not a package name and version Knarr can resolve. ` +
+        `Knarr refuses to write to this file until you remove them, so its other links still work.`
+      );
+      return { state: parsed.state, reliable: false };
+    }
+    return { state: parsed.state, reliable: true };
   } catch (err) {
     if (isNodeError(err) && err.code === "ENOENT") {
       // No state file → no links, this is reliable
@@ -97,6 +107,19 @@ export async function addLink(
 ): Promise<void> {
   await updateConsumerState(consumerPath, (state) => {
     state.links[packageName] = entry;
+  });
+}
+
+/** Record that Knarr added a consumer-config entry for an existing link */
+export async function recordConfigEdit(
+  consumerPath: string,
+  packageName: string,
+  edit: ConfigEdit
+): Promise<void> {
+  await updateConsumerState(consumerPath, (state) => {
+    const link = state.links[packageName];
+    if (!link) return;
+    link.configEdits = [...new Set([...(link.configEdits ?? []), edit])];
   });
 }
 
@@ -195,7 +218,7 @@ export async function registerConsumer(
       registry[packageName] = [];
     }
     const normalized = normalizePath(consumerPath);
-    if (!registry[packageName].includes(normalized)) {
+    if (!registry[packageName].some((p) => samePath(p, normalized))) {
       registry[packageName].push(normalized);
     }
     await writeConsumersRegistry(registry);
@@ -213,7 +236,7 @@ export async function unregisterConsumer(
     if (!registry[packageName]) return;
     const normalized = normalizePath(consumerPath);
     registry[packageName] = registry[packageName].filter(
-      (p) => p !== normalized
+      (p) => !samePath(p, normalized)
     );
     if (registry[packageName].length === 0) {
       delete registry[packageName];

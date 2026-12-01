@@ -2,8 +2,9 @@ import { describe, expect, it } from "vitest";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { filterPublishableWorkspaceGraph, parseCatalogs } from "../workspace.js";
+import { buildWorkspaceGraph, filterPublishableWorkspaceGraph, parseCatalogs } from "../workspace.js";
 import type { WorkspaceGraph } from "../workspace.js";
+import { createWorkspace } from "../../__tests__/helpers/workspace.js";
 
 describe("filterPublishableWorkspaceGraph", () => {
   it("removes private packages and edges to them", () => {
@@ -35,6 +36,21 @@ describe("filterPublishableWorkspaceGraph", () => {
   });
 });
 
+describe("buildWorkspaceGraph", () => {
+  it("finds packages listed by a flow-style pnpm-workspace.yaml", async () => {
+    const root = await createWorkspace([{ name: "a" }, { name: "b" }]);
+    try {
+      await writeFile(join(root, "pnpm-workspace.yaml"), "packages: ['packages/*']\n");
+
+      const graph = await buildWorkspaceGraph(root);
+
+      expect(graph.packages.map((pkg) => pkg.name).sort()).toEqual(["a", "b"]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("parseCatalogs", () => {
   it("strips inline comments from catalog versions", async () => {
     const root = await mkdtemp(join(tmpdir(), "KNARR-workspace-"));
@@ -63,6 +79,37 @@ describe("parseCatalogs", () => {
       expect(catalogs.default.hashy).toBe("npm:pkg#tag");
       expect(catalogs.named.legacy?.react).toBe("^18.0.0");
       expect(catalogs.named.legacy?.["@scope/pkg"]).toBe("^0.9.0");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each([1, 4, 8])("reads catalogs indented with %i spaces", async (width) => {
+    const root = await mkdtemp(join(tmpdir(), "KNARR-workspace-indent-"));
+    const pad = (level: number) => " ".repeat(width * level);
+    try {
+      await writeFile(
+        join(root, "pnpm-workspace.yaml"),
+        [
+          "catalog:",
+          `${pad(1)}react: ^19.0.0`,
+          "catalogs:",
+          `${pad(1)}legacy:`,
+          `${pad(2)}react: ^18.0.0`,
+          `${pad(2)}lodash: ^3.0.0`,
+          `${pad(1)}next:`,
+          `${pad(2)}react: ^20.0.0`,
+          "overrides:",
+          `${pad(1)}left: ^1.0.0`,
+          "",
+        ].join("\n")
+      );
+
+      const catalogs = await parseCatalogs(root);
+
+      expect({ ...catalogs.default }).toEqual({ react: "^19.0.0" });
+      expect({ ...catalogs.named.legacy }).toEqual({ react: "^18.0.0", lodash: "^3.0.0" });
+      expect({ ...catalogs.named.next }).toEqual({ react: "^20.0.0" });
     } finally {
       await rm(root, { recursive: true, force: true });
     }

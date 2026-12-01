@@ -1,5 +1,6 @@
 import { consola } from "./console.js";
 import { pc } from "./colors.js";
+import { verbose } from "./logger.js";
 
 interface Suggestion {
   pattern: RegExp;
@@ -73,9 +74,19 @@ const SUGGESTIONS: Suggestion[] = [
   },
   {
     pattern: /Invalid package name/i,
-    message: "Package names must be non-empty. Use format: package-name or @scope/package-name.",
+    message: "Package names are lowercase. Use format: package-name or @scope/package-name.",
   },
 ];
+
+/**
+ * End a command on an error: print its message and a suggestion, keep the
+ * stack trace for --verbose, and exit 1.
+ */
+export function exitWithError(err: unknown): never {
+  errorWithSuggestion(err instanceof Error ? err.message : String(err));
+  if (err instanceof Error && err.stack) verbose(err.stack);
+  process.exit(1);
+}
 
 /**
  * Log an error with an actionable suggestion if one matches.

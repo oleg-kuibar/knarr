@@ -18,6 +18,9 @@ export interface StoreEntry {
   meta: KnarrMeta;
 }
 
+/** A consumer-config entry Knarr wrote when linking, and undoes when removing */
+export type ConfigEdit = "transpilePackages" | "tailwindSource";
+
 /** Tracks a single linked package in a consumer project */
 export interface LinkEntry {
   version: string;
@@ -30,6 +33,8 @@ export interface LinkEntry {
   buildId?: string;
   /** Whether the injected copy carries the `.knarr-injected` marker. Unset on links made by 1.0.0-canary.2 and earlier. */
   marked?: boolean;
+  /** Consumer-config entries Knarr added for this link, the only ones `knarr remove` takes back. Unset on links made by 1.0.0-canary.3 and earlier. */
+  configEdits?: ConfigEdit[];
 }
 
 declare const nullPrototype: unique symbol;

@@ -4,6 +4,8 @@
 
 Every command prints exactly one JSON document on stdout under `--json`, including when there is nothing to do and when a confirmation is declined. Watch modes (`knarr push --watch` and `knarr dev`) print one compact JSON line per push, so their stdout is NDJSON. Everything else goes to stderr: child-process output from build commands, installs and lifecycle hooks, and every warning and error. Progress lines are dropped. When a command exits non-zero, stdout holds either the one document that reports the failure or nothing at all, never a partial document.
 
+Usage errors are the second case. With `--json`, an unknown flag, an invalid flag value, an unknown command and a missing command all print nothing on stdout and report on stderr, so the banner and the usage text never land in a pipe. `--version --json` prints `{ version }` and `--help --json` prints `{ usage }`, each the one document for that run.
+
 ## `knarr init`
 
 Set up Knarr in the current project. Interactive — detects your package manager and bundler, and auto-configures where possible. Idempotent, safe to run repeatedly.
@@ -25,7 +27,7 @@ Flags:
 | Flag | Description |
 |---|---|
 | `-y, --yes` | Skip confirmation prompts, use detected defaults |
-| `--role <role>` | Project role: `"consumer"` or `"library"` |
+| `--role <role>` | Project role: `"consumer"` or `"library"`. Any other value exits 1. |
 
 JSON output: `{ packageManager, role, buildCmd, configUpdated, nextSteps, elapsed }`.
 
@@ -100,7 +102,7 @@ Included files: exactly what `npm pack` would publish, because npm's own `npm-pa
 - Resolvable `workspace:*` and `catalog:` protocol versions get rewritten to real versions in the store copy (source is untouched)
 - When `publishConfig.directory` is set, files are read from that subdirectory
 
-Lifecycle hooks run in this order: `preknarr` → `prepack` → [publish] → `postpack` → `postknarr`. The `prepack`/`postpack` hooks are skipped with `--no-scripts`. Default timeout is 30s (override with `KNARR_HOOK_TIMEOUT` env var).
+Lifecycle hooks run in this order: `preknarr` → `prepack` → [publish] → `postpack` → `postknarr`. The `prepack`/`postpack` hooks are skipped with `--no-scripts`. Default timeout is 30s (override with the `KNARR_HOOK_TIMEOUT` env var, in milliseconds).
 
 JSON output: `{ name, version, fileCount, skipped, contentHash, buildId, elapsed }`. With `--recursive`: `{ recursive: true, packages, published, skipped, failed, elapsed }`, where each value after `recursive` is a count. `skipped` counts packages that were up to date and private packages skipped without `--private` (those with `publishConfig.directory` go to the publisher, which checks the published manifest). A package that fails to publish makes the command exit 1 after printing the document.
 
@@ -180,13 +182,13 @@ With `--all`, `--json` prints one aggregate document instead of a summary per pa
 
 `{ packages, pushed, failed, skipped, elapsed, summaries }`
 
-`packages` is how many publishable workspace packages were ordered, and `pushed` how many of them succeeded. `failed` and `skipped` are arrays of package names, the skipped ones being those whose dependency failed first. `summaries` holds the push summary of each package that ran, in dependency order. A failed package makes the command exit 1 after printing the document.
+`packages` is how many publishable workspace packages were ordered, and `pushed` how many of them succeeded. `failed` and `skipped` are arrays of package names, the skipped ones being those whose dependency failed first. `summaries` holds the push summary of each package that ran, in dependency order. Without `--watch`, a failed package makes the command exit 1 after printing the document.
 
 With `--watch`, each push prints its summary as one compact line, so stdout is NDJSON for as long as the watcher runs. `--all --watch` prints no aggregate document. Each package's push is its own line, so every line is a push summary.
 
-With `--watch`, Knarr resolves the build command, runs it once before the initial publish + push, then enters continuous watch mode. If that initial build fails, Knarr skips the initial push so stale output is not published, but the watcher still starts. File changes are detected immediately, then coalesced — rapid saves within the debounce window collapse into a single push. If new changes arrive while a push is in progress, Knarr automatically re-pushes after it finishes so the final state is always pushed.
+With `--watch`, Knarr resolves the build command, runs it once before the initial publish + push, then enters continuous watch mode. If that initial build fails, Knarr skips the initial push so stale output is not published, but the watcher still starts. A failed initial push, from a failing `prepack` or a consumer Knarr can't write to, is reported and the watcher starts too, so the next save retries it. File changes are detected immediately, then coalesced — rapid saves within the debounce window collapse into a single push. If new changes arrive while a push is in progress, Knarr automatically re-pushes after it finishes so the final state is always pushed.
 
-**Build command auto-detection:** When no `--build` command is specified and `--skip-build` is not set, Knarr auto-detects the build command from `package.json` scripts (checks `build`, `compile`, `bundle`, `tsc` in order). If no build script is found, the watcher monitors paths from the `files` field (typically `dist/`). With a build command, it watches source directories that exist (`src/`, `lib/`, `source/`, `app/`, `pages/`, `components/`), skipping any that hold build output (listed in `files`, or the top-level directory of `main`, `module`, or `types`), and falls back to `src/` if none are left. Set `package.json#knarr.watchPatterns` to choose the paths yourself. Build failures get logged but don't kill the watcher.
+**Build command auto-detection:** When no `--build` command is specified and `--skip-build` is not set, Knarr auto-detects the build command from `package.json` scripts (checks `build`, `compile`, `bundle`, `tsc` in order). If no build script is found, the watcher monitors paths from the `files` field (typically `dist/`). A `files` entry that is a glob is watched as the directory above its first glob segment, so `"dist/**/*.js"` watches `dist/`, and a root-level glob such as `"*.js"` watches the package directory. With a build command, it watches source directories that exist (`src/`, `lib/`, `source/`, `app/`, `pages/`, `components/`), skipping any that hold build output (listed in `files`, or the top-level directory of `main`, `module`, or `types`), and falls back to `src/` if none are left. Set `package.json#knarr.watchPatterns` to choose the paths yourself. Build failures get logged but don't kill the watcher.
 
 When watching output dirs directly (no build command), `awaitWriteFinish` is auto-enabled (200ms stability threshold) to avoid triggering on partially-written files.
 
@@ -256,7 +258,7 @@ On startup, `knarr dev`:
 4. Starts watching for file changes
 5. On each change: coalesce → build → publish → push to all consumers
 
-Each watch cycle prints a compact start line and the shared push summary. Build failures do not stop the watcher; Knarr skips that push and shows when the last successful push completed.
+Each watch cycle prints a compact start line and the shared push summary. Build and push failures do not stop the watcher; Knarr reports the failure, shows when the last successful push completed, and retries on your next save. On Windows, stopping the watcher stops the build it started, including what it runs under `cmd.exe`. On Linux and macOS it stops the shell that runs the build, and a build the shell forked can keep running until it finishes.
 
 This is the ideal workflow for library authors:
 
@@ -297,7 +299,9 @@ Flags:
 | `--force` | Skip error checking (e.g., if the package isn't linked) |
 | `-y, --yes` | Skip confirmation prompts |
 
-Removes injected files from `node_modules/` and cleans up the `.bin/` entries that point into the removed package, leaving any another package owns. Restores the backup (original npm-installed version) if one exists. Also removes the package from `transpilePackages` in next.config and cleans up tracking state. If this was the last Knarr-linked package, removes the Knarr Vite plugin from your Vite config.
+Removes injected files from `node_modules/` and cleans up the `.bin/` entries that point into the removed package, leaving any another package owns. Restores the backup (original npm-installed version) if one exists, and cleans up tracking state. If this was the last Knarr-linked package, removes the Knarr Vite plugin from your Vite config.
+
+Consumer-config entries go back only when `knarr add` wrote them: the package's entry in `transpilePackages` in your next.config, and its `@source` line in your Tailwind CSS file. Each link records them in `.knarr/state.json` under `configEdits`, so an entry you wrote yourself stays. A link made by 1.0.0-canary.3 or earlier has no such record, so `remove` leaves both entries in place and tells you to check them by hand.
 
 If your package manager reinstalled the package after you linked it, such as through `npm install my-lib@1.2.3`, the `.knarr-injected` marker is gone with the directory Knarr wrote, so that install is newer than the backup. `remove` then leaves the installed copy alone and deletes the stale backup instead of restoring it. A link made by an earlier 1.0.0 canary has no marker to go by, so `remove` restores its backup as those versions did.
 
@@ -400,6 +404,8 @@ Useful when another tool or teammate has published to the store, and you want to
 
 JSON output: `{ updated, skipped, missing, failed, elapsed }`, all counts. Naming a package that is not linked prints every count as 0 and exits 1, whether or not other packages are linked. A package missing from the store or failing to update also makes the command exit 1.
 
+With `--dry-run`, nothing is written: each package it would pull is reported as `[dry-run] Would update ...`, `updated` counts the packages that would change, and the mutation report follows.
+
 ---
 
 ## `knarr clean`
@@ -459,7 +465,7 @@ Checks performed:
 | .gitignore | `.knarr/` is listed |
 | Postinstall restore | `package.json` restores links after installs |
 
-Each check reports PASS, WARN, or FAIL with an actionable message. By default, `doctor` is read-only. With `--fix`, Knarr repairs safe setup issues such as stale consumer registrations, missing `.knarr/` ignores, missing restore hooks, missing state files, and supported bundler integration gaps. Corrupt state files are never rewritten automatically; Knarr prints the recovery commands instead. `doctor` exits with code 1 when any check fails and `--fix` did not repair it, so CI can gate on it.
+Each check reports PASS, WARN, or FAIL with an actionable message. By default, `doctor` is read-only. With `--fix`, Knarr repairs safe setup issues such as stale consumer registrations, missing `.knarr/` ignores, missing restore hooks, missing state files, and supported bundler integration gaps. Corrupt state files are never rewritten automatically; Knarr prints the recovery commands instead. A `transpilePackages` entry `--fix` adds is recorded in `.knarr/state.json` like one from `knarr add`, so `knarr remove` takes it back. `doctor` exits with code 1 when any check fails and `--fix` did not repair it, so CI can gate on it.
 
 JSON output: `{ results: [{ name, status, message, fixable, fixed, fixes, unfixableReason }], failures, warnings, fixed, plannedFixes, dryRun }`. `unfixableReason` is `null` unless a check can't be repaired automatically.
 
@@ -580,6 +586,10 @@ These flags can be passed to any Knarr command:
 | `--verbose` | `-v` | Enable verbose debug logging. Logs skipped files, symlink resolution, store operations, and timing. |
 | `--dry-run` | | Preview changes without writing files. Prints a grouped summary of all mutations that would have been performed (copies, removes, mkdir, bin links, lock acquisitions, lifecycle hooks, commands). Watch modes preview the initial build/push once and exit without starting file watchers. |
 | `--json` | | Output machine-readable JSON to stdout. Suppresses human-readable log output. |
+| `--version` | | Print Knarr's version and exit 0. Accepted on any command. |
+| `--help` | `-h` | Print the command's usage and exit 0. With `--json`, prints `{ usage }`. |
+
+Any other flag is a usage error. Knarr exits 1 without running the command and names the closest flag it knows, so `knarr publish --dryrun` reports the typo instead of publishing. A script that passed a flag Knarr ignored now fails loudly. Each flag is matched by its own name, its camelCase spelling, its alias, and `--no-<flag>` for a boolean, and `--flag=value` works wherever `--flag value` does.
 
 Examples:
 
@@ -634,7 +644,7 @@ Set these in the linked package's `package.json` under `knarr`. A command-line f
 | Variable | Description |
 |---|---|
 | `KNARR_HOME` | Override the store location (default: `~/.knarr/`) |
-| `KNARR_HOOK_TIMEOUT` | Lifecycle hook timeout in milliseconds (default: `30000`) |
+| `KNARR_HOOK_TIMEOUT` | Lifecycle hook timeout in milliseconds (default: `30000`). Must be a whole number from 1 to 2147483647; any other value stops a publish with an error before it starts. A publish that waits for another publish of the same package waits up to four times this value plus a minute. |
 | `KNARR_VERBOSE` | Set to `1` to make the Vite plugin log its watcher setup, like `knarr({ verbose: true })` |
 
 ```bash

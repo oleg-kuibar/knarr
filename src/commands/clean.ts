@@ -13,7 +13,7 @@ import { formatBytes } from "../utils/format.js";
 import { isDryRun, verbose } from "../utils/logger.js";
 import { printDryRunReport } from "../utils/dry-run.js";
 import { suppressHumanOutput, output } from "../utils/output.js";
-import { getStoreHistoryPath, getStorePath, normalizePath } from "../utils/paths.js";
+import { getStoreHistoryPath, getStorePath, normalizePath, samePath } from "../utils/paths.js";
 import { Timer } from "../utils/timer.js";
 
 const RECENT_MS = 5 * 60 * 1000;
@@ -81,11 +81,9 @@ export default defineCommand({
       consola.warn(
         `${unreliableConsumers.length} consumer(s) have corrupt state; their store entries will be preserved`
       );
-      const unreliablePaths = new Set(
-        unreliableConsumers.map((s) => normalizePath(s.path))
-      );
+      const unreliablePaths = unreliableConsumers.map((s) => normalizePath(s.path));
       for (const [pkgName, consumers] of Object.entries(registry)) {
-        if (consumers.some((c) => unreliablePaths.has(c))) {
+        if (consumers.some((c) => unreliablePaths.some((p) => samePath(p, normalizePath(c))))) {
           protectedPackages.add(pkgName);
         }
       }

@@ -178,6 +178,22 @@ describe("inject into a pnpm virtual store", () => {
     expect(consola.warn).toHaveBeenCalledWith(expect.stringContaining("not installed in the pnpm virtual store"));
   });
 
+  it("injects a nodeLinker: hoisted install in place without a virtual-store warning", async () => {
+    await pnpmConsumer();
+    await mkdir(join(consumer, "node_modules", ".pnpm"), { recursive: true });
+    await writeFile(
+      join(consumer, "node_modules", ".modules.yaml"),
+      JSON.stringify({ layoutVersion: 5, nodeLinker: "hoisted" })
+    );
+    await writePackage(directLink(), { name: "lib", version: "1.0.0" });
+    const entry = await publishLib();
+
+    await inject(entry, consumer, "pnpm");
+
+    expect(await readInjected(directLink())).toBe("linked");
+    expect(consola.warn).not.toHaveBeenCalled();
+  });
+
   it("records the link repair under --dry-run without creating it", async () => {
     await pnpmConsumer();
     const installed = await pnpmInstall("lib@1.0.0");

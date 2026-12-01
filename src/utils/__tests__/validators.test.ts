@@ -82,6 +82,13 @@ describe("isLinkEntry", () => {
     const { backupExists: __, ...noBackup } = validEntry;
     expect(isLinkEntry(noBackup)).toBe(false);
   });
+
+  it("keeps a link whose configEdits holds a value this version does not know", () => {
+    expect(isLinkEntry({ ...validEntry, configEdits: ["transpilePackages", "somethingNewer"] })).toBe(true);
+    expect(isLinkEntry({ ...validEntry, configEdits: [] })).toBe(true);
+    expect(isLinkEntry({ ...validEntry, configEdits: [7] })).toBe(false);
+    expect(isLinkEntry({ ...validEntry, configEdits: "transpilePackages" })).toBe(false);
+  });
 });
 
 describe("parseConsumerState", () => {
@@ -121,6 +128,27 @@ describe("parseConsumerState", () => {
         },
       })
     ).toBeNull();
+  });
+
+  it("drops links whose name or version could not name a store path", () => {
+    const entry = {
+      version: "1.0.0",
+      contentHash: "sha256:abc",
+      linkedAt: "2024-01-01T00:00:00Z",
+      sourcePath: "/path",
+      backupExists: false,
+      packageManager: "npm",
+    };
+    const links = JSON.parse(
+      `{"__proto__":${JSON.stringify(entry)},"React":${JSON.stringify(entry)},"../escape":${JSON.stringify(entry)},"bad-version":${JSON.stringify({ ...entry, version: "not-semver" })},"my-pkg":${JSON.stringify(entry)}}`
+    );
+
+    const parsed = parseConsumerState({ version: "1", links });
+
+    expect(parsed).not.toBeNull();
+    expect(Object.keys(parsed?.state.links ?? {})).toEqual(["my-pkg"]);
+    expect(Object.getPrototypeOf(parsed?.state.links)).toBeNull();
+    expect(parsed?.droppedLinks).toEqual(["__proto__", "React", "../escape", "bad-version"]);
   });
 });
 
