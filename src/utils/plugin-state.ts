@@ -13,6 +13,14 @@ function parseState(content: string): ParsedConsumerState | null {
   }
 }
 
+export function readStateContent(stateFile: string): string | null {
+  try {
+    return readFileSync(stateFile, "utf-8");
+  } catch {
+    return null;
+  }
+}
+
 export function createLinkedPackagesReader(warn: (message: string) => void): LinkedPackagesReader {
   let lastTrusted: string[] = [];
   let warned = false;
