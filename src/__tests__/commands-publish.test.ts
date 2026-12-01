@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import publishCommand from "../commands/publish.js";
 import pushCommand from "../commands/push.js";
@@ -367,7 +367,7 @@ describe("input errors", () => {
   });
 
   it("use explains a .knarr file in the way instead of printing EEXIST", async () => {
-    const knarrPath = join(sb.consumer, ".knarr");
+    const knarrPath = join(await realpath(sb.consumer), ".knarr");
     await writeFile(knarrPath, "not a directory");
 
     const run = await runCli(useCommand, [sb.lib, "--skip-build", "--yes"], { cwd: sb.consumer });
