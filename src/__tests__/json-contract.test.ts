@@ -127,6 +127,18 @@ describe("the --json contract on the built CLI", () => {
     expect(oneDocument(run)).toMatchObject({ name: "contract-lib", version: "1.0.0" });
   });
 
+  it("runs a detected build under add --json and keeps its stdout off the document", async () => {
+    const lib = await writeLibrary(join(fixtures, "lib"), "contract-lib", { build: "echo BUILD-OUT" });
+    const app = await writeConsumer(join(fixtures, "app"), "contract-app");
+
+    const run = knarr(["add", "contract-lib", "--from", lib, "--json"], app);
+
+    expect(run.status).toBe(0);
+    expect(run.stdout).not.toContain("BUILD-OUT");
+    expect(run.stderr).toContain("BUILD-OUT");
+    expect(oneDocument(run)).toMatchObject({ package: "contract-lib", buildRan: true, buildSkipped: false });
+  });
+
   it("reports a failed single remove as failed and exits 1", async () => {
     const lib = await writeLibrary(join(fixtures, "lib"), "contract-lib");
     const app = await writeConsumer(join(fixtures, "app"), "contract-app");

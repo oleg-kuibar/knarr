@@ -73,7 +73,7 @@ Flags:
 | `--build <cmd>` | Build command to run before publishing |
 | `--skip-build` | Skip build auto-detection before publishing |
 
-When a local source path is used, Knarr detects the source package's build command and asks before running it. With `--yes`, the detected build runs automatically. Use `--skip-build` when the package output is already built.
+When a local source path is used, Knarr detects the source package's build command and asks before running it. With `--yes` or `--json`, or without a terminal to ask in, the detected build runs without asking. Use `--skip-build` when the package output is already built.
 
 JSON output: same as [`knarr add`](#knarr-add-package).
 
