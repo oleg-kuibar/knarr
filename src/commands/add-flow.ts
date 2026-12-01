@@ -6,7 +6,7 @@ import { consola } from "../utils/console.js";
 import { findStoreEntry, getStoreEntry } from "../core/store.js";
 import { publish, type PublishResult } from "../core/publisher.js";
 import { inject, backupExisting, checkMissingDeps, isDeclaredConsumerDependency, refreshBackupFromInstall } from "../core/injector.js";
-import { addLink, registerConsumer, getLink, warnOnRefusedRegistryWrite } from "../core/tracker.js";
+import { addLink, registerConsumer, readConsumerState, unreliableStateMessage, warnOnRefusedRegistryWrite } from "../core/tracker.js";
 import { exists } from "../utils/fs.js";
 import { inspectProjectPackageManager } from "../utils/package-manager.js";
 import type { ResolvedPackageManager } from "../utils/package-manager.js";
@@ -102,6 +102,15 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
     process.exit(1);
   }
 
+  const stateRead = await readConsumerState(consumerPath);
+  if (!stateRead.reliable) {
+    errorWithSuggestion(
+      `${unreliableStateMessage(consumerPath, stateRead.reason)} ` +
+        `Refusing to link, which would overwrite backups and config Knarr cannot see.`
+    );
+    process.exit(1);
+  }
+
   if (options.from) {
     const fromPath = resolve(options.from);
     sourcePath = fromPath;
@@ -146,7 +155,7 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
   }
   consola.info(`Detected package manager: ${pm}`);
 
-  const existingLink = await getLink(consumerPath, packageName);
+  const existingLink = stateRead.state.links[packageName] ?? null;
   if (existingLink) {
     if (existingLink.version === entry.version) {
       consola.info(`Updating ${packageName}@${entry.version} (already linked)`);

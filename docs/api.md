@@ -234,17 +234,9 @@ async function listStoreEntries(): Promise<StoreEntry[]>
 
 ### `readConsumerState(consumerPath)`
 
-Read the consumer state file (`.knarr/state.json`). Returns empty state if the file doesn't exist. It drops the reason a file could not be trusted, so prefer `readConsumerStateSafe` whenever a missing link would change what your code does. Knarr's own commands all use the safe form.
+Read the consumer state file (`.knarr/state.json`) and say whether it lists every link the project has. A valid file or a missing one gives `reliable: true` and the state. Anything else gives `reliable: false` with the `reason`, and the returned `state` then hides links: don't report success from it, and don't write it back.
 
-```typescript
-async function readConsumerState(
-  consumerPath: string
-): Promise<ConsumerState>
-```
-
-### `readConsumerStateSafe(consumerPath)`
-
-Like `readConsumerState`, but also says whether the state lists every link the project has. A valid file or a missing one gives `reliable: true`. Anything else gives `reliable: false` with the `reason`, and the returned `state` then hides links: don't report success from it, and don't write it back.
+There is no form of this read that drops the `reason`, because a dropped reason reads as "nothing linked".
 
 | `reason` | Meaning |
 | --- | --- |
@@ -264,20 +256,17 @@ type ConsumerStateRead =
   | { state: ConsumerState; reliable: true }
   | { state: ConsumerState; reliable: false; reason: UnreliableStateReason };
 
-async function readConsumerStateSafe(
+async function readConsumerState(
   consumerPath: string
 ): Promise<ConsumerStateRead>
 ```
 
-### `getLink(consumerPath, packageName)`
-
-Get a single link entry from the consumer state. Returns `null` if the package is not linked.
+To read one link, check `reliable` first, then index `state.links`:
 
 ```typescript
-async function getLink(
-  consumerPath: string,
-  packageName: string
-): Promise<LinkEntry | null>
+const read = await readConsumerState(consumerPath);
+if (!read.reliable) throw new Error(`Cannot trust state.json: ${read.reason}`);
+const link = read.state.links[packageName] ?? null;
 ```
 
 ### `addLink(consumerPath, packageName, entry)`

@@ -1,17 +1,22 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import addCommand from "../commands/add.js";
 import listCommand from "../commands/list.js";
+import pushCommand from "../commands/push.js";
 import removeCommand from "../commands/remove.js";
 import restoreCommand from "../commands/restore.js";
 import statusCommand from "../commands/status.js";
 import updateCommand from "../commands/update.js";
+import useCommand from "../commands/use.js";
 import { exists } from "../utils/fs.js";
 import {
   createSandbox,
   destroySandbox,
   linkLib,
+  makeTempDir,
   runCli,
+  writeConsumer,
   type CliRun,
   type Sandbox,
 } from "./helpers/cli.js";
@@ -64,7 +69,7 @@ const BROKEN_STATE: [label: string, content: string, message: RegExp][] = [
 const COMMANDS: [
   label: string,
   run: (cwd: string) => Promise<CliRun>,
-  emptyDocument: Record<string, unknown>,
+  emptyDocument: Record<string, unknown> | null,
 ][] = [
   ["status", (cwd) => runCli(statusCommand, [], { cwd }), { packages: [] }],
   ["list", (cwd) => runCli(listCommand, [], { cwd }), { packages: [] }],
@@ -89,6 +94,8 @@ const COMMANDS: [
     (cwd) => runCli(removeCommand, ["--all", "--yes"], { cwd }),
     { removed: [], failed: [] },
   ],
+  ["add", (cwd) => runCli(addCommand, ["test-lib"], { cwd }), null],
+  ["use", (cwd) => runCli(useCommand, [sb.lib, "--skip-build", "--yes"], { cwd }), null],
 ];
 
 describe.each(BROKEN_STATE)("state.json with %s", (_label, content, message) => {
@@ -100,7 +107,68 @@ describe.each(BROKEN_STATE)("state.json with %s", (_label, content, message) => 
 
     expect(result.exitCode).toBe(1);
     expect(result.stderr).toMatch(message);
-    expect(result.json).toMatchObject(emptyDocument);
+    if (emptyDocument === null) {
+      expect(result.json).toBeUndefined();
+    } else {
+      expect(result.json).toMatchObject(emptyDocument);
+    }
+  });
+});
+
+describe.each([
+  ["add", (cwd: string) => runCli(addCommand, ["test-lib"], { cwd })],
+  ["use", (cwd: string) => runCli(useCommand, [sb.lib, "--skip-build", "--yes"], { cwd })],
+])("knarr %s with state.json it cannot read", (_name, run) => {
+  const viteConfig = 'import { defineConfig } from "vite";\nexport default defineConfig({ plugins: [] });\n';
+  const backup = '{"name":"test-lib","version":"0.9.0"}';
+
+  it("leaves the backup and the bundler config byte-identical", async () => {
+    await linkLib(sb);
+    const backupFile = join(sb.consumer, ".knarr", "backups", "test-lib", "package.json");
+    await mkdir(join(sb.consumer, ".knarr", "backups", "test-lib"), { recursive: true });
+    await writeFile(backupFile, backup);
+    const viteConfigPath = join(sb.consumer, "vite.config.ts");
+    await writeFile(viteConfigPath, viteConfig);
+    await rm(join(sb.consumer, "node_modules", "test-lib"), { recursive: true, force: true });
+    await writeState("{not json");
+
+    const result = await run(sb.consumer);
+
+    expect(result.exitCode).toBe(1);
+    expect(await readFile(backupFile, "utf-8")).toBe(backup);
+    expect(await readFile(viteConfigPath, "utf-8")).toBe(viteConfig);
+    expect(await exists(join(sb.consumer, "node_modules", "test-lib"))).toBe(false);
+  });
+});
+
+describe("knarr push to a consumer whose state.json it cannot read", () => {
+  it("fails that consumer, exits 1, and still pushes the healthy one", async () => {
+    const healthy = await makeTempDir("consumer2");
+    await writeConsumer(healthy);
+    try {
+      await linkLib(sb);
+      await linkLib(sb, healthy);
+      const injected = join(sb.consumer, "node_modules", "test-lib", "dist", "index.js");
+      const before = await readFile(injected, "utf-8");
+      await writeState("{not json");
+      await writeFile(join(sb.lib, "dist", "index.js"), 'module.exports = "v2";');
+
+      const result = await runCli(pushCommand, [], { cwd: sb.lib });
+
+      expect(result.exitCode).toBe(1);
+      expect(result.json).toMatchObject({ failedConsumers: 1, updatedConsumers: 1 });
+      const failed = result.json.consumerResults.filter(
+        (r: { status: string }) => r.status === "failed"
+      );
+      expect(failed).toHaveLength(1);
+      expect(failed[0].error).toMatch(/state\.json is corrupt\./);
+      expect(await readFile(injected, "utf-8")).toBe(before);
+      expect(
+        await readFile(join(healthy, "node_modules", "test-lib", "dist", "index.js"), "utf-8")
+      ).toBe('module.exports = "v2";');
+    } finally {
+      await rm(healthy, { recursive: true, force: true });
+    }
   });
 });
 

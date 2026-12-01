@@ -77,9 +77,9 @@ if (!hasSubcommand && !wantsHelpOrVersion && !isJsonOutput() && process.stdin.is
 async function showInteractiveMenu(): Promise<string | null> {
   // Show brief status
   try {
-    const { readConsumerStateSafe } = await import("./core/tracker.js");
+    const { readConsumerState } = await import("./core/tracker.js");
     const { resolve } = await import("node:path");
-    const { state } = await readConsumerStateSafe(resolve("."));
+    const { state } = await readConsumerState(resolve("."));
     const linkCount = Object.keys(state.links).length;
     if (linkCount > 0) {
       consola.info(`${linkCount} package(s) linked in this project`);
