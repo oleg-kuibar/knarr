@@ -95,7 +95,7 @@ export interface HistoryEntry {
 
 /** Options for the watch mode */
 export interface WatchOptions {
-  /** Glob patterns to watch (default: src, lib, dist) */
+  /** Glob patterns to watch (default: src, lib) */
   patterns?: string[];
   /** Build command to run before publishing */
   buildCmd?: string;

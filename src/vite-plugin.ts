@@ -3,7 +3,7 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import type { Plugin, UserConfig } from "vite";
 import { objectField, parseJsonObject } from "./utils/json.js";
 import type { JsonObject } from "./utils/json.js";
-import { createLinkedPackagesReader } from "./utils/plugin-state.js";
+import { createLinkedPackagesReader, readStateContent } from "./utils/plugin-state.js";
 import { validatePackageName } from "./utils/validators.js";
 
 function readManifestSync(dir: string): JsonObject | undefined {
@@ -359,17 +359,12 @@ export default function knarrPlugin(options: KnarrVitePluginOptions = {}): Plugi
 
       // Fallback detection for WebContainers: poll state.json directly.
       if (process.versions?.webcontainer) {
-        let lastStateContent = "";
-        try {
-          lastStateContent = readFileSync(knarrStateFile, "utf-8");
-        } catch {
-          // state.json doesn't exist yet
-        }
+        let lastStateContent = readStateContent(knarrStateFile);
 
         timers.poll = setInterval(() => {
           try {
-              const content = readFileSync(knarrStateFile, "utf-8");
-            if (lastStateContent && content !== lastStateContent) {
+            const content = readFileSync(knarrStateFile, "utf-8");
+            if (content !== lastStateContent) {
               lastStateContent = content;
               const currentPackages = readLinkedPackages(knarrStateFile);
               const hasNew = currentPackages.some(
@@ -381,7 +376,6 @@ export default function knarrPlugin(options: KnarrVitePluginOptions = {}): Plugi
                 invalidateLinkedModules();
               }
             }
-            if (!lastStateContent) lastStateContent = content;
           } catch {
             // state.json doesn't exist yet
           }

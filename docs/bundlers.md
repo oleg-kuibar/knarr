@@ -49,7 +49,7 @@ Excluding a linked package also stops Vite from scanning its imports, so the plu
 
 The plugin logs only what you'd act on: which packages it excludes from pre-bundling, and when a push triggers a reload or restart. To see watcher setup details while debugging, use `knarr({ verbose: true })` or start Vite with `KNARR_VERBOSE=1`.
 
-When `.knarr/state.json` exists but Knarr cannot trust it — corrupt, unreadable, or written by a newer Knarr — the plugin warns once through Vite's logger and keeps watching the packages from its last good read, instead of acting as if nothing were linked. Run `knarr doctor` to check the file. A missing `.knarr/state.json` still means nothing is linked, and says nothing. A single link whose package name or version Knarr cannot use is named in a warning and skipped, and the rest are watched.
+When `.knarr/state.json` exists but Knarr cannot trust it — corrupt, unreadable, or written by a newer Knarr — the plugin warns once and keeps watching the packages from its last good read (none, if the file is already bad when the server starts), instead of acting as if nothing were linked. Run `knarr doctor` to check the file. A missing `.knarr/state.json` still means nothing is linked, and says nothing. A single link whose package name or version Knarr cannot use is named in a warning and skipped, and the rest are watched.
 
 The plugin restarts the dev server when the first `knarr add` creates `.knarr/state.json` while the server runs, and it keeps watching and reloading across that restart.
 
