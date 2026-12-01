@@ -153,6 +153,21 @@ describe("knarr doctor", () => {
     });
   });
 
+  it("names the other package that owns a link made before the injected marker", async () => {
+    await linkLib(sb);
+    const statePath = join(sb.consumer, ".knarr", "state.json");
+    const state = await readJson(statePath);
+    delete state.links["test-lib"].marked;
+    await writeJson(statePath, state);
+    await writeJson(join(installed(), "package.json"), { name: "other", version: "1.0.0" });
+
+    expect((await doctor()).find("node_modules: test-lib")).toMatchObject({
+      status: "fail",
+      message: `node_modules target contains package "other". Run your package manager install, then 'knarr restore'.`,
+      unfixableReason: `Another package owns that directory, and Knarr will not overwrite "other".`,
+    });
+  });
+
   it("fails a copy the package manager replaced", async () => {
     await linkLib(sb);
     await rm(installed(), { recursive: true, force: true });

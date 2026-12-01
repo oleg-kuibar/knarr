@@ -238,9 +238,16 @@ async function removeDestinationConflicts(
   }
 }
 
-function knarrOwnsDestPath(relPath: string): boolean {
-  const parts = relPath.split(/[\\/]/);
-  return relPath !== INJECTED_MARKER && !parts.includes("node_modules");
+async function collectFilesOutsideNodeModules(dir: string): Promise<string[]> {
+  const entries = await readdir(dir, { withFileTypes: true });
+  const nested = await Promise.all(
+    entries.map(async (e) => {
+      const path = join(dir, e.name);
+      if (e.isDirectory()) return e.name === "node_modules" ? [] : collectFilesOutsideNodeModules(path);
+      return e.isFile() ? [path] : [];
+    })
+  );
+  return nested.flat();
 }
 
 const COMPARE_CHUNK = 1024 * 1024;
@@ -311,7 +318,8 @@ async function compareFile(rel: string, srcFile: string, destFile: string): Prom
 /**
  * Compare destDir against srcDir by file list, size, then bytes. `missing` and `modified`
  * are what `incrementalCopy` would copy, `extra` is what it would remove, all relative to
- * their directory.
+ * their directory. A `node_modules` directory in destDir belongs to the package manager,
+ * so it is never walked and its files are never `extra`.
  */
 export async function diffTrees(
   srcDir: string,
@@ -320,7 +328,7 @@ export async function diffTrees(
 ): Promise<TreeDiff> {
   const destFilesPromise = options.emptyDest
     ? Promise.resolve([] as string[])
-    : collectFiles(destDir).catch((err) => {
+    : collectFilesOutsideNodeModules(destDir).catch((err) => {
       if (isNodeError(err) && err.code === "ENOENT") return [] as string[];
       throw err;
     });
@@ -350,7 +358,7 @@ export async function diffTrees(
   const srcRelPaths = new Set(srcFiles.map((f) => relative(srcDir, f)));
   for (const destFile of destFiles) {
     const rel = relative(destDir, destFile);
-    if (!srcRelPaths.has(rel) && knarrOwnsDestPath(rel) && !isInFlightCopyTemp(destFile)) {
+    if (!srcRelPaths.has(rel) && rel !== INJECTED_MARKER &&!isInFlightCopyTemp(destFile)) {
       diff.extra.push(rel);
     }
   }

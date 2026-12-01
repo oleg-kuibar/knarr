@@ -18,6 +18,8 @@ import {
   isPathInside,
   resolvesInside,
 } from "../utils/fs.js";
+import type { TreeDiff } from "../utils/fs.js";
+import { getStoreEntry } from "./store.js";
 import { createBinLinks, removeBinLinks } from "../utils/bin-linker.js";
 import { isDryRun, verbose } from "../utils/logger.js";
 import { recordMutation } from "../utils/dry-run.js";
@@ -173,13 +175,30 @@ export async function linkedTargetIsKnarrCopy(
 
 const DRIFT_PATHS_SHOWN = 3;
 
+export type CopyDrift =
+  | { kind: "differs"; detail: string }
+  | { kind: "unreadable"; reason: string };
+
 /**
  * What differs between a linked package's installed copy and the store entry it was
- * injected from, as one line naming the first few paths per kind, or `null` when the copy
- * matches. It uses the comparison `inject()` runs, so `knarr restore` repairs exactly what it reports.
+ * injected from, or `null` when the copy matches. `differs` names the first few paths per
+ * kind; it uses the comparison `inject()` runs, so `knarr restore` repairs exactly what it
+ * reports. `unreadable` carries the error that stopped the comparison. Either result is
+ * dropped as `null` when the store entry was republished while the comparison ran.
  */
-export async function describeCopyDrift(storeDir: string, installedDir: string): Promise<string | null> {
-  const { missing, modified, extra } = await diffTrees(storeDir, installedDir);
+export async function describeCopyDrift(entry: StoreEntry, installedDir: string): Promise<CopyDrift | null> {
+  let drift: CopyDrift | null;
+  try {
+    const detail = summarizeTreeDiff(await diffTrees(entry.packageDir, installedDir));
+    drift = detail === null ? null : { kind: "differs", detail };
+  } catch (err) {
+    drift = { kind: "unreadable", reason: err instanceof Error ? err.message : String(err) };
+  }
+  const current = await getStoreEntry(entry.name, entry.version);
+  return current?.meta.contentHash === entry.meta.contentHash ? drift : null;
+}
+
+function summarizeTreeDiff({ missing, modified, extra }: TreeDiff): string | null {
   const parts = [
     { label: "missing", paths: missing },
     { label: "modified", paths: modified },

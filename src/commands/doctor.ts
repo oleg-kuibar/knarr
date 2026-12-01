@@ -313,10 +313,6 @@ export async function runDoctorDiagnostics(
 
     const installed = await exists(nmPath);
     const knarrCopy = installed && (await linkedTargetIsKnarrCopy(consumerPath, name, link));
-    const copyDrift =
-      knarrCopy && entry?.meta.contentHash === link.contentHash
-        ? await describeCopyDrift(entry.packageDir, nmPath)
-        : null;
     if (!installed) {
       await addCheck({
         name: `node_modules: ${name}`,
@@ -331,40 +327,44 @@ export async function runDoctorDiagnostics(
         message: `The package manager replaced Knarr's copy. Run 'knarr restore'.`,
         unfixableReason: MANUAL_STEP.inject,
       });
-    } else if (copyDrift) {
-      await addCheck({
-        name: `node_modules: ${name}`,
-        status: "fail",
-        message: `Copy differs from the store: ${copyDrift}. Run 'knarr restore'.`,
-        unfixableReason: MANUAL_STEP.inject,
-      });
     } else {
-      try {
-        const nmPkg = await readJsonObject(join(nmPath, "package.json"));
-        const nmName = stringField(nmPkg, "name");
-        const nmVersion = stringField(nmPkg, "version");
-        if (nmName && nmName !== name) {
-          await addCheck({
-            name: `node_modules: ${name}`,
-            status: "fail",
-            message: `node_modules target contains package "${nmName}". Run your package manager install, then 'knarr restore'.`,
-            unfixableReason: `Another package owns that directory, and Knarr will not overwrite "${nmName}".`,
-          });
-        } else if (nmVersion && nmVersion !== link.version) {
-          await addCheck({
-            name: `node_modules: ${name}`,
-            status: "warn",
-            message: `node_modules has v${nmVersion} but Knarr linked v${link.version}. Run 'knarr restore'.`,
-            unfixableReason: MANUAL_STEP.inject,
-          });
-        } else {
-          await addCheck({
-            name: `node_modules: ${name}`,
-            status: "pass",
-            message: "present",
-          });
-        }
-      } catch {
+      const nmPkg = await readJsonObject(join(nmPath, "package.json")).catch(() => null);
+      const nmName = nmPkg ? stringField(nmPkg, "name") : undefined;
+      const nmVersion = nmPkg ? stringField(nmPkg, "version") : undefined;
+      const foreign = !!nmName && nmName !== name;
+      const copyDrift =
+        !foreign && entry?.meta.contentHash === link.contentHash
+          ? await describeCopyDrift(entry, nmPath)
+          : null;
+      if (foreign) {
+        await addCheck({
+          name: `node_modules: ${name}`,
+          status: "fail",
+          message: `node_modules target contains package "${nmName}". Run your package manager install, then 'knarr restore'.`,
+          unfixableReason: `Another package owns that directory, and Knarr will not overwrite "${nmName}".`,
+        });
+      } else if (copyDrift?.kind === "differs") {
+        await addCheck({
+          name: `node_modules: ${name}`,
+          status: "fail",
+          message: `Copy differs from the store: ${copyDrift.detail}. Run 'knarr restore'.`,
+          unfixableReason: MANUAL_STEP.inject,
+        });
+      } else if (copyDrift?.kind === "unreadable") {
+        await addCheck({
+          name: `node_modules: ${name}`,
+          status: "warn",
+          message: `Cannot compare with the store: ${copyDrift.reason}`,
+          unfixableReason: "Knarr could not read the store entry or the installed copy. Fix the file permissions, then re-run doctor.",
+        });
+      } else if (nmVersion && nmVersion !== link.version) {
+        await addCheck({
+          name: `node_modules: ${name}`,
+          status: "warn",
+          message: `node_modules has v${nmVersion} but Knarr linked v${link.version}. Run 'knarr restore'.`,
+          unfixableReason: MANUAL_STEP.inject,
+        });
+      } else {
         await addCheck({
           name: `node_modules: ${name}`,
           status: "pass",

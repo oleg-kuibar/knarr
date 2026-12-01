@@ -73,8 +73,12 @@ export default defineCommand({
             } else if (!(await linkedTargetIsKnarrCopy(consumerPath, name, link))) {
               issues.push("node_modules copy was replaced by the package manager (run knarr restore)");
             } else if (entry && entry.meta.contentHash === link.contentHash) {
-              const drift = await describeCopyDrift(entry.packageDir, target);
-              if (drift) issues.push(`node_modules copy differs from the store: ${drift} (run knarr restore)`);
+              const drift = await describeCopyDrift(entry, target);
+              if (drift?.kind === "differs") {
+                issues.push(`node_modules copy differs from the store: ${drift.detail} (run knarr restore)`);
+              } else if (drift?.kind === "unreadable") {
+                issues.push(`cannot compare with the store: ${drift.reason}`);
+              }
             }
           } catch (err) {
             issues.push(
