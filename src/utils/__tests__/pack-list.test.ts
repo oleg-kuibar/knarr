@@ -154,6 +154,20 @@ describe("resolvePackFiles", () => {
 
     expect(rels).toEqual(["index.js"]);
   });
+
+  it("never publishes the library's own .knarr state and backups", async () => {
+    await writeTree(tempDir, {
+      "package.json": JSON.stringify({ name: "lib-and-consumer", version: "1.0.0" }),
+      "index.js": "",
+      ".knarr/state.json": "{}",
+      ".knarr/backups/dep/package.json": "{}",
+    });
+
+    const pkg: PackageJson = { name: "lib-and-consumer", version: "1.0.0" };
+    const rels = toRelative(tempDir, await resolvePackFiles(tempDir, pkg));
+
+    expect(rels).toEqual(["index.js", "package.json"]);
+  });
 });
 
 interface PackCase {

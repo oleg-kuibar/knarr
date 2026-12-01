@@ -11,7 +11,7 @@ const NEVER_PUBLISHED_ROOT_FILES = new Set([
   "bun.lockb",
 ]);
 
-const NEVER_PUBLISHED_ROOT_DIRS = ["node_modules/", ".git/"];
+const NEVER_PUBLISHED_ROOT_DIRS = ["node_modules/", ".git/", ".knarr/"];
 
 /**
  * Absolute paths of the files `npm pack` would publish from `packageDir`.
@@ -38,11 +38,11 @@ export async function resolvePackFiles(
   });
   return relFiles
     .map((rel) => normalizePath(rel))
-    .filter(isPublishableFromDirWithoutManifest)
+    .filter(isPublishable)
     .map((rel) => join(absDir, rel));
 }
 
-function isPublishableFromDirWithoutManifest(rel: string): boolean {
+function isPublishable(rel: string): boolean {
   if (NEVER_PUBLISHED_ROOT_FILES.has(rel)) return false;
   return !NEVER_PUBLISHED_ROOT_DIRS.some((dir) => rel.startsWith(dir));
 }
