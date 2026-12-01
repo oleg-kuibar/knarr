@@ -34,7 +34,7 @@ interface PluginHarness {
   config: (config?: UserConfig) => UserConfig | undefined;
   resolve: () => void;
   serve: (server: unknown) => void;
-  close: () => void;
+  close: (environment?: object) => void;
 }
 
 function createPlugin(options = {}): PluginHarness {
@@ -57,7 +57,8 @@ function createPlugin(options = {}): PluginHarness {
         },
       }),
     serve: (server: unknown) => (plugin.configureServer as (server: unknown) => void)(server),
-    close: () => (plugin.closeBundle as () => void)(),
+    close: (environment?: object) =>
+      (plugin.closeBundle as (this: { environment?: object }) => void).call({ environment }),
   };
 }
 
@@ -135,9 +136,11 @@ function createFakeServer(restart: () => Promise<void> = () => Promise.resolve()
     },
   });
   const httpServer = new EventEmitter();
+  const environments = { client: { name: "client" }, ssr: { name: "ssr" } };
   const server = {
     watcher,
     httpServer,
+    environments,
     hot: { send: (payload: unknown) => reloads.push(payload) },
     restart: vi.fn(restart),
     moduleGraph: {
@@ -151,7 +154,7 @@ function createFakeServer(restart: () => Promise<void> = () => Promise.resolve()
       invalidateModule: (m: FakeModule) => invalidated.push(m),
     },
   };
-  return { server, watcher, httpServer, added, reloads, invalidated, modules };
+  return { server, watcher, httpServer, environments, added, reloads, invalidated, modules };
 }
 
 type FakeServer = ReturnType<typeof createFakeServer>;
@@ -367,6 +370,39 @@ describe("knarr vite plugin dev server", () => {
     expect(fake.server.restart).toHaveBeenCalledTimes(1);
     expect(fake.added).toContain(join(root, "node_modules", "new-pkg"));
     expect(isIgnored(fake, "/app/node_modules/new-pkg/index.js")).toBe(false);
+  });
+
+  it("restarts when state.json is created after the server started", async () => {
+    await rm(stateFile());
+    const fake = createFakeServer();
+    startDevServer(fake);
+    await linkPackages("new-pkg");
+
+    fake.watcher.emit("add", stateFile());
+    await vi.advanceTimersByTimeAsync(1500);
+
+    expect(fake.server.restart).toHaveBeenCalledTimes(1);
+    expect(fake.added).toContain(join(root, "node_modules", "new-pkg"));
+  });
+
+  it("keeps the timers of a server configured before the restarted one closes", async () => {
+    Object.defineProperty(process.versions, "webcontainer", { value: "1", configurable: true });
+    const restarted = createFakeServer();
+    const replacement = createFakeServer();
+    const harness = createPlugin();
+    harness.resolve();
+    harness.serve(restarted.server);
+    harness.serve(replacement.server);
+
+    harness.close(restarted.environments.ssr);
+    harness.close(restarted.environments.client);
+
+    await linkPackages("@scope/lib", "other-linked", "new-pkg");
+    await vi.advanceTimersByTimeAsync(1000 + 1500);
+
+    expect(replacement.server.restart).toHaveBeenCalledTimes(1);
+    expect(restarted.server.restart).not.toHaveBeenCalled();
+    harness.close(replacement.environments.client);
   });
 
   it("reports a failed restart instead of crashing the dev server", async () => {

@@ -49,7 +49,9 @@ Excluding a linked package also stops Vite from scanning its imports, so the plu
 
 The plugin logs only what you'd act on: which packages it excludes from pre-bundling, and when a push triggers a reload or restart. To see watcher setup details while debugging, use `knarr({ verbose: true })` or start Vite with `KNARR_VERBOSE=1`.
 
-When `.knarr/state.json` exists but Knarr cannot trust it — corrupt, unreadable, or written by a newer Knarr — the plugin warns once through Vite's logger and keeps watching the packages from its last good read, instead of acting as if nothing were linked. Run `knarr doctor` to check the file. A missing `.knarr/state.json` still means nothing is linked, and says nothing.
+When `.knarr/state.json` exists but Knarr cannot trust it — corrupt, unreadable, or written by a newer Knarr — the plugin warns once through Vite's logger and keeps watching the packages from its last good read, instead of acting as if nothing were linked. Run `knarr doctor` to check the file. A missing `.knarr/state.json` still means nothing is linked, and says nothing. A single link whose package name or version Knarr cannot use is named in a warning and skipped, and the rest are watched.
+
+The plugin restarts the dev server when the first `knarr add` creates `.knarr/state.json` while the server runs, and it keeps watching and reloading across that restart.
 
 ### Why a plugin?
 
@@ -145,13 +147,15 @@ export default {
 The plugin:
 
 - Excludes linked package paths from webpack's `snapshot.managedPaths` so webpack doesn't cache them as "immutable node_modules", including packages you link after the dev server starts
-- Watches `.knarr/state.json` and linked package directories for changes
+- Rebuilds the files webpack had already cached under a package you link while the dev server runs, which webpack keyed by that package's version and would otherwise serve unchanged
+- Watches `.knarr/state.json` and linked package directories for changes, including the `.knarr/state.json` that the first `knarr add` creates
 - Calls `compiler.watching.invalidate()` on change (200ms debounce)
 - Adds linked package directories as `contextDependencies` so webpack tracks them
 - Falls back to polling in WebContainer environments (StackBlitz, etc.)
 - Warns once through webpack's infrastructure logger, and keeps the packages from its last good read, when `.knarr/state.json` exists but cannot be trusted; run `knarr doctor` to check the file
+- Warns about a link whose package name or version Knarr cannot use, naming it, and watches the rest
 
-With rspack, the exclusion covers the packages linked when the compiler starts. rspack compiles `snapshot.managedPaths` natively at startup, so link a package before starting the dev server, or restart it afterwards.
+With rspack, the exclusion covers the packages linked when the compiler starts, and a package linked later is not rebuilt. rspack compiles `snapshot.managedPaths` natively at startup and its `NormalModule` has no `needBuild` hook, so link a package before starting the dev server, or restart it afterwards.
 
 ### Without the plugin
 

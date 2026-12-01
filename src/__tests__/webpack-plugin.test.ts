@@ -270,6 +270,27 @@ describe("KnarrWebpackPlugin watch mode", () => {
     );
   });
 
+  it("picks up a state.json created after the watcher started", async () => {
+    await rm(stateFile());
+    const fake = applyPlugin(new KnarrWebpackPlugin({ root }));
+    fake.environment();
+    await fake.watchRun();
+
+    await mkdir(join(root, "node_modules", "late-pkg"), { recursive: true });
+    await linkPackages("late-pkg");
+    await vi.waitFor(
+      async () => {
+        expect([...(await fake.compile())]).toContain(join(root, "node_modules", "late-pkg"));
+        expect(fake.invalidate).toHaveBeenCalled();
+      },
+      { timeout: 10_000, interval: 50 },
+    );
+
+    expect(isManaged(fake.compiler.options.snapshot?.managedPaths, "/app/node_modules/late-pkg/index.js")).toBe(
+      false,
+    );
+  });
+
   it("stops invalidating after watch close", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
     Object.defineProperty(process.versions, "webcontainer", { value: "1", configurable: true });
@@ -351,4 +372,49 @@ describe("KnarrWebpackPlugin with real webpack", () => {
     expect(logged.filter((line) => line.startsWith("Managed item "))).toEqual([]);
     expect(await readFile(join(root, "dist", "bundle.js"), "utf8")).toContain("LINKED_MARKER");
   }, 60_000);
+
+  it("rebuilds a package linked after the first compile, with its version unchanged", async () => {
+    await writeConsumerState(root, []);
+    await writePackage("late-lib", "FIRST_MARKER");
+    await mkdir(join(root, "src"), { recursive: true });
+    await writeFile(join(root, "src", "index.js"), "const lib = require('late-lib');\nconsole.log(lib.value);\n");
+
+    const bundle = () => readFile(join(root, "dist", "bundle.js"), "utf8");
+    const { default: webpack } = await import("webpack");
+    const config: Configuration = {
+      mode: "development",
+      devtool: false,
+      context: root,
+      entry: join(root, "src", "index.js"),
+      output: { path: join(root, "dist"), filename: "bundle.js" },
+      cache: { type: "memory" },
+      plugins: [new KnarrWebpackPlugin({ root })],
+      infrastructureLogging: { level: "error" },
+    };
+
+    const errors: unknown[] = [];
+    const watching = webpack(config).watch({ aggregateTimeout: 50, poll: 100 }, (err) => {
+      if (err) errors.push(err);
+    });
+    if (!watching) throw new Error("webpack did not start watching");
+
+    try {
+      await vi.waitFor(async () => expect(await bundle()).toContain("FIRST_MARKER"), {
+        timeout: 30_000,
+        interval: 250,
+      });
+
+      await writeConsumerState(root, ["late-lib"]);
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      await writePackage("late-lib", "SECOND_MARKER");
+
+      await vi.waitFor(async () => expect(await bundle()).toContain("SECOND_MARKER"), {
+        timeout: 30_000,
+        interval: 250,
+      });
+      expect(errors).toEqual([]);
+    } finally {
+      await new Promise<void>((resolve) => watching.close(() => resolve()));
+    }
+  }, 90_000);
 });

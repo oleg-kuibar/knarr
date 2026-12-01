@@ -98,6 +98,12 @@ function linkedDependencyIncludes(nodeModulesDir: string, linkedPackages: string
   return includes;
 }
 
+interface ServerTimers {
+  poll?: ReturnType<typeof setInterval> | undefined;
+  debounce?: ReturnType<typeof setTimeout> | undefined;
+  reload?: ReturnType<typeof setTimeout> | undefined;
+}
+
 export interface KnarrVitePluginOptions {
   /** Log watcher setup details (default: false, or true when KNARR_VERBOSE=1). */
   verbose?: boolean;
@@ -111,9 +117,6 @@ export default function knarrPlugin(options: KnarrVitePluginOptions = {}): Plugi
   };
   let knarrStateFile: string;
   let nodeModulesDir: string;
-  let pollTimer: ReturnType<typeof setInterval> | undefined;
-  let debounceTimer: ReturnType<typeof setTimeout> | null = null;
-  let reloadTimer: ReturnType<typeof setTimeout> | null = null;
   let warnSink = (message: string) => {
     console.warn(`[knarr] ${message}`);
   };
@@ -121,19 +124,17 @@ export default function knarrPlugin(options: KnarrVitePluginOptions = {}): Plugi
     warnSink(message);
   });
 
-  const clearTimers = () => {
-    if (pollTimer) {
-      clearInterval(pollTimer);
-      pollTimer = undefined;
-    }
-    if (debounceTimer) {
-      clearTimeout(debounceTimer);
-      debounceTimer = null;
-    }
-    if (reloadTimer) {
-      clearTimeout(reloadTimer);
-      reloadTimer = null;
-    }
+  const liveTimers = new Set<ServerTimers>();
+  const timersByEnvironment = new WeakMap<object, ServerTimers>();
+
+  const clearTimers = (timers: ServerTimers) => {
+    if (timers.poll) clearInterval(timers.poll);
+    if (timers.debounce) clearTimeout(timers.debounce);
+    if (timers.reload) clearTimeout(timers.reload);
+    timers.poll = undefined;
+    timers.debounce = undefined;
+    timers.reload = undefined;
+    liveTimers.delete(timers);
   };
 
   return {
@@ -198,6 +199,12 @@ export default function knarrPlugin(options: KnarrVitePluginOptions = {}): Plugi
       const watchedPackages = new Set<string>();
       let isRestarting = false;
       let pendingRestart = false;
+
+      const timers: ServerTimers = {};
+      liveTimers.add(timers);
+      for (const environment of Object.values(server.environments ?? {})) {
+        timersByEnvironment.set(environment, timers);
+      }
 
       /** Re-read state.json and add watchers for any new linked packages */
       function syncPackageWatchers() {
@@ -274,18 +281,18 @@ export default function knarrPlugin(options: KnarrVitePluginOptions = {}): Plugi
 
       /** Debounced restart for state.json changes (new packages linked) */
       function scheduleRestart(source: string) {
-        if (debounceTimer) return;  // already scheduled, don't reset
-        debounceTimer = setTimeout(() => {
-          debounceTimer = null;
+        if (timers.debounce) return;  // already scheduled, don't reset
+        timers.debounce = setTimeout(() => {
+          timers.debounce = undefined;
           void restartServer(source); // handles its own errors
         }, 1500);
       }
 
       /** Send a debounced full-reload to the browser */
       function scheduleReload() {
-        if (reloadTimer) clearTimeout(reloadTimer);
-        reloadTimer = setTimeout(() => {
-          reloadTimer = null;
+        if (timers.reload) clearTimeout(timers.reload);
+        timers.reload = setTimeout(() => {
+          timers.reload = undefined;
           console.log("[knarr] Linked package updated, reloading");
           server.hot.send({ type: "full-reload", path: "*" });
         }, 200);
@@ -325,7 +332,7 @@ export default function knarrPlugin(options: KnarrVitePluginOptions = {}): Plugi
       // Linked package file change → invalidate module graph + full-reload
       // (server.restart() drops the HMR WebSocket and doesn't reliably
       // trigger a browser reload).
-      server.watcher.on("change", (changedPath: string) => {
+      function onWatchedPathEvent(changedPath: string) {
         const normalizedChanged = normalize(changedPath);
 
         if (normalizedChanged === knarrStateFile) {
@@ -345,24 +352,13 @@ export default function knarrPlugin(options: KnarrVitePluginOptions = {}): Plugi
         if (isLinkedPackage) {
           invalidateAndReload(changedPath);
         }
-      });
+      }
 
-      // `knarr push` may copy new files that trigger chokidar `add` (not
-      // `change`) events. Handle them with the same invalidate+reload logic.
-      server.watcher.on("add", (addedPath: string) => {
-        const normalizedAdded = normalize(addedPath);
-        const isLinkedPackage = [...watchedPackages].some((pkg) =>
-          normalizedAdded.includes(normalize(join(nodeModulesDir, pkg)))
-        );
-        if (isLinkedPackage) {
-          invalidateAndReload(addedPath);
-        }
-      });
+      server.watcher.on("change", onWatchedPathEvent);
+      server.watcher.on("add", onWatchedPathEvent);
 
       // Fallback detection for WebContainers: poll state.json directly.
       if (process.versions?.webcontainer) {
-        if (pollTimer) clearInterval(pollTimer);
-
         let lastStateContent = "";
         try {
           lastStateContent = readFileSync(knarrStateFile, "utf-8");
@@ -370,7 +366,7 @@ export default function knarrPlugin(options: KnarrVitePluginOptions = {}): Plugi
           // state.json doesn't exist yet
         }
 
-        pollTimer = setInterval(() => {
+        timers.poll = setInterval(() => {
           try {
               const content = readFileSync(knarrStateFile, "utf-8");
             if (lastStateContent && content !== lastStateContent) {
@@ -396,7 +392,12 @@ export default function knarrPlugin(options: KnarrVitePluginOptions = {}): Plugi
     },
 
     closeBundle() {
-      clearTimers();
+      const timers = timersByEnvironment.get(this.environment);
+      if (timers) {
+        clearTimers(timers);
+        return;
+      }
+      for (const live of [...liveTimers]) clearTimers(live);
     },
   };
 }
