@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { platform } from "node:os";
 import { exists } from "../utils/fs.js";
@@ -662,6 +662,23 @@ describe("migrate", () => {
     const pkgText = await readFile(join(consumer, "package.json"), "utf-8");
     expect(pkgText).toContain('\n\t"name"');
     expect(JSON.parse(pkgText).dependencies).toEqual({ react: "^18.0.0" });
+  });
+
+  it("drops the backup of a yalc link and warns that the undeclared link can be pruned", async () => {
+    await writeYalc(["test-lib"]);
+    const yalcCopy = join(consumer, ".yalc", "test-lib");
+    await mkdir(yalcCopy, { recursive: true });
+    await writeFile(join(yalcCopy, "package.json"), JSON.stringify({ name: "test-lib", version: "1.0.0" }));
+    await mkdir(join(consumer, "node_modules"), { recursive: true });
+    await symlink(yalcCopy, join(consumer, "node_modules", "test-lib"), "junction");
+
+    const run = await migrate([], { yes: true, from: lib });
+
+    expect(run.stdout + run.stderr).toContain("test-lib isn't in package.json");
+    expect(await linkedContent()).toContain("one");
+    expect(await exists(join(consumer, ".knarr", "backups", "test-lib"))).toBe(false);
+    const state = await readJson(join(consumer, ".knarr", "state.json"));
+    expect(state.links["test-lib"].backupExists).toBe(false);
   });
 
   it("refuses a pre-flight error before touching yalc, and links it with --no-check", async () => {

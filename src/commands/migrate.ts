@@ -8,7 +8,9 @@ import { Timer } from "../utils/timer.js";
 import { suppressHumanOutput, output } from "../utils/output.js";
 import { isDryRun, isJsonOutput } from "../utils/logger.js";
 import { printDryRunReport, recordMutation } from "../utils/dry-run.js";
-import { addPackageToConsumer, readPackageNameFromSource } from "./add-flow.js";
+import { addPackageToConsumer, readPackageNameFromSource, warnIfUndeclared } from "./add-flow.js";
+import { discardBackup } from "../core/injector.js";
+import { updateConsumerState } from "../core/tracker.js";
 import { devLoopHint } from "../utils/hints.js";
 import { exitWithError } from "../utils/errors.js";
 import { objectField, parseJsonObject } from "../utils/json.js";
@@ -140,6 +142,7 @@ export async function runMigrate(options: MigrateOptions = {}): Promise<MigrateR
     await removeDir(yalcDir);
     consola.success("Removed .yalc/ directory");
   }
+  await forgetYalcBackups(projectDir, linkedPackages);
   if (hasYalcLock) {
     if (isDryRun()) {
       recordMutation({ type: "remove", path: yalcLockPath });
@@ -148,6 +151,10 @@ export async function runMigrate(options: MigrateOptions = {}): Promise<MigrateR
       await rm(yalcLockPath, { force: true });
     }
     consola.success("Removed yalc.lock");
+  }
+
+  for (const packageName of linkedPackages) {
+    await warnIfUndeclared(projectDir, packageName);
   }
 
   consola.log("");
@@ -182,6 +189,19 @@ export async function runMigrate(options: MigrateOptions = {}): Promise<MigrateR
 
   if (isDryRun()) printDryRunReport();
   return result;
+}
+
+async function forgetYalcBackups(projectDir: string, linkedPackages: string[]): Promise<void> {
+  if (linkedPackages.length === 0) return;
+  for (const packageName of linkedPackages) {
+    await discardBackup(projectDir, packageName);
+  }
+  await updateConsumerState(projectDir, (state) => {
+    for (const packageName of linkedPackages) {
+      const link = state.links[packageName];
+      if (link) link.backupExists = false;
+    }
+  });
 }
 
 async function readYalcPackages(

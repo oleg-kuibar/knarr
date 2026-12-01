@@ -193,15 +193,14 @@ describe("runPreflightChecks", () => {
     expect(await codes()).toEqual(["EXPORTS_PATH_MISSING"]);
   });
 
-  it("accepts a fallback array when one entry exists", async () => {
+  it("checks the first valid entry of a fallback array, as Node resolves it", async () => {
     await writePackage(
       {
         name: "x",
         files: ["dist"],
         exports: {
-          ".": ["./dist/missing.js", "./dist/a.js"],
-          "./b": { import: ["./dist/missing.mjs", "./dist/a.js"] },
-          "./c": [{ import: "./dist/missing.mjs" }, "./dist/a.js"],
+          ".": ["not-a-relative-target", "./dist/a.js", "./dist/missing.js"],
+          "./b": { import: ["./dist/a.js", "./dist/missing.mjs"] },
         },
       },
       ["dist/a.js"],
@@ -209,14 +208,21 @@ describe("runPreflightChecks", () => {
     expect(await codes()).toEqual([]);
   });
 
-  it("errors when no entry of a fallback array exists", async () => {
-    await writePackage({
-      name: "x",
-      files: ["dist"],
-      exports: { ".": ["./dist/a.js", { import: "./dist/b.mjs" }] },
-    });
+  it("errors when the first valid entry of a fallback array is missing, even if a later one exists", async () => {
+    await writePackage(
+      {
+        name: "x",
+        files: ["dist"],
+        exports: {
+          ".": ["./dist/missing.js", "./dist/a.js"],
+          "./c": [{ types: "./dist/a.js", import: "./dist/missing.mjs" }, "./dist/a.js"],
+        },
+      },
+      ["dist/a.js"],
+    );
     expect(await messages()).toEqual([
-      'exports["."] lists "./dist/a.js", a condition map, and none of them exist',
+      'exports["."] points to "./dist/missing.js" which does not exist',
+      'exports["./c"].import points to "./dist/missing.mjs" which does not exist',
     ]);
   });
 

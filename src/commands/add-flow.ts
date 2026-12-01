@@ -201,14 +201,7 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
   await registerConsumer(packageName, consumerPath).catch(warnOnCorruptRegistry);
   // Keep installs from silently dropping the link (refreshes the recorded CLI path).
   await ensureRestoreHook(consumerPath);
-  if (!(await isDeclaredConsumerDependency(consumerPath, packageName))) {
-    // Plain installs re-apply links via postinstall, but `npm install <pkg>`
-    // skips the root postinstall and prunes undeclared packages.
-    consola.info(
-      `${packageName} isn't in package.json, so adding or removing other packages can prune it. ` +
-        "Run `knarr restore` afterwards, or add it to dependencies."
-    );
-  }
+  await warnIfUndeclared(consumerPath, packageName);
 
   const nextSteps = sourcePath
     ? [`cd ${sourcePath} && knarr dev`]
@@ -491,4 +484,14 @@ function runShellCommand(cmd: string, cwd: string): Promise<boolean> {
     child.on("close", (code) => resolve(code === 0));
     child.on("error", () => resolve(false));
   });
+}
+
+export async function warnIfUndeclared(consumerPath: string, packageName: string): Promise<void> {
+  if (await isDeclaredConsumerDependency(consumerPath, packageName)) return;
+  // Plain installs re-apply links via postinstall, but `npm install <pkg>`
+  // skips the root postinstall and prunes undeclared packages.
+  consola.info(
+    `${packageName} isn't in package.json, so adding or removing other packages can prune it. ` +
+      "Run `knarr restore` afterwards, or add it to dependencies."
+  );
 }

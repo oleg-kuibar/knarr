@@ -111,7 +111,7 @@ export async function runPreflightChecks(
   if (isJsonObject(exportsField)) {
     await checkExports(root, exportsField, issues);
   } else if (exportsField !== undefined) {
-    await checkExportTarget(root, '"exports"', exportsField, "MISSING_PATH", issues);
+    await checkExportValue(root, ".", '"exports"', exportsField, "MISSING_PATH", issues);
   }
 
   const bin = pkg["bin"];
@@ -294,51 +294,45 @@ async function checkPath(
 /**
  * Node substitutes the matched subpath into a target containing `*`, and reads
  * a target ending in `/` as a directory prefix, so only the static directory in
- * front of it can be checked. A fallback array resolves when any one entry
- * does, and `null` marks a subpath as deliberately not exported.
+ * front of it can be checked.
  */
-async function exportTargetResolves(root: string, target: unknown): Promise<boolean> {
-  if (typeof target === "string") {
-    if (!target.startsWith(".")) return true;
-    const star = target.indexOf("*");
-    if (star !== -1) {
-      const prefix = target.slice(0, star);
-      return directoryExists(resolve(root, prefix.slice(0, prefix.lastIndexOf("/") + 1)));
-    }
-    if (target.endsWith("/")) return directoryExists(resolve(root, target));
-    return fileExists(resolve(root, target));
+async function exportPathResolves(root: string, target: string): Promise<boolean> {
+  const star = target.indexOf("*");
+  if (star !== -1) {
+    const prefix = target.slice(0, star);
+    return directoryExists(resolve(root, prefix.slice(0, prefix.lastIndexOf("/") + 1)));
   }
-  if (Array.isArray(target)) {
-    for (const entry of target) {
-      if (await exportTargetResolves(root, entry)) return true;
-    }
-    return false;
-  }
-  if (isJsonObject(target)) {
-    for (const value of Object.values(target)) {
-      if (await exportTargetResolves(root, value)) return true;
-    }
-    return false;
-  }
-  return true;
+  if (target.endsWith("/")) return directoryExists(resolve(root, target));
+  return fileExists(resolve(root, target));
 }
 
-async function checkExportTarget(
+/**
+ * Node resolves a fallback array to its first valid target, a `./` path or a
+ * condition map, and fails on a missing file rather than trying the next entry.
+ * `null` marks a subpath as deliberately not exported.
+ */
+async function checkExportValue(
   root: string,
+  exportKey: string,
   label: string,
-  target: unknown,
+  value: unknown,
   code: PreflightCode,
   issues: PreflightIssue[]
 ): Promise<void> {
-  if (await exportTargetResolves(root, target)) return;
-  const message = Array.isArray(target)
-    ? `${label} lists ${target.map(describeTarget).join(", ")}, and none of them exist`
-    : `${label} points to "${String(target)}" which does not exist`;
-  issues.push({ code, severity: "error", message });
-}
-
-function describeTarget(target: unknown): string {
-  return typeof target === "string" ? `"${target}"` : "a condition map";
+  if (Array.isArray(value)) {
+    const first: unknown = value.find(
+      (entry: unknown) => isJsonObject(entry) || (typeof entry === "string" && entry.startsWith("./"))
+    );
+    await checkExportValue(root, exportKey, label, first, code, issues);
+  } else if (isJsonObject(value)) {
+    await checkExportsConditions(root, exportKey, value, issues);
+  } else if (typeof value === "string" && value.startsWith(".") && !(await exportPathResolves(root, value))) {
+    issues.push({
+      code,
+      severity: "error",
+      message: `${label} points to "${value}" which does not exist`,
+    });
+  }
 }
 
 async function checkExports(
@@ -347,11 +341,7 @@ async function checkExports(
   issues: PreflightIssue[]
 ): Promise<void> {
   for (const [key, value] of Object.entries(exports)) {
-    if (isJsonObject(value)) {
-      await checkExportsConditions(root, key, value, issues);
-    } else {
-      await checkExportTarget(root, `exports["${key}"]`, value, "EXPORTS_PATH_MISSING", issues);
-    }
+    await checkExportValue(root, key, `exports["${key}"]`, value, "EXPORTS_PATH_MISSING", issues);
   }
 }
 
@@ -383,16 +373,13 @@ async function checkExportsConditions(
   }
 
   for (const [condition, value] of Object.entries(conditions)) {
-    if (isJsonObject(value)) {
-      await checkExportsConditions(root, exportKey, value, issues);
-    } else {
-      await checkExportTarget(
-        root,
-        `exports["${exportKey}"].${condition}`,
-        value,
-        "EXPORTS_PATH_MISSING",
-        issues
-      );
-    }
+    await checkExportValue(
+      root,
+      exportKey,
+      `exports["${exportKey}"].${condition}`,
+      value,
+      "EXPORTS_PATH_MISSING",
+      issues
+    );
   }
 }
