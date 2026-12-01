@@ -166,6 +166,46 @@ const summary = await doPush("/path/to/my-lib");
 if (summary.failedConsumerCount > 0) process.exitCode = 1;
 ```
 
+### `PushSummary`
+
+```typescript
+interface PushSummary {
+  event: "push";
+  name: string;
+  version: string;
+  buildId: string;
+  noChange: boolean;              // the store already held this content
+  skippedReason: string | null;
+  consumerCount: number;
+  updatedConsumerCount: number;
+  failedConsumerCount: number;
+  skippedConsumerCount: number;
+  copied: number;                 // files, summed over consumers
+  removed: number;
+  skipped: number;
+  binLinkCount: number;
+  cacheInvalidationCount: number;
+  elapsed: number;                // milliseconds
+  consumerResults: PushConsumerResult[];
+}
+```
+
+### `PushConsumerResult`
+
+```typescript
+interface PushConsumerResult {
+  consumerPath: string;
+  status: "updated" | "failed" | "skipped";
+  copied: number;
+  removed: number;
+  skipped: number;
+  binLinkCount: number;
+  cacheInvalidationCount: number;
+  reason: string | null;          // why a consumer was skipped
+  error: string | null;           // why a consumer failed
+}
+```
+
 ### `PushOptions`
 
 ```typescript
@@ -561,7 +601,7 @@ interface PackageManagerDetection {
 
 ## Types
 
-`knarr` exports exactly the types below. `src/types.ts` is not re-exported wholesale, so a type added there stays internal until it is listed in `src/index.ts`.
+`knarr` exports the types documented in this file: the option and result types beside the functions above, and the shared types below. `src/types.ts` is not re-exported wholesale, so a type added there stays internal until it is listed in `src/index.ts`.
 
 Four of these are internal details, outside the stability promise in [ADR 0005](adr/0005-stability-policy-for-1-0.md): `OwnRecord` (reachable through `ConsumerState.links`, read-only to callers), `PackageJson` (the subset Knarr parses, not the full manifest), `ConsumerState.version`, and `KnarrMeta.schemaVersion`. They can change in a minor release.
 
