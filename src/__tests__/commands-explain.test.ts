@@ -3,7 +3,6 @@ import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import explainCommand from "../commands/explain.js";
 import { publish } from "../core/publisher.js";
-import { normalizePath } from "../utils/paths.js";
 import { createSandbox, destroySandbox, linkLib, readJson, runCli, writeJson, type Sandbox } from "./helpers/cli.js";
 
 let sb: Sandbox;
@@ -174,7 +173,10 @@ describe("knarr explain", () => {
   it("counts a registration whose path differs only by case as this project on win32", async () => {
     const originalPlatform = process.platform;
     await linkLib(sb);
-    await writeJson(registryPath(), { "test-lib": [normalizePath(sb.consumer).toUpperCase()] });
+    const registry = await readJson(registryPath());
+    const registered: string[] = registry["test-lib"];
+    expect(registered).toHaveLength(1);
+    await writeJson(registryPath(), { "test-lib": registered.map((p) => p.toUpperCase()) });
     Object.defineProperty(process, "platform", { value: "win32", configurable: true });
     try {
       const pkg = await explainLib();
