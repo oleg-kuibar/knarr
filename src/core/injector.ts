@@ -358,9 +358,9 @@ export async function checkMissingDeps(
     ),
   };
 
-  if (Object.keys(allDeps).length === 0) return [];
+  const depNames = Object.keys(allDeps).filter((name) => !hasVersionSuffix(name));
+  if (depNames.length === 0) return [];
 
-  const depNames = Object.keys(allDeps);
   const results = await Promise.all(
     depNames.map(async (dep) => ({
       dep,
@@ -368,6 +368,10 @@ export async function checkMissingDeps(
     }))
   );
   return results.filter((r) => !r.installed).map((r) => r.dep);
+}
+
+function hasVersionSuffix(name: string): boolean {
+  return name.indexOf("@", 1) !== -1;
 }
 
 async function isDependencyInstalledForPackage(
