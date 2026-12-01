@@ -1,6 +1,6 @@
 import { join, normalize } from "node:path";
 import { readFileSync } from "node:fs";
-import { createLinkedPackagesReader } from "./utils/plugin-state.js";
+import { createLinkedPackagesReader, readStateContent } from "./utils/plugin-state.js";
 
 // Loose interfaces to avoid importing webpack or rspack
 interface Compiler {
@@ -110,7 +110,7 @@ export class KnarrWebpackPlugin {
     let watcher: { close: () => Promise<void> } | null = null;
     let pollTimer: ReturnType<typeof setInterval> | undefined;
     let debounceTimer: ReturnType<typeof setTimeout> | null = null;
-    let lastStateContent = "";
+    let lastStateContent: string | null = null;
 
     const watchedPackages = new Set<string>();
     const linkedSinceLastCompile = new Set<string>();
@@ -184,21 +184,16 @@ export class KnarrWebpackPlugin {
 
         if (usePolling) {
           // WebContainer polling fallback
-          try {
-            lastStateContent = readFileSync(stateFile, "utf-8");
-          } catch {
-            // state.json doesn't exist yet
-          }
+          lastStateContent = readStateContent(stateFile);
 
           pollTimer = setInterval(() => {
             try {
               const content = readFileSync(stateFile, "utf-8");
-              if (lastStateContent && content !== lastStateContent) {
+              if (content !== lastStateContent) {
                 lastStateContent = content;
                 syncPackages();
                 invalidate();
               }
-              if (!lastStateContent) lastStateContent = content;
             } catch {
               // state.json doesn't exist yet
             }

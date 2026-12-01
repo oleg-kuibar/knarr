@@ -487,7 +487,7 @@ describe("knarr vite plugin dev server", () => {
     expect(fake.reloads).toHaveLength(1);
   });
 
-  it("starts polling once state.json appears in WebContainers", async () => {
+  it("restarts on the first link when state.json appears in WebContainers", async () => {
     Object.defineProperty(process.versions, "webcontainer", { value: "1", configurable: true });
     await rm(stateFile());
     const fake = createFakeServer();
@@ -495,10 +495,6 @@ describe("knarr vite plugin dev server", () => {
     await vi.advanceTimersByTimeAsync(1000);
 
     await linkPackages("@scope/lib");
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(fake.reloads).toEqual([]);
-
-    await linkPackages("@scope/lib", "late-pkg");
     await vi.advanceTimersByTimeAsync(1000 + 1500);
     expect(fake.server.restart).toHaveBeenCalledTimes(1);
     harness.close();

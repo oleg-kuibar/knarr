@@ -317,6 +317,21 @@ describe("KnarrWebpackPlugin watch mode", () => {
     expect([...(await fake.compile())]).toContain(join(root, "node_modules", "other-linked"));
   });
 
+  it("invalidates on the first link when state.json appears in WebContainers", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    Object.defineProperty(process.versions, "webcontainer", { value: "1", configurable: true });
+    await rm(join(root, ".knarr", "state.json"));
+    const fake = applyPlugin(new KnarrWebpackPlugin({ root }));
+    await fake.watchRun();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(fake.invalidate).not.toHaveBeenCalled();
+
+    await linkPackages("@scope/lib");
+    await vi.advanceTimersByTimeAsync(1000 + 200);
+    expect(fake.invalidate).toHaveBeenCalled();
+    expect([...(await fake.compile())]).toContain(join(root, "node_modules", "@scope", "lib"));
+  });
+
   it("does not throw when the compiler is not in watch mode", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
     Object.defineProperty(process.versions, "webcontainer", { value: "1", configurable: true });
