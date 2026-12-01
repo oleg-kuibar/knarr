@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { consola } from "../utils/console.js";
 import { pc } from "../utils/colors.js";
 import {
-  readConsumerStateSafe,
+  readConsumerState,
   readConsumersRegistry,
   unreliableStateMessage,
 } from "../core/tracker.js";
@@ -54,7 +54,7 @@ export default defineCommand({
 
 async function listProject() {
   const consumerPath = resolve(".");
-  const read = await readConsumerStateSafe(consumerPath);
+  const read = await readConsumerState(consumerPath);
   if (!read.reliable) {
     errorWithSuggestion(unreliableStateMessage(consumerPath, read.reason));
     output({ packages: [] });
@@ -141,7 +141,7 @@ async function listStore() {
 
 async function listHistory() {
   const consumerPath = resolve(".");
-  const read = await readConsumerStateSafe(consumerPath);
+  const read = await readConsumerState(consumerPath);
   const result: ListHistoryOutput = { history: ownRecord() };
   if (!read.reliable) {
     errorWithSuggestion(unreliableStateMessage(consumerPath, read.reason));

@@ -1,7 +1,7 @@
 import { defineCommand } from "citty";
 import { resolve, join } from "node:path";
 import { consola } from "../utils/console.js";
-import { readConsumerStateSafe } from "../core/tracker.js";
+import { readConsumerState } from "../core/tracker.js";
 import { removeSinglePackage } from "./remove.js";
 import { removeDir, exists } from "../utils/fs.js";
 import { removePostinstall } from "../utils/init-helpers.js";
@@ -44,7 +44,7 @@ export default defineCommand({
       return;
     }
 
-    const { state, reliable } = await readConsumerStateSafe(consumerPath);
+    const { state, reliable } = await readConsumerState(consumerPath);
     if (!reliable) {
       errorWithSuggestion(
         "Refusing to reset: .knarr/state.json is unreadable, so Knarr can't tell which packages it linked or restore their backups. " +

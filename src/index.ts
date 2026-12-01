@@ -4,7 +4,7 @@ export type { PublishOptions, PublishResult } from "./core/publisher.js";
 export { inject, backupExisting, restoreBackup, removeInjected, checkMissingDeps } from "./core/injector.js";
 export type { InjectResult, InjectOptions } from "./core/injector.js";
 export { getStoreEntry, findStoreEntry, listStoreEntries } from "./core/store.js";
-export { readConsumerState, readConsumerStateSafe, addLink, removeLink, getLink, getConsumers, registerConsumer, unregisterConsumer, cleanStaleConsumers } from "./core/tracker.js";
+export { readConsumerState, addLink, removeLink, getConsumers, registerConsumer, unregisterConsumer, cleanStaleConsumers } from "./core/tracker.js";
 export { doPush } from "./core/push-engine.js";
 export type { PushOptions, PushSummary, PushConsumerResult } from "./core/push-engine.js";
 export { doPushAll } from "./core/batch-push.js";

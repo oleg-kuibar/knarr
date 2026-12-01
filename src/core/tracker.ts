@@ -23,14 +23,6 @@ import { isJsonObject, ownRecord, parseJson } from "../utils/json.js";
 
 // ── Consumer State (.knarr/state.json in each consumer project) ──
 
-/** Read the consumer state file, or return an empty state if not found */
-export async function readConsumerState(
-  consumerPath: string
-): Promise<ConsumerState> {
-  const { state } = await readConsumerStateSafe(consumerPath);
-  return state;
-}
-
 function emptyConsumerState(): ConsumerState {
   return { version: "1", links: ownRecord() };
 }
@@ -67,7 +59,7 @@ export function unreliableStateMessage(
  * `reason`, because the returned `state` then hides links a command must not
  * report success without.
  */
-export async function readConsumerStateSafe(
+export async function readConsumerState(
   consumerPath: string
 ): Promise<ConsumerStateRead> {
   const statePath = getConsumerStatePath(consumerPath);
@@ -126,7 +118,7 @@ export async function updateConsumerState(
 ): Promise<void> {
   const statePath = getConsumerStatePath(consumerPath);
   await withFileLock(statePath, async () => {
-    const read = await readConsumerStateSafe(consumerPath);
+    const read = await readConsumerState(consumerPath);
     if (!read.reliable) {
       throw new Error(
         `${unreliableStateMessage(consumerPath, read.reason)} ` +
@@ -173,15 +165,6 @@ export async function removeLink(
   await updateConsumerState(consumerPath, (state) => {
     delete state.links[packageName];
   });
-}
-
-/** Get a specific link entry */
-export async function getLink(
-  consumerPath: string,
-  packageName: string
-): Promise<LinkEntry | null> {
-  const state = await readConsumerState(consumerPath);
-  return state.links[packageName] ?? null;
 }
 
 // ── Global Consumers Registry (~/.knarr/consumers.json) ──
@@ -323,7 +306,7 @@ export async function cleanStaleConsumers(
           }
 
           if (options.removeMissingLinks) {
-            const { state, reliable } = await readConsumerStateSafe(consumerPath);
+            const { state, reliable } = await readConsumerState(consumerPath);
             if (!reliable) {
               skippedUnreliableConsumers++;
               return { consumerPath, valid: true, reason: "unreliable-state" as const };

@@ -4,7 +4,7 @@ import { defineCommand } from "citty";
 import { consola } from "../utils/console.js";
 import {
   readConsumersRegistry,
-  readConsumerStateSafe,
+  readConsumerState,
   cleanStaleConsumers,
 } from "../core/tracker.js";
 import { listStoreEntries, removeStoreEntry, publishTempDirStartedAt } from "../core/store.js";
@@ -61,7 +61,7 @@ export default defineCommand({
     const allConsumerPaths = [...new Set(Object.values(registry).flat())];
     const states = await Promise.all(
       allConsumerPaths.map(async (p) => {
-        const { state, reliable } = await readConsumerStateSafe(p);
+        const { state, reliable } = await readConsumerState(p);
         return { path: p, state, reliable };
       })
     );
