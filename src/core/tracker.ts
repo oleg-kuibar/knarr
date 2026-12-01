@@ -11,6 +11,7 @@ import {
   getConsumerStatePath,
   getConsumerKnarrDir,
   normalizePath,
+  samePath,
 } from "../utils/paths.js";
 import { ensureDir, ensurePrivateDir, exists, atomicWriteFile, isNodeError } from "../utils/fs.js";
 import { withFileLock } from "../utils/lockfile.js";
@@ -195,7 +196,7 @@ export async function registerConsumer(
       registry[packageName] = [];
     }
     const normalized = normalizePath(consumerPath);
-    if (!registry[packageName].includes(normalized)) {
+    if (!registry[packageName].some((p) => samePath(p, normalized))) {
       registry[packageName].push(normalized);
     }
     await writeConsumersRegistry(registry);
@@ -213,7 +214,7 @@ export async function unregisterConsumer(
     if (!registry[packageName]) return;
     const normalized = normalizePath(consumerPath);
     registry[packageName] = registry[packageName].filter(
-      (p) => p !== normalized
+      (p) => !samePath(p, normalized)
     );
     if (registry[packageName].length === 0) {
       delete registry[packageName];
