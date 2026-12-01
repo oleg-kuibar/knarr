@@ -9,6 +9,8 @@ import {
   parseShebangInterpreter,
 } from "../bin-linker.js";
 import { exists } from "../fs.js";
+import { initFlags } from "../logger.js";
+import { getMutations, resetMutations } from "../dry-run.js";
 import type { PackageJson } from "../../types.js";
 
 describe("resolveBinEntries", () => {
@@ -226,5 +228,43 @@ describe("createBinLinks and removeBinLinks", () => {
 
     await removeBinLinks(tempDir, otherPkg);
     expect(await exists(join(binDir, "shared-bin"))).toBe(false);
+  });
+
+  it("dry-run remove reports only the bin entries it would really delete", async () => {
+    await mkdir(join(tempDir, "node_modules", "other-cli", "dist"), {
+      recursive: true,
+    });
+    await writeFile(
+      join(tempDir, "node_modules", "other-cli", "dist", "cli.js"),
+      '#!/usr/bin/env node\nconsole.log("other");'
+    );
+    await createBinLinks(tempDir, "other-cli", {
+      name: "other-cli",
+      version: "1.0.0",
+      bin: { "shared-bin": "dist/cli.js" },
+    });
+    const myPkg: PackageJson = {
+      name: "my-cli",
+      version: "1.0.0",
+      bin: { "shared-bin": "dist/cli.js", "own-bin": "dist/cli.js" },
+    };
+    await createBinLinks(tempDir, "my-cli", myPkg);
+
+    const originalArgv = process.argv;
+    process.argv = ["node", "knarr", "--dry-run"];
+    initFlags();
+    resetMutations();
+    try {
+      await removeBinLinks(tempDir, myPkg);
+      const unlinked = getMutations()
+        .filter((m) => m.type === "bin-unlink")
+        .map((m) => m.path);
+      expect(unlinked.some((p) => p.includes("own-bin"))).toBe(true);
+      expect(unlinked.some((p) => p.includes("shared-bin"))).toBe(false);
+    } finally {
+      process.argv = originalArgv;
+      initFlags();
+      resetMutations();
+    }
   });
 });

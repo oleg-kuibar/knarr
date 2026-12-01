@@ -265,31 +265,18 @@ export async function removeBinLinks(
 
   if (!(await binDirStaysInNodeModules(consumerPath, binDir))) return;
 
-  if (isDryRun()) {
-    for (const { linkPath } of safeEntries) {
-      recordMutation({ type: "bin-unlink", path: linkPath });
-    }
-    verbose(`[dry-run] would remove ${safeEntries.length} bin link(s)`);
-    return;
-  }
   const isWindows = platform() === "win32";
   const packageRoot = join(consumerPath, "node_modules", pkg.name);
 
   for (const { linkPath, cmdPath, ps1Path } of safeEntries) {
-    try {
-      if ((await binEntryOwner(binDir, linkPath, packageRoot)) === "ours") {
-        await rm(linkPath, { force: true });
+    for (const path of isWindows ? [linkPath, cmdPath, ps1Path] : [linkPath]) {
+      const owner = await binEntryOwner(binDir, path, packageRoot).catch(() => "other");
+      if (owner !== "ours") continue;
+      if (isDryRun()) {
+        recordMutation({ type: "bin-unlink", path });
+      } else {
+        await rm(path, { force: true }).catch(() => undefined);
       }
-      if (isWindows) {
-        if ((await binEntryOwner(binDir, cmdPath, packageRoot)) === "ours") {
-          await rm(cmdPath, { force: true });
-        }
-        if ((await binEntryOwner(binDir, ps1Path, packageRoot)) === "ours") {
-          await rm(ps1Path, { force: true });
-        }
-      }
-    } catch {
-      // ignore
     }
   }
 }
