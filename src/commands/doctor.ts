@@ -11,7 +11,7 @@ import {
   updateConsumerState,
 } from "../core/tracker.js";
 import { getStoreEntry, listStoreEntries } from "../core/store.js";
-import { linkedTargetIsKnarrCopy, resolveInjectionTarget } from "../core/injector.js";
+import { describeCopyDrift, linkedTargetIsKnarrCopy, resolveInjectionTarget } from "../core/injector.js";
 import { exists, isNodeError } from "../utils/fs.js";
 import {
   getConsumerKnarrDir,
@@ -311,18 +311,31 @@ export async function runDoctorDiagnostics(
       continue;
     }
 
-    if (!(await exists(nmPath))) {
+    const installed = await exists(nmPath);
+    const knarrCopy = installed && (await linkedTargetIsKnarrCopy(consumerPath, name, link));
+    const copyDrift =
+      knarrCopy && entry?.meta.contentHash === link.contentHash
+        ? await describeCopyDrift(entry.packageDir, nmPath)
+        : null;
+    if (!installed) {
       await addCheck({
         name: `node_modules: ${name}`,
         status: "fail",
         message: `Missing from node_modules. Run 'knarr restore'.`,
         unfixableReason: MANUAL_STEP.inject,
       });
-    } else if (!(await linkedTargetIsKnarrCopy(consumerPath, name, link))) {
+    } else if (!knarrCopy) {
       await addCheck({
         name: `node_modules: ${name}`,
         status: "fail",
         message: `The package manager replaced Knarr's copy. Run 'knarr restore'.`,
+        unfixableReason: MANUAL_STEP.inject,
+      });
+    } else if (copyDrift) {
+      await addCheck({
+        name: `node_modules: ${name}`,
+        status: "fail",
+        message: `Copy differs from the store: ${copyDrift}. Run 'knarr restore'.`,
         unfixableReason: MANUAL_STEP.inject,
       });
     } else {

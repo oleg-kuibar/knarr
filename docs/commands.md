@@ -382,7 +382,7 @@ Quickly check whether linked packages are healthy.
 knarr status
 ```
 
-For each linked package, checks that the store entry exists, the content hash still matches, and the installed copy is still the one Knarr injected. A missing copy, or one the package manager replaced (for example by `npm ci`), is reported as an issue that suggests `knarr restore`. Use this when you want a fast health check.
+For each linked package, checks that the store entry exists, the content hash still matches, and the installed copy is still the one Knarr injected. A missing copy, or one the package manager replaced (for example by `npm ci`), is reported as an issue that suggests `knarr restore`. It also compares the installed files with the store entry the link records, by file list, size and bytes, and reports files that are missing, modified, or that `knarr restore` would remove, naming the first three of each. It skips that comparison while the store holds newer content, because `knarr update` fixes that first. `knarr explain` and `knarr doctor` run the same comparison. Use this when you want a fast health check.
 
 JSON output: `{ packages: [{ name, version, buildId, healthy, issues }] }`. An unreadable `.knarr/state.json` makes it exit 1 without results, as described under [When `.knarr/state.json` cannot be read](#when-knarrstatejson-cannot-be-read).
 

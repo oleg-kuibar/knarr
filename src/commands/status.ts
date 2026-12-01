@@ -5,7 +5,7 @@ import { pc } from "../utils/colors.js";
 import pLimit from "../utils/concurrency.js";
 import { readConsumerState, unreliableStateMessage } from "../core/tracker.js";
 import { getStoreEntry } from "../core/store.js";
-import { linkedTargetIsKnarrCopy, resolveInjectionTarget } from "../core/injector.js";
+import { describeCopyDrift, linkedTargetIsKnarrCopy, resolveInjectionTarget } from "../core/injector.js";
 import { exists } from "../utils/fs.js";
 import { errorWithSuggestion } from "../utils/errors.js";
 import { suppressHumanOutput, output } from "../utils/output.js";
@@ -72,6 +72,9 @@ export default defineCommand({
               issues.push("missing from node_modules (run knarr restore)");
             } else if (!(await linkedTargetIsKnarrCopy(consumerPath, name, link))) {
               issues.push("node_modules copy was replaced by the package manager (run knarr restore)");
+            } else if (entry && entry.meta.contentHash === link.contentHash) {
+              const drift = await describeCopyDrift(entry.packageDir, target);
+              if (drift) issues.push(`node_modules copy differs from the store: ${drift} (run knarr restore)`);
             }
           } catch (err) {
             issues.push(

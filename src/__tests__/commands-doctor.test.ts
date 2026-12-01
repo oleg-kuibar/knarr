@@ -5,7 +5,7 @@ import doctorCommand from "../commands/doctor.js";
 import { publish } from "../core/publisher.js";
 import { exists } from "../utils/fs.js";
 import { LEGACY_POSTINSTALL_RESTORE_COMMAND } from "../utils/init-helpers.js";
-import { createSandbox, destroySandbox, linkLib, readJson, readRegistry, runCli, writeJson, writeRegistry, type Sandbox } from "./helpers/cli.js";
+import { breakInstalledCopy, createSandbox, destroySandbox, linkLib, linkLibWithCli, readJson, readRegistry, runCli, writeJson, writeRegistry, type Sandbox } from "./helpers/cli.js";
 
 let sb: Sandbox;
 
@@ -140,6 +140,16 @@ describe("knarr doctor", () => {
     expect((await doctor()).find("node_modules: test-lib")).toMatchObject({
       status: "fail",
       message: "Missing from node_modules. Run 'knarr restore'.",
+    });
+  });
+
+  it("fails a copy with deleted or modified files", async () => {
+    await linkLibWithCli(sb);
+    await breakInstalledCopy(sb);
+    expect((await doctor()).find("node_modules: test-lib")).toMatchObject({
+      status: "fail",
+      message:
+        "Copy differs from the store: 1 missing (dist/index.js), 1 modified (dist/cli.js). Run 'knarr restore'.",
     });
   });
 

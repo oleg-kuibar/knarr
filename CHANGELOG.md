@@ -5,6 +5,7 @@
 ### Fixes
 
 - `knarr status`, `knarr explain` and `knarr doctor` now flag a linked package whose installed copy the package manager replaced, for example after `npm ci`, instead of reporting it healthy. They report the replaced copy like a missing one and suggest `knarr restore`. `status` also checks the resolved pnpm and Yarn target rather than `node_modules/<name>`.
+- `knarr status`, `knarr explain` and `knarr doctor` now report files deleted from or edited in a linked package's installed copy, instead of reporting it healthy. They compare the copy with the store entry the link records, the same way `knarr restore` does, and name the first few paths. Extra files that `knarr restore` would remove are reported too.
 
 ## 1.0.0-canary.7
 

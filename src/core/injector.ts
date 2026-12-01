@@ -7,6 +7,7 @@ import { getNodeModulesPackagePath, getConsumerBackupPath } from "../utils/paths
 import {
   INJECTED_MARKER,
   atomicWriteFile,
+  diffTrees,
   incrementalCopy,
   removeDir,
   ensureDir,
@@ -168,6 +169,29 @@ export async function linkedTargetIsKnarrCopy(
   );
   if (!(await exists(join(installedDir, "package.json")))) return true;
   return isInjectedCopy(installedDir);
+}
+
+const DRIFT_PATHS_SHOWN = 3;
+
+/**
+ * What differs between a linked package's installed copy and the store entry it was
+ * injected from, as one line naming the first few paths per kind, or `null` when the copy
+ * matches. It uses the comparison `inject()` runs, so `knarr restore` repairs exactly what it reports.
+ */
+export async function describeCopyDrift(storeDir: string, installedDir: string): Promise<string | null> {
+  const { missing, modified, extra } = await diffTrees(storeDir, installedDir);
+  const parts = [
+    { label: "missing", paths: missing },
+    { label: "modified", paths: modified },
+    { label: "unexpected", paths: extra },
+  ]
+    .filter(({ paths }) => paths.length > 0)
+    .map(({ label, paths }) => {
+      const shown = [...paths].sort().slice(0, DRIFT_PATHS_SHOWN).map((p) => p.replaceAll("\\", "/"));
+      const more = paths.length > shown.length ? `, +${paths.length - shown.length} more` : "";
+      return `${paths.length} ${label} (${shown.join(", ")}${more})`;
+    });
+  return parts.length === 0 ? null : parts.join(", ");
 }
 
 /**
