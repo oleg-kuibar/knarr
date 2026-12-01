@@ -5,6 +5,7 @@
 ### Fixes
 
 - A `knarr push` (or a watch-mode push) and a `knarr remove` of the same package in the same project no longer interleave. Before, the push could copy the linked package back over the original that `remove` had just restored, or `remove` could fail halfway through a push's copy and leave a half-deleted package that `state.json` still listed. Each now waits for the other to finish on that package. A push that reaches a project after `remove` dropped the link reports it `skipped` instead of `updated`.
+- `knarr add`, `knarr use`, `knarr update` and `knarr restore` take the same per-package lock, so none of them copies a package back over the original that a concurrent `remove` restored, or interleaves its copy with a push. `update` and `restore` skip a package whose link `remove` dropped while they waited.
 
 ## 1.0.0-canary.7
 

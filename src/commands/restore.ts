@@ -2,7 +2,7 @@ import { defineCommand } from "citty";
 import { resolve } from "node:path";
 import { consola } from "../utils/console.js";
 import pLimit from "../utils/concurrency.js";
-import { readConsumerState, addLink, unreliableStateMessage } from "../core/tracker.js";
+import { readConsumerState, addLink, unreliableStateMessage, withLinkLock } from "../core/tracker.js";
 import { errorWithSuggestion } from "../utils/errors.js";
 import { UserError } from "../utils/user-error.js";
 import { getStoreEntry } from "../core/store.js";
@@ -74,8 +74,17 @@ export default defineCommand({
     let failed = 0;
 
     const results = await Promise.all(
-      links.map(([packageName, link]) =>
-        restoreLimit(async () => {
+      links.map(([packageName]) =>
+        restoreLimit(() => withLinkLock(consumerPath, packageName, async (locked) => {
+          if (!locked.reliable) {
+            consola.error(unreliableStateMessage(consumerPath, locked.reason));
+            return { packageName, success: false };
+          }
+          const link = locked.state.links[packageName];
+          if (!link) {
+            verbose(`[restore] ${packageName} was unlinked meanwhile, skipping`);
+            return null;
+          }
           const entry = await getStoreEntry(packageName, link.version);
           if (!entry) {
             consola.warn(
@@ -106,12 +115,13 @@ export default defineCommand({
             consola.error(`Failed to restore ${packageName}: ${err instanceof Error ? err.message : String(err)}`);
             return { packageName, success: false };
           }
-        })
+        }))
       )
     );
 
     const failedPackages: string[] = [];
     for (const r of results) {
+      if (!r) continue;
       if (r.success) {
         consola.success(
           `Restored ${r.packageName} (${(r as { copied: number }).copied} files)`

@@ -2,7 +2,7 @@ import { defineCommand } from "citty";
 import { resolve } from "node:path";
 import { consola } from "../utils/console.js";
 import pLimit from "../utils/concurrency.js";
-import { readConsumerState, addLink, unreliableStateMessage } from "../core/tracker.js";
+import { readConsumerState, addLink, unreliableStateMessage, withLinkLock } from "../core/tracker.js";
 import { findStoreEntry } from "../core/store.js";
 import { inject, refreshBackupFromInstall } from "../core/injector.js";
 import { Timer } from "../utils/timer.js";
@@ -79,8 +79,17 @@ export default defineCommand({
     let failed = 0;
 
     const results = await Promise.all(
-      toUpdate.map(([packageName, link]) =>
-        updateLimit(async () => {
+      toUpdate.map(([packageName]) =>
+        updateLimit(() => withLinkLock(consumerPath, packageName, async (locked) => {
+          if (!locked.reliable) {
+            consola.warn(unreliableStateMessage(consumerPath, locked.reason));
+            return "failed" as const;
+          }
+          const link = locked.state.links[packageName];
+          if (!link) {
+            verbose(`[update] ${packageName} was unlinked meanwhile, skipping`);
+            return "skipped" as const;
+          }
           // Find the latest store entry for this package
           const entry = await findStoreEntry(packageName);
           if (!entry) {
@@ -136,7 +145,7 @@ export default defineCommand({
             );
             return "failed" as const;
           }
-        })
+        }))
       )
     );
 
