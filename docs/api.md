@@ -27,7 +27,7 @@ Reads `package.json`, resolves publishable files, computes a content hash, and c
 
 ```typescript
 const result = await publish("/path/to/my-lib");
-if (!result.skipped) {
+if (!result.unchanged) {
   console.log(`Published ${result.name}@${result.version} [${result.buildId}]`);
 }
 ```
@@ -53,7 +53,7 @@ interface PublishResult {
   name: string;
   version: string;
   fileCount: number;
-  skipped: boolean;         // true if content was unchanged
+  unchanged: boolean;       // true when the content hash matched the store, so nothing was written
   contentHash: string;      // "sha256v2:..." aggregate hash
   buildId: string;          // 8-char hex identifier
 }
@@ -142,8 +142,8 @@ interface InjectResult {
   copied: number;        // files that were copied
   removed: number;       // files that were removed
   skipped: number;       // files that were unchanged
-  binLinks: number;      // bin links created
-  cacheInvalidations: number; // bundler caches cleared after the copy
+  binLinkCount: number;      // bin links created
+  cacheInvalidationCount: number; // bundler caches cleared after the copy
 }
 ```
 
@@ -163,7 +163,7 @@ async function checkMissingDeps(
 
 ### `doPush(packageDir, options?)`
 
-Publish a package to the store, then inject into all registered consumers. Used internally by both `push` and `dev` commands. It resolves with a `PushSummary`: the package `name`, `version` and `buildId`, whether the store was unchanged (`noChange`), consumer counts (`consumers`, `updatedConsumers`, `failedConsumers`, `skippedConsumers`), file counts, `elapsed` milliseconds, and one `PushConsumerResult` per consumer in `consumerResults`.
+Publish a package to the store, then inject into all registered consumers. Used internally by both `push` and `dev` commands. It resolves with a `PushSummary`: `event` (always `"push"`, the discriminator for watch-mode NDJSON readers), the package `name`, `version` and `buildId`, whether the store was unchanged (`noChange`), consumer counts (`consumerCount`, `updatedConsumerCount`, `failedConsumerCount`, `skippedConsumerCount`), file counts, `elapsed` milliseconds, and one `PushConsumerResult` per consumer in `consumerResults`.
 
 ```typescript
 async function doPush(
@@ -174,7 +174,7 @@ async function doPush(
 
 ```typescript
 const summary = await doPush("/path/to/my-lib");
-if (summary.failedConsumers > 0) process.exitCode = 1;
+if (summary.failedConsumerCount > 0) process.exitCode = 1;
 ```
 
 ### `PushOptions`
@@ -326,16 +326,16 @@ async function unregisterConsumer(
 
 ### `cleanStaleConsumers(options?)`
 
-Remove registrations for consumer directories that no longer exist on disk. With `removeMissingLinks: true`, also remove registrations whose consumer state no longer links the package; consumers with unreadable state are kept and counted in `skippedUnreliableConsumers`. Throws without writing when the registry file is corrupt or was written by a newer Knarr.
+Remove registrations for consumer directories that no longer exist on disk. With `removeMissingLinks: true`, also remove registrations whose consumer state no longer links the package; consumers with unreadable state are kept and counted in `skippedUnreliableConsumerCount`. Throws without writing when the registry file is corrupt or was written by a newer Knarr.
 
 ```typescript
 async function cleanStaleConsumers(options?: {
   removeMissingLinks?: boolean;
 }): Promise<{
-  removedConsumers: number;
-  removedPackages: number;
-  removedMissingLinks: number;
-  skippedUnreliableConsumers: number;
+  removedConsumerCount: number;
+  removedPackageCount: number;
+  removedMissingLinkCount: number;
+  skippedUnreliableConsumerCount: number;
 }>
 ```
 

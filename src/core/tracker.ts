@@ -314,16 +314,16 @@ export async function getConsumers(packageName: string): Promise<string[]> {
 export async function cleanStaleConsumers(
   options: { removeMissingLinks?: boolean } = {}
 ): Promise<{
-  removedConsumers: number;
-  removedPackages: number;
-  removedMissingLinks: number;
-  skippedUnreliableConsumers: number;
+  removedConsumerCount: number;
+  removedPackageCount: number;
+  removedMissingLinkCount: number;
+  skippedUnreliableConsumerCount: number;
 }> {
   const regPath = getConsumersPath();
-  let removedConsumers = 0;
-  let removedPackages = 0;
-  let removedMissingLinks = 0;
-  let skippedUnreliableConsumers = 0;
+  let removedConsumerCount = 0;
+  let removedPackageCount = 0;
+  let removedMissingLinkCount = 0;
+  let skippedUnreliableConsumerCount = 0;
 
   await withFileLock(regPath, async () => {
     const registry = await readConsumersRegistryForWrite();
@@ -339,7 +339,7 @@ export async function cleanStaleConsumers(
           if (options.removeMissingLinks) {
             const { state, reliable } = await readConsumerState(consumerPath);
             if (!reliable) {
-              skippedUnreliableConsumers++;
+              skippedUnreliableConsumerCount++;
               return { consumerPath, valid: true, reason: "unreliable-state" as const };
             }
             if (!state.links[pkgName]) {
@@ -353,12 +353,12 @@ export async function cleanStaleConsumers(
       const validConsumers = results
         .filter((r) => r.valid)
         .map((r) => r.consumerPath);
-      removedConsumers += consumers.length - validConsumers.length;
-      removedMissingLinks += results.filter((r) => r.reason === "missing-link").length;
+      removedConsumerCount += consumers.length - validConsumers.length;
+      removedMissingLinkCount += results.filter((r) => r.reason === "missing-link").length;
       if (validConsumers.length > 0) {
         updated[pkgName] = validConsumers;
       } else {
-        removedPackages++;
+        removedPackageCount++;
       }
     }
 
@@ -366,9 +366,9 @@ export async function cleanStaleConsumers(
   });
 
   return {
-    removedConsumers,
-    removedPackages,
-    removedMissingLinks,
-    skippedUnreliableConsumers,
+    removedConsumerCount,
+    removedPackageCount,
+    removedMissingLinkCount,
+    skippedUnreliableConsumerCount,
   };
 }

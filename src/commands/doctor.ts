@@ -48,10 +48,10 @@ export interface CheckResult {
 
 export interface DoctorDiagnostics {
   results: CheckResult[];
-  failures: number;
-  warnings: number;
-  fixed: number;
-  plannedFixes: number;
+  failureCount: number;
+  warningCount: number;
+  fixedCount: number;
+  plannedFixCount: number;
   dryRun: boolean;
 }
 
@@ -156,7 +156,7 @@ export async function runDoctorDiagnostics(
       },
       async () => {
         const cleaned = await cleanStaleConsumers({ removeMissingLinks: true });
-        return `remove ${cleaned.removedConsumers} stale consumer registration(s)`;
+        return `remove ${cleaned.removedConsumerCount} stale consumer registration(s)`;
       }
     );
   }
@@ -549,10 +549,10 @@ export async function runDoctorDiagnostics(
 
   return {
     results,
-    failures: failCount,
-    warnings: warnCount,
-    fixed: fixedCount,
-    plannedFixes: plannedFixCount,
+    failureCount: failCount,
+    warningCount: warnCount,
+    fixedCount,
+    plannedFixCount,
     dryRun,
   };
 }
@@ -600,16 +600,16 @@ export default defineCommand({
     }
 
     consola.log("");
-    if (diagnostics.plannedFixes > 0) {
-      consola.info(`${diagnostics.plannedFixes} fix(es) would be applied`);
-    } else if (diagnostics.fixed > 0) {
-      consola.success(`Applied ${diagnostics.fixed} fix(es)`);
+    if (diagnostics.plannedFixCount > 0) {
+      consola.info(`${diagnostics.plannedFixCount} fix(es) would be applied`);
+    } else if (diagnostics.fixedCount > 0) {
+      consola.success(`Applied ${diagnostics.fixedCount} fix(es)`);
     }
 
-    if (diagnostics.failures > 0) {
-      consola.error(`${diagnostics.failures} issue(s) found that need attention`);
-    } else if (diagnostics.warnings > 0) {
-      consola.warn(`${diagnostics.warnings} warning(s), but no critical issues`);
+    if (diagnostics.failureCount > 0) {
+      consola.error(`${diagnostics.failureCount} issue(s) found that need attention`);
+    } else if (diagnostics.warningCount > 0) {
+      consola.warn(`${diagnostics.warningCount} warning(s), but no critical issues`);
     } else {
       consola.success("All checks passed!");
     }

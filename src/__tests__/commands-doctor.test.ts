@@ -50,7 +50,7 @@ async function setPostinstall(postinstall: string, extra: object = {}): Promise<
 describe("knarr doctor", () => {
   it("warns about a project that Knarr has never touched", async () => {
     const { json, find } = await doctor();
-    expect(json).toMatchObject({ failures: 0, fixed: 0, plannedFixes: 0, dryRun: false });
+    expect(json).toMatchObject({ failureCount: 0, fixedCount: 0, plannedFixCount: 0, dryRun: false });
     expect(find("Store directory")).toMatchObject({ status: "warn" });
     expect(find("Global registry")).toMatchObject({ status: "warn" });
     expect(find("Consumer state")).toMatchObject({ status: "warn", fixable: true, message: "No .knarr/state.json found." });
@@ -63,7 +63,7 @@ describe("knarr doctor", () => {
 
   it("repairs consumer setup with --fix", async () => {
     const { json, find } = await doctor(["--fix"]);
-    expect(json.fixed).toBe(3);
+    expect(json.fixedCount).toBe(3);
     expect(find("Consumer state").fixes).toEqual(["create .knarr/state.json"]);
     expect(find(".gitignore").fixes).toEqual(["add .knarr/ to .gitignore"]);
     expect(find("Postinstall restore").fixes).toEqual(["add postinstall restore hook to package.json"]);
@@ -79,7 +79,7 @@ describe("knarr doctor", () => {
 
   it("plans fixes under --dry-run without writing", async () => {
     const { json, find } = await doctor(["--fix"], ["--json", "--dry-run"]);
-    expect(json).toMatchObject({ dryRun: true, fixed: 0, plannedFixes: 3 });
+    expect(json).toMatchObject({ dryRun: true, fixedCount: 0, plannedFixCount: 3 });
     expect(find(".gitignore").fixes).toEqual(["Would add .knarr/ to .gitignore"]);
     expect(await exists(join(sb.consumer, ".knarr"))).toBe(false);
     expect(await exists(join(sb.consumer, ".gitignore"))).toBe(false);
@@ -95,7 +95,7 @@ describe("knarr doctor", () => {
   it("passes every check for a healthy linked project", async () => {
     await linkLib(sb);
     const { json, find } = await doctor();
-    expect(json.failures).toBe(0);
+    expect(json.failureCount).toBe(0);
     expect(find("Store directory")).toMatchObject({ status: "pass", message: expect.stringContaining("1 entries") });
     expect(find("Global registry")).toMatchObject({ status: "pass", message: "1 packages, 1 consumer registrations" });
     expect(find("Consumer state")).toMatchObject({ status: "pass", message: "1 linked package(s)" });
@@ -139,7 +139,7 @@ describe("knarr doctor", () => {
     }
     const { json, find } = await doctor();
     expect(find("Store: test-lib")).toMatchObject({ status: "fail", message: expect.stringContaining("Re-publish") });
-    expect(json.failures).toBeGreaterThan(0);
+    expect(json.failureCount).toBeGreaterThan(0);
 
     const human = await runCli(doctorCommand, [], { cwd: sb.consumer, flags: [] });
     expect(human.stdout).toMatch(/FAIL.*Store: test-lib/);
@@ -234,7 +234,7 @@ describe("knarr doctor", () => {
     for (const name of ["Consumer state", ".gitignore", "Postinstall restore"]) {
       expect(find(name)).toMatchObject({ fixable: false, fixed: false, unfixableReason: expect.stringContaining("Yarn PnP") });
     }
-    expect(json.fixed).toBe(0);
+    expect(json.fixedCount).toBe(0);
     expect(await exists(join(sb.consumer, ".knarr"))).toBe(false);
   });
 

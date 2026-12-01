@@ -221,8 +221,8 @@ export class WatchOrchestrator {
 }
 
 function assertPushSucceeded(summary: PushSummary, packageName: string): void {
-  if (summary.failedConsumers === 0) return;
+  if (summary.failedConsumerCount === 0) return;
   throw new Error(
-    `Push for ${packageName} failed for ${summary.failedConsumers} consumer(s)`
+    `Push for ${packageName} failed for ${summary.failedConsumerCount} consumer(s)`
   );
 }

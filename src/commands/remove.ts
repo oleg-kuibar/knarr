@@ -14,8 +14,8 @@ import { printDryRunReport } from "../utils/dry-run.js";
 import type { ConfigEdit } from "../types.js";
 
 export interface RemoveOutput {
-  removed: string[];
-  failed: string[];
+  removedPackages: string[];
+  failedPackages: string[];
   elapsed: number;
 }
 
@@ -35,11 +35,6 @@ export default defineCommand({
       description: "Remove all linked packages",
       default: false,
     },
-    force: {
-      type: "boolean",
-      description: "Skip error checking",
-      default: false,
-    },
     yes: {
       type: "boolean",
       alias: "y",
@@ -55,7 +50,7 @@ export default defineCommand({
     const read = await readConsumerState(consumerPath);
     if (!read.reliable) {
       errorWithSuggestion(unreliableStateMessage(consumerPath, read.reason));
-      output({ removed: [], failed: [], elapsed: timer.elapsedMs() } satisfies RemoveOutput);
+      output({ removedPackages: [], failedPackages: [], elapsed: timer.elapsedMs() } satisfies RemoveOutput);
       process.exitCode = 1;
       return;
     }
@@ -65,7 +60,7 @@ export default defineCommand({
 
       if (links.length === 0) {
         consola.info("No linked packages to remove");
-        output({ removed: [], failed: [], elapsed: timer.elapsedMs() } satisfies RemoveOutput);
+        output({ removedPackages: [], failedPackages: [], elapsed: timer.elapsedMs() } satisfies RemoveOutput);
         return;
       }
 
@@ -77,33 +72,32 @@ export default defineCommand({
         );
         if (!confirmed || typeof confirmed === "symbol") {
           consola.info("Cancelled");
-          output({ removed: [], failed: [], elapsed: timer.elapsedMs() } satisfies RemoveOutput);
+          output({ removedPackages: [], failedPackages: [], elapsed: timer.elapsedMs() } satisfies RemoveOutput);
           return;
         }
       }
 
-      const removed: string[] = [];
-      const failed: string[] = [];
+      const removedPackages: string[] = [];
+      const failedPackages: string[] = [];
       for (const [packageName, link] of links) {
         try {
           await removeSinglePackage(consumerPath, packageName, link);
-          removed.push(packageName);
+          removedPackages.push(packageName);
         } catch (err) {
-          failed.push(packageName);
+          failedPackages.push(packageName);
           consola.warn(
             `Failed to remove ${packageName}: ${err instanceof Error ? err.message : String(err)}`
           );
         }
       }
 
-      consola.success(`Removed ${removed.length} Knarr link(s)${failed.length > 0 ? `, ${failed.length} failed` : ""} in ${timer.elapsed()}`);
-      output({ removed, failed, elapsed: timer.elapsedMs() } satisfies RemoveOutput);
-      if (failed.length > 0) process.exitCode = 1;
+      consola.success(`Removed ${removedPackages.length} Knarr link(s)${failedPackages.length > 0 ? `, ${failedPackages.length} failed` : ""} in ${timer.elapsed()}`);
+      output({ removedPackages, failedPackages, elapsed: timer.elapsedMs() } satisfies RemoveOutput);
+      if (failedPackages.length > 0) process.exitCode = 1;
       if (isDryRun()) printDryRunReport();
       return;
     }
 
-    // Single package removal
     const packageName = args.package;
     if (!packageName) {
       errorWithSuggestion("Package name required. Use --all to remove all linked packages.");
@@ -112,13 +106,9 @@ export default defineCommand({
 
     const link = read.state.links[packageName];
     if (!link) {
-      if (args.force) {
-        consola.warn(`Package "${packageName}" is not linked, skipping`);
-        output({ removed: [], failed: [], elapsed: timer.elapsedMs() } satisfies RemoveOutput);
-        return;
-      }
-      errorWithSuggestion(`Package "${packageName}" is not linked in this project`);
-      process.exit(1);
+      consola.info(`Package "${packageName}" is not linked in this project, nothing to remove`);
+      output({ removedPackages: [], failedPackages: [], elapsed: timer.elapsedMs() } satisfies RemoveOutput);
+      return;
     }
 
     try {
@@ -127,13 +117,13 @@ export default defineCommand({
       errorWithSuggestion(
         `Failed to remove ${packageName}: ${err instanceof Error ? err.message : String(err)}`
       );
-      output({ removed: [], failed: [packageName], elapsed: timer.elapsedMs() } satisfies RemoveOutput);
+      output({ removedPackages: [], failedPackages: [packageName], elapsed: timer.elapsedMs() } satisfies RemoveOutput);
       process.exitCode = 1;
       return;
     }
 
     consola.success(`Removed Knarr link for ${packageName} in ${timer.elapsed()}`);
-    output({ removed: [packageName], failed: [], elapsed: timer.elapsedMs() } satisfies RemoveOutput);
+    output({ removedPackages: [packageName], failedPackages: [], elapsed: timer.elapsedMs() } satisfies RemoveOutput);
 
     if (isDryRun()) printDryRunReport();
   },

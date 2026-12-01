@@ -90,7 +90,7 @@ describe("publish store swap", () => {
 
     const result = await publish(lib);
 
-    expect(result.skipped).toBe(false);
+    expect(result.unchanged).toBe(false);
     expect(await storedFile("dist/index.js")).toBe("two");
     expect(await listHistory("lib", "1.0.0")).toHaveLength(1);
   });
@@ -109,7 +109,7 @@ describe("publish manifest checks", () => {
     await writeLib({ ...libManifest, private: true });
 
     await expect(publish(lib)).rejects.toThrow('Package "lib" is private');
-    expect((await publish(lib, { allowPrivate: true })).skipped).toBe(false);
+    expect((await publish(lib, { allowPrivate: true })).unchanged).toBe(false);
   });
 
   it("rejects a publishConfig.directory that is missing or a file", async () => {
@@ -199,7 +199,7 @@ describe("publish lifecycle hooks", () => {
     await publish(lib);
     const second = await publish(lib);
 
-    expect(second.skipped).toBe(true);
+    expect(second.unchanged).toBe(true);
     expect(await hookLog()).toEqual([
       "preknarr", "prepack", "postpack", "postknarr",
       "preknarr", "prepack", "postpack", "postknarr",

@@ -29,7 +29,7 @@ import type { ConfigEdit, LinkEntry } from "../types.js";
 import { parseJson } from "../utils/json.js";
 import { preflightMode } from "../utils/preflight.js";
 
-type InjectCounts = Pick<AddPackageResult, "copied" | "skipped" | "binLinks">;
+type InjectCounts = Pick<AddPackageResult, "copied" | "skipped" | "binLinkCount">;
 
 interface AddPackageOptions {
   packageArg: string;
@@ -47,7 +47,7 @@ export interface AddPackageResult {
   version: string;
   copied: number;
   skipped: number;
-  binLinks: number;
+  binLinkCount: number;
   elapsed: number;
   buildCmd: string | null;
   buildRan: boolean;
@@ -138,7 +138,7 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
     consola.info(
       `[dry-run] Would link ${published.name}@${published.version} -> node_modules/${packageName} (consumer changes are not listed until the package is in the store)`
     );
-    return finish(published.version, { copied: 0, skipped: 0, binLinks: 0 }, []);
+    return finish(published.version, { copied: 0, skipped: 0, binLinkCount: 0 }, []);
   }
   if (!entry) {
     const versionHint = pinnedVersion ? `@${pinnedVersion}` : "";
@@ -191,8 +191,8 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
     `Linked ${packageName}@${entry.version} -> node_modules/${packageName} (${result.copied} files copied, ${result.skipped} unchanged)`
   );
 
-  if (result.binLinks > 0) {
-    consola.info(`Created ${result.binLinks} bin link(s)`);
+  if (result.binLinkCount > 0) {
+    consola.info(`Created ${result.binLinkCount} bin link(s)`);
   }
 
   const linkEntry: LinkEntry = {
@@ -219,8 +219,8 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
     consola.info(`Next: ${devLoopHint(sourcePath, process.cwd(), await workspaceRootFor(sourcePath))}`);
   }
 
-  const { copied, skipped, binLinks } = result;
-  return finish(entry.version, { copied, skipped, binLinks }, nextSteps);
+  const { copied, skipped, binLinkCount } = result;
+  return finish(entry.version, { copied, skipped, binLinkCount }, nextSteps);
 }
 
 export async function readPackageNameFromSource(sourcePath: string): Promise<string> {
