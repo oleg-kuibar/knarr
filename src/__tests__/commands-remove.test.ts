@@ -13,7 +13,7 @@ import { backupExisting, inject } from "../core/injector.js";
 import { publish } from "../core/publisher.js";
 import { getStoreEntry } from "../core/store.js";
 import { INJECTED_MARKER, exists } from "../utils/fs.js";
-import { createSandbox, destroySandbox, linkLib, readJson, runCli, writeJson, writeLibrary, type CliRun, type Sandbox } from "./helpers/cli.js";
+import { createSandbox, destroySandbox, linkLib, readJson, readRegistry, runCli, writeJson, writeLibrary, type CliRun, type Sandbox } from "./helpers/cli.js";
 import { canCreateSymlinks } from "./helpers/symlinks.js";
 
 const installs = vi.hoisted(() => [] as string[][]);
@@ -45,7 +45,7 @@ afterEach(async () => {
 
 const installed = () => join(sb.consumer, "node_modules", "test-lib");
 const statePath = () => join(sb.consumer, ".knarr", "state.json");
-const registry = () => readJson(join(sb.home, "consumers.json"));
+const registry = () => readRegistry(sb.home);
 
 async function installOriginal(): Promise<void> {
   await mkdir(installed(), { recursive: true });

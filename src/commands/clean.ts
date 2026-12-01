@@ -3,9 +3,10 @@ import { join } from "node:path";
 import { defineCommand } from "citty";
 import { consola } from "../utils/console.js";
 import {
-  readConsumersRegistry,
+  readConsumersRegistrySafe,
   readConsumerStateSafe,
   cleanStaleConsumers,
+  RegistryWriteRefusedError,
 } from "../core/tracker.js";
 import { listStoreEntries, removeStoreEntry, publishTempDirStartedAt } from "../core/store.js";
 import { exists, removeDir, dirSize } from "../utils/fs.js";
@@ -55,7 +56,8 @@ export default defineCommand({
     }
 
     // 2. Collect all referenced name@version pairs from live consumers
-    const registry = await readConsumersRegistry();
+    const { registry, problem } = await readConsumersRegistrySafe();
+    if (problem) throw new RegistryWriteRefusedError(problem);
     const referenced = new Set<string>();
 
     const allConsumerPaths = [...new Set(Object.values(registry).flat())];
