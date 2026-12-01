@@ -262,9 +262,9 @@ describe("pre-flight errors across the publishing commands", () => {
   });
 
   it("stops knarr push and leaves the store untouched", async () => {
-    await expect(runCli(pushCommand, [], { cwd: sb.lib, flags: [] })).rejects.toThrow(
-      "[MISSING_PATH]"
-    );
+    const run = await runCli(pushCommand, [], { cwd: sb.lib, flags: [] });
+    expect(run.exitCode).toBe(1);
+    expect(run.stderr).toContain("[MISSING_PATH]");
     expect(await exists(storePackage("test-lib"))).toBe(false);
   });
 

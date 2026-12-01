@@ -12,7 +12,6 @@ import { addPackageToConsumer, readPackageNameFromSource, warnIfUndeclared } fro
 import { discardBackup, isDeclaredConsumerDependency } from "../core/injector.js";
 import { updateConsumerState } from "../core/tracker.js";
 import { devLoopHint } from "../utils/hints.js";
-import { exitWithError } from "../utils/errors.js";
 import { objectField, parseJsonObject } from "../utils/json.js";
 
 interface MigrateOptions {
@@ -58,7 +57,7 @@ export default defineCommand({
       yes: args.yes,
       from: args.from,
       check: args.check,
-    }).catch(exitWithError);
+    });
   },
 });
 

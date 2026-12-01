@@ -8,6 +8,7 @@ import { initFlags } from "../../utils/logger.js";
 import { suppressHumanOutput } from "../../utils/output.js";
 import { resetMutations } from "../../utils/dry-run.js";
 import { consola } from "../../utils/console.js";
+import { reportCommandError } from "../../utils/errors.js";
 
 export interface Sandbox {
   home: string;
@@ -121,8 +122,12 @@ export async function runIn<T>(
     value = await fn();
     exitCode = typeof process.exitCode === "number" ? process.exitCode : undefined;
   } catch (err) {
-    if (!(err instanceof ExitSignal)) throw err;
-    exitCode = err.code;
+    if (err instanceof ExitSignal) {
+      exitCode = err.code;
+    } else {
+      reportCommandError(err);
+      exitCode = 1;
+    }
   } finally {
     process.chdir(originalCwd);
     process.argv = originalArgv;

@@ -107,7 +107,7 @@ describe("add: package argument", () => {
     expect(await exists(join(consumer, "node_modules", "test-lib"))).toBe(false);
   });
 
-  it("prints a refusal without a stack trace, and keeps the stack for --verbose", async () => {
+  it("prints a refusal without a stack trace, with or without --verbose", async () => {
     await publish(lib);
     await mkdir(join(consumer, ".knarr"), { recursive: true });
     await writeFile(join(consumer, ".knarr", "state.json"), "{not json");
@@ -115,11 +115,12 @@ describe("add: package argument", () => {
     const plain = await runCli(addCommand, ["test-lib"], { cwd: consumer, flags: [] });
     const verbose = await runCli(addCommand, ["test-lib"], { cwd: consumer, flags: ["--verbose"] });
 
-    expect(plain.exitCode).toBe(1);
-    expect(plain.stderr).toContain("is corrupt");
-    expect(plain.stderr).not.toMatch(/\n\s+at /);
-    expect(verbose.exitCode).toBe(1);
-    expect(verbose.stderr).toMatch(/\n\s+at /);
+    for (const run of [plain, verbose]) {
+      expect(run.exitCode).toBe(1);
+      expect(run.stderr).toContain("is corrupt");
+      expect(run.stderr).not.toMatch(/\n\s+at /);
+      expect(run.stderr).not.toContain("process.exit");
+    }
   });
 
   it("exits 1 in a Yarn PnP consumer without touching it", async () => {
@@ -129,6 +130,7 @@ describe("add: package argument", () => {
     const run = await add([], { packageArg: "test-lib" });
 
     expect(run.exitCode).toBe(1);
+    expect(run.stderr).toContain("Yarn PnP mode is not compatible with Knarr");
     expect(await exists(join(consumer, ".knarr"))).toBe(false);
   });
 });
@@ -600,6 +602,7 @@ describe("init", () => {
     const run = await runCli(initCommand, ["--yes", "--role", "consumer"], { cwd: consumer, flags: [] });
 
     expect(run.exitCode).toBe(1);
+    expect(run.stderr).toContain("Yarn PnP mode is not compatible with Knarr");
     expect(await exists(join(consumer, ".knarr"))).toBe(false);
   });
 });
