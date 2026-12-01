@@ -1,6 +1,6 @@
 import { defineCommand } from "citty";
 import { dirname, resolve, join } from "node:path";
-import { lstat, readFile, readlink } from "node:fs/promises";
+import { lstat, readFile, readlink, realpath } from "node:fs/promises";
 import { consola } from "../utils/console.js";
 import { pc } from "../utils/colors.js";
 import { exists, atomicWriteFile, isNodeError, isPathInside, removeDir } from "../utils/fs.js";
@@ -241,6 +241,7 @@ async function readYalcLock(yalcLockPath: string, hasYalcLock: boolean): Promise
 }
 
 async function removeYalcLinks(projectDir: string, yalcDir: string, names: Set<string>): Promise<void> {
+  const yalcDirs = [yalcDir, await realpath(yalcDir).catch(() => yalcDir)];
   for (const name of names) {
     try {
       validatePackageName(name);
@@ -250,7 +251,8 @@ async function removeYalcLinks(projectDir: string, yalcDir: string, names: Set<s
     const link = join(projectDir, "node_modules", name);
     try {
       if (!(await lstat(link)).isSymbolicLink()) continue;
-      if (!isPathInside(yalcDir, resolve(dirname(link), await readlink(link)))) continue;
+      const target = await realpath(link).catch(async () => resolve(dirname(link), await readlink(link)));
+      if (!yalcDirs.some((dir) => isPathInside(dir, target))) continue;
     } catch (err) {
       if (isNodeError(err)) continue;
       throw err;

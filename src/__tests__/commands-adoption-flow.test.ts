@@ -747,6 +747,21 @@ describe("migrate", () => {
     await expect(lstat(link)).rejects.toMatchObject({ code: "ENOENT" });
   });
 
+  it("removes a node_modules link into .yalc written through a symlinked path to the project", async () => {
+    await writeYalc(["test-lib"], 2, { "test-lib": "^1.0.0" });
+    const yalcCopy = join(consumer, ".yalc", "test-lib");
+    await mkdir(yalcCopy, { recursive: true });
+    await writeFile(join(yalcCopy, "package.json"), JSON.stringify({ name: "test-lib", version: "1.0.0" }));
+    const alias = join(await tempDir("adopt-alias"), "project");
+    await symlink(consumer, alias, "junction");
+    const link = join(consumer, "node_modules", "test-lib");
+    await symlink(join(alias, ".yalc", "test-lib"), link, "junction");
+
+    await migrate([], { yes: true });
+
+    await expect(lstat(link)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
   it("leaves a node_modules link that does not point into .yalc", async () => {
     await writeYalc(["test-lib"]);
     const elsewhere = await tempDir("elsewhere");
