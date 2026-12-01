@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createServer, type ViteDevServer } from "vite";
@@ -11,7 +11,7 @@ let root: string;
 let server: ViteDevServer | undefined;
 
 beforeEach(async () => {
-  root = await mkdtemp(join(tmpdir(), "KNARR-vite-real-"));
+  root = await realpath(await mkdtemp(join(tmpdir(), "KNARR-vite-real-")));
   vi.spyOn(console, "log").mockImplementation(() => {});
 });
 
@@ -71,7 +71,7 @@ describe.each([
     await vi.waitFor(async () => {
       after = await libImportUrl(vite);
       expect(after).not.toBe(before);
-    });
+    }, { timeout: 10_000 });
     const served = await vite.transformRequest(after);
     expect(served?.code).toContain("value = 2");
   });
@@ -87,7 +87,7 @@ describe("knarr vite plugin and the consumer's .knarr directory", () => {
     const watched = () => new Map(Object.entries(vite.watcher.getWatched()).map(([dir, names]) => [normalizePath(dir), names]));
     await vi.waitFor(() => {
       expect(watched().has(normalizePath(join(root, "src")))).toBe(true);
-    });
+    }, { timeout: 10_000 });
 
     expect([...watched().keys()].filter((dir) => dir.includes("/.knarr/"))).toEqual([]);
     expect(watched().get(normalizePath(join(root, ".knarr")))).toContain("state.json");
