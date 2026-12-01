@@ -209,6 +209,20 @@ describe("the --json contract on the built CLI", () => {
     expect(lines.every((line) => Array.isArray(line.consumerResults))).toBe(true);
   });
 
+  it("prints no NDJSON line without an event when no workspace package is publishable", async () => {
+    const root = await writeWorkspace();
+    await mkdir(join(root, "packages", "internal"), { recursive: true });
+    await writeFile(
+      join(root, "packages", "internal", "package.json"),
+      JSON.stringify({ name: "internal", version: "1.0.0", private: true })
+    );
+
+    const run = knarr(["dev", "--all", "--json", "--dry-run"], root);
+
+    expect(run.stderr).toContain("No publishable workspace packages found");
+    expect(run.stdout).toBe("");
+  });
+
   it("prints one compact line per push in watch mode", async () => {
     const lib = await writeLibrary(join(fixtures, "lib"), "contract-lib");
 

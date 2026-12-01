@@ -6,8 +6,8 @@ export { getStoreEntry, findStoreEntry, listStoreEntries } from "./core/store.js
 export { readConsumerState, addLink, removeLink, getConsumers, registerConsumer, unregisterConsumer, cleanStaleConsumers } from "./core/tracker.js";
 export { doPush } from "./core/push-engine.js";
 export type { PushOptions, PushSummary, PushConsumerResult } from "./core/push-engine.js";
-export { doPushAll } from "./core/batch-push.js";
-export type { PushAllOptions } from "./core/batch-push.js";
+export { doPushAll, PushAllError } from "./core/batch-push.js";
+export type { PushAllOptions, PushAllSummary } from "./core/batch-push.js";
 export { listHistory, getHistoryEntry, restoreHistoryEntry, resolveHistoryLimit } from "./core/history.js";
 export { startWatcher, runBuildCommand } from "./core/watcher.js";
 export { detectPackageManager, detectPackageManagerInfo } from "./utils/pm-detect.js";

@@ -406,17 +406,36 @@ Push all workspace packages in topological (dependency-first) order. Discovers w
 async function doPushAll(
   startDir: string,
   options?: PushAllOptions
-): Promise<void>
+): Promise<PushAllSummary>
 
 interface PushAllOptions extends PushOptions {
   skipPackages?: Iterable<string>;  // workspace package names to leave out
 }
+
+interface PushAllSummary {
+  packageCount: number;        // publishable packages in the workspace
+  pushed: number;              // packages that pushed to every consumer
+  failedPackages: string[];
+  skippedPackages: string[];   // left out by skipPackages or a failed dependency
+  elapsed: number;             // milliseconds
+  summaries: PushSummary[];    // one per package whose push completed, failed consumers included
+}
 ```
 
-It throws a `CycleError` when workspace dependencies form a cycle, and an `Error` ("Failed to push N workspace package(s)") after the run when any package failed to push. Packages that pushed are left updated.
+It resolves with the same aggregate that `knarr push --all --json` prints. It throws a `CycleError` when workspace dependencies form a cycle, and a `PushAllError` ("Failed to push N workspace package(s)") after the run when any package failed to push. The error's `summary` holds the same aggregate, so a caller can see what pushed, what failed and why. Packages that pushed are left updated.
 
 ```typescript
-await doPushAll("/path/to/monorepo");
+const { pushed, skippedPackages } = await doPushAll("/path/to/monorepo");
+```
+
+### `PushAllError`
+
+Thrown by `doPushAll()` after the run when any package failed to push. `summary` is the `PushAllSummary` the call would have resolved with.
+
+```typescript
+class PushAllError extends Error {
+  readonly summary: PushAllSummary;
+}
 ```
 
 ## Build History
