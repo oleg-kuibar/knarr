@@ -147,7 +147,7 @@ Under the hood:
 
 The `.knarr-injected` marker is how `remove`, `restore`, `push` and `update` tell a Knarr copy apart from one your package manager installed. Leave it alone. Deleting it makes Knarr treat its own copy as your package manager's and back it up over the original. A reinstall replaces the whole directory and removes the marker with it, which is exactly what Knarr needs to see.
 
-JSON output: `{ package, version, copied, skipped, binLinks, elapsed, buildCmd, buildRan, buildSkipped, nextSteps }`. `buildCmd` is `null` when no build was configured or detected.
+JSON output: `{ package, version, copied, skipped, binLinkCount, elapsed, buildCmd, buildRan, buildSkipped, nextSteps }`. `buildCmd` is `null` when no build was configured or detected.
 
 ---
 
@@ -182,7 +182,7 @@ Flags:
 
 Without `--watch`, it runs once: publish, then copy changed files to all consumers. The summary includes the package version and build ID, consumers updated, failed or skipped consumers, copied/removed/unchanged file counts, bin links, cache invalidations, and elapsed time. With `--json`, the same summary includes per-consumer results:
 
-`{ event: "push", name, version, buildId, noChange, skippedReason, consumerCount, updatedConsumers, failedConsumers, skippedConsumers, copied, removed, skipped, binLinks, cacheInvalidations, elapsed, consumerResults: [{ consumerPath, status, copied, removed, skipped, binLinks, cacheInvalidations, reason, error }] }`
+`{ event: "push", name, version, buildId, noChange, skippedReason, consumerCount, updatedConsumerCount, failedConsumerCount, skippedConsumerCount, copied, removed, skipped, binLinkCount, cacheInvalidationCount, elapsed, consumerResults: [{ consumerPath, status, copied, removed, skipped, binLinkCount, cacheInvalidationCount, reason, error }] }`
 
 `event` is always `"push"`, so a watch-mode reader can tell this line apart from a later kind. `consumerCount` is how many consumers have the package linked. `skippedReason`, `reason`, and `error` are `null` when they don't apply. Without `--watch`, a consumer that fails makes the command exit 1 after printing the summary.
 
@@ -442,7 +442,7 @@ Performs three cleanup passes:
 
 Safe to run at any time. Does not affect packages that are actively linked. Reports reclaimed disk space after cleanup. If `~/.knarr/consumers.json` is corrupt, or a newer Knarr wrote its format, `clean` exits with an error and deletes nothing.
 
-JSON output: `{ removedConsumers, removedPackages, removedEntries, removedOrphans, reclaimedBytes, elapsed }`, all numbers. A declined confirmation prints the same shape, reporting the stale consumer registrations already cleaned and zero for the rest.
+JSON output: `{ removedConsumerCount, removedPackageCount, removedEntryCount, removedOrphanCount, reclaimedBytes, elapsed }`, all numbers. A declined confirmation prints the same shape, reporting the stale consumer registrations already cleaned and zero for the rest.
 
 ---
 
@@ -478,7 +478,7 @@ Checks performed:
 
 Each check reports PASS, WARN, or FAIL with an actionable message. By default, `doctor` is read-only. With `--fix`, Knarr repairs safe setup issues such as stale consumer registrations, missing `.knarr/` ignores, missing restore hooks, missing state files, and supported bundler integration gaps. Corrupt state files are never rewritten automatically; Knarr prints the recovery commands instead. A `transpilePackages` entry `--fix` adds is recorded in `.knarr/state.json` like one from `knarr add`, so `knarr remove` takes it back. `doctor` exits with code 1 when any check fails and `--fix` did not repair it, so CI can gate on it.
 
-JSON output: `{ results: [{ name, status, message, fixable, fixed, fixes, unfixableReason }], failures, warnings, fixed, plannedFixes, dryRun }`. `unfixableReason` is `null` unless a check can't be repaired automatically.
+JSON output: `{ results: [{ name, status, message, fixable, fixed, fixes, unfixableReason }], failureCount, warningCount, fixedCount, plannedFixCount, dryRun }`. `unfixableReason` is `null` unless a check can't be repaired automatically.
 
 ---
 

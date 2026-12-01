@@ -35,8 +35,8 @@ export interface PushConsumerResult {
   copied: number;
   removed: number;
   skipped: number;
-  binLinks: number;
-  cacheInvalidations: number;
+  binLinkCount: number;
+  cacheInvalidationCount: number;
   reason: string | null;
   error: string | null;
 }
@@ -49,14 +49,14 @@ export interface PushSummary {
   noChange: boolean;
   skippedReason: string | null;
   consumerCount: number;
-  updatedConsumers: number;
-  failedConsumers: number;
-  skippedConsumers: number;
+  updatedConsumerCount: number;
+  failedConsumerCount: number;
+  skippedConsumerCount: number;
   copied: number;
   removed: number;
   skipped: number;
-  binLinks: number;
-  cacheInvalidations: number;
+  binLinkCount: number;
+  cacheInvalidationCount: number;
   elapsed: number;
   consumerResults: PushConsumerResult[];
 }
@@ -111,15 +111,15 @@ export async function doPush(
     const summary = createEmptySummary(result.name, result.version, result.buildId, timer.elapsedMs());
     summary.skippedReason = "dry-run";
     summary.consumerCount = consumers.length;
-    summary.skippedConsumers = consumers.length;
+    summary.skippedConsumerCount = consumers.length;
     summary.consumerResults = consumers.map((consumerPath) => ({
       consumerPath,
       status: "skipped",
       copied: 0,
       removed: 0,
       skipped: 0,
-      binLinks: 0,
-      cacheInvalidations: 0,
+      binLinkCount: 0,
+      cacheInvalidationCount: 0,
       reason: "dry-run publish preview; store entry was not written",
       error: null,
     }));
@@ -139,7 +139,7 @@ export async function doPush(
       `Failed to read store entry for ${result.name}@${result.version} after publish`
     );
     const summary = createEmptySummary(result.name, result.version, result.buildId, timer.elapsedMs());
-    summary.failedConsumers = 1;
+    summary.failedConsumerCount = 1;
     summary.consumerResults = [
       {
         consumerPath: packageDir,
@@ -147,8 +147,8 @@ export async function doPush(
         copied: 0,
         removed: 0,
         skipped: 0,
-        binLinks: 0,
-        cacheInvalidations: 0,
+        binLinkCount: 0,
+        cacheInvalidationCount: 0,
         error: "store entry missing after publish",
         reason: null,
       },
@@ -233,8 +233,8 @@ export async function pushStoreEntry(
             copied: 0,
             removed: 0,
             skipped: 0,
-            binLinks: 0,
-            cacheInvalidations: 0,
+            binLinkCount: 0,
+            cacheInvalidationCount: 0,
             reason: "not linked in consumer state",
             error: null,
           } satisfies PushConsumerResult;
@@ -281,8 +281,8 @@ export async function pushStoreEntry(
             copied: injectResult.copied,
             removed: injectResult.removed,
             skipped: injectResult.skipped,
-            binLinks: injectResult.binLinks,
-            cacheInvalidations: injectResult.cacheInvalidations,
+            binLinkCount: injectResult.binLinkCount,
+            cacheInvalidationCount: injectResult.cacheInvalidationCount,
             reason: null,
             error: null,
           } satisfies PushConsumerResult;
@@ -297,8 +297,8 @@ export async function pushStoreEntry(
             copied: 0,
             removed: 0,
             skipped: 0,
-            binLinks: 0,
-            cacheInvalidations: 0,
+            binLinkCount: 0,
+            cacheInvalidationCount: 0,
             error: message,
             reason: null,
           } satisfies PushConsumerResult;
@@ -312,8 +312,8 @@ export async function pushStoreEntry(
       totalCopied += r.copied;
       totalRemoved += r.removed;
       totalSkipped += r.skipped;
-      totalBinLinks += r.binLinks;
-      totalCacheInvalidations += r.cacheInvalidations;
+      totalBinLinks += r.binLinkCount;
+      totalCacheInvalidations += r.cacheInvalidationCount;
       updatedCount++;
     } else if (r.status === "skipped") {
       skippedCount++;
@@ -358,14 +358,14 @@ export async function pushStoreEntry(
     noChange: false,
     skippedReason: null,
     consumerCount: consumers.length,
-    updatedConsumers: updatedCount,
-    failedConsumers: failedCount,
-    skippedConsumers: skippedCount,
+    updatedConsumerCount: updatedCount,
+    failedConsumerCount: failedCount,
+    skippedConsumerCount: skippedCount,
     copied: totalCopied,
     removed: totalRemoved,
     skipped: totalSkipped,
-    binLinks: totalBinLinks,
-    cacheInvalidations: totalCacheInvalidations,
+    binLinkCount: totalBinLinks,
+    cacheInvalidationCount: totalCacheInvalidations,
     elapsed: timer.elapsedMs(),
     consumerResults: results,
   };
@@ -390,14 +390,14 @@ function createEmptySummary(
     noChange: false,
     skippedReason: null,
     consumerCount: 0,
-    updatedConsumers: 0,
-    failedConsumers: 0,
-    skippedConsumers: 0,
+    updatedConsumerCount: 0,
+    failedConsumerCount: 0,
+    skippedConsumerCount: 0,
     copied: 0,
     removed: 0,
     skipped: 0,
-    binLinks: 0,
-    cacheInvalidations: 0,
+    binLinkCount: 0,
+    cacheInvalidationCount: 0,
     elapsed,
     consumerResults: [],
   };

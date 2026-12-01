@@ -114,7 +114,7 @@ export default defineCommand({
           await runInitialWatchPush(push);
         } else {
           const summary = await push();
-          if (summary.failedConsumers > 0) process.exitCode = 1;
+          if (summary.failedConsumerCount > 0) process.exitCode = 1;
         }
       }
       if (isDryRun()) { printDryRunReport(); return; }

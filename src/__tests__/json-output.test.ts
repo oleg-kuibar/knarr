@@ -16,6 +16,10 @@ import remove from "../commands/remove.js";
 import reset from "../commands/reset.js";
 import clean from "../commands/clean.js";
 import doctor from "../commands/doctor.js";
+import status from "../commands/status.js";
+import explain from "../commands/explain.js";
+import check from "../commands/check.js";
+import { assertJsonKeyRule } from "./helpers/json-key-rule.js";
 
 const originalArgv = [...process.argv];
 const originalLevel = consola.level;
@@ -190,6 +194,32 @@ describe("--json output keeps one shape per command", () => {
   });
 });
 
+describe("every --json key says what it holds", () => {
+  it("across the commands that report counts and package lists", async () => {
+    await linkTestLib();
+    await mkdir(join(getStorePath(), "test-lib@1.0.0.old-1000000000000"), { recursive: true });
+
+    const documents: [string, Record<string, unknown>][] = [
+      ["list", await runJson(list, [])],
+      ["list --store", await runJson(list, ["--store"])],
+      ["list --history", await runJson(list, ["--history"])],
+      ["status", await runJson(status, [])],
+      ["explain", await runJson(explain, [])],
+      ["check", await runJson(check, [])],
+      ["update", await runJson(update, [])],
+      ["restore", await runJson(restore, [])],
+      ["doctor", await runJson(doctor, [])],
+      ["clean", await runJson(clean, ["--yes"])],
+      ["remove --all", await runJson(remove, ["--all", "--yes"])],
+      ["reset", await runJson(reset, ["--yes"])],
+    ];
+
+    for (const [command, document] of documents) {
+      assertJsonKeyRule(document, `knarr ${command} --json`);
+    }
+  });
+});
+
 describe("--json keeps stdout to one document", () => {
   function cancelPrompts(): void {
     vi.spyOn(consola, "prompt").mockImplementation(async () => false as never);
@@ -216,8 +246,8 @@ describe("--json keeps stdout to one document", () => {
     const cancelled = await runJson(clean, []);
     const accepted = await runJson(clean, ["--yes"]);
 
-    expect(cancelled).toMatchObject({ removedEntries: 0, removedOrphans: 0, reclaimedBytes: 0 });
-    expect(accepted).toMatchObject({ removedOrphans: 1 });
+    expect(cancelled).toMatchObject({ removedEntryCount: 0, removedOrphanCount: 0, reclaimedBytes: 0 });
+    expect(accepted).toMatchObject({ removedOrphanCount: 1 });
     expect(keys(accepted)).toEqual(keys(cancelled));
   });
 

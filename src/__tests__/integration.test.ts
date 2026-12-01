@@ -990,11 +990,11 @@ describe("rollback", () => {
     const result = JSON.parse(logs[0] ?? "null") as {
       rolledBack: boolean;
       pushed: boolean;
-      pushSummary: { failedConsumers: number };
+      pushSummary: { failedConsumerCount: number };
     };
     expect(result.rolledBack).toBe(true);
     expect(result.pushed).toBe(false);
-    expect(result.pushSummary.failedConsumers).toBe(1);
+    expect(result.pushSummary.failedConsumerCount).toBe(1);
     expect(observedExitCode).toBe(1);
   });
 });
@@ -1680,7 +1680,7 @@ describe("pnpm injection", () => {
     const v2 = await getStoreEntry("test-lib", "1.1.0");
     const summary = await pushStoreEntry(v2!, { emitOutput: false });
 
-    expect(summary.failedConsumers).toBe(0);
+    expect(summary.failedConsumerCount).toBe(0);
     expect(await readFile(join(pnpmPkgDir, "dist", "index.js"), "utf-8")).toBe('module.exports = "v1.1";');
     expect((await getLink(testConsumer, "test-lib"))?.version).toBe("1.1.0");
   });

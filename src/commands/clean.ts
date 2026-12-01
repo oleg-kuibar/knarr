@@ -20,10 +20,10 @@ import { Timer } from "../utils/timer.js";
 const RECENT_MS = 5 * 60 * 1000;
 
 export interface CleanOutput {
-  removedConsumers: number;
-  removedPackages: number;
-  removedEntries: number;
-  removedOrphans: number;
+  removedConsumerCount: number;
+  removedPackageCount: number;
+  removedEntryCount: number;
+  removedOrphanCount: number;
   reclaimedBytes: number;
   elapsed: number;
 }
@@ -48,10 +48,10 @@ export default defineCommand({
 
     // 1. Clean stale consumers (directories that no longer exist)
     consola.start("Checking consumer registrations...");
-    const { removedConsumers, removedPackages } = await cleanStaleConsumers();
-    if (removedConsumers > 0) {
+    const { removedConsumerCount, removedPackageCount } = await cleanStaleConsumers();
+    if (removedConsumerCount > 0) {
       consola.success(
-        `Removed ${removedConsumers} stale consumer registration(s) across ${removedPackages} package(s)`
+        `Removed ${removedConsumerCount} stale consumer registration(s) across ${removedPackageCount} package(s)`
       );
     }
 
@@ -154,10 +154,10 @@ export default defineCommand({
       if (!confirmed || typeof confirmed === "symbol") {
         consola.info("Cancelled");
         output({
-          removedConsumers,
-          removedPackages,
-          removedEntries: 0,
-          removedOrphans: 0,
+          removedConsumerCount,
+          removedPackageCount,
+          removedEntryCount: 0,
+          removedOrphanCount: 0,
           reclaimedBytes: 0,
           elapsed: timer.elapsedMs(),
         } satisfies CleanOutput);
@@ -173,40 +173,40 @@ export default defineCommand({
     const orphanSizes = await Promise.all(orphanDirs.map((dir) => dirSize(dir)));
 
     // Remove unreferenced entries
-    let removedEntries = 0;
+    let removedEntryCount = 0;
     for (const [i, entry] of entriesToRemove.entries()) {
       verbose(`[clean] Removing unreferenced store entry: ${entry.name}@${entry.version}`);
       await removeStoreEntry(entry.name, entry.version);
       reclaimedBytes += entrySizes[i] ?? 0;
-      removedEntries++;
+      removedEntryCount++;
     }
-    if (removedEntries > 0) {
-      consola.success(`Removed ${removedEntries} unreferenced store entry(ies)`);
+    if (removedEntryCount > 0) {
+      consola.success(`Removed ${removedEntryCount} unreferenced store entry(ies)`);
     }
 
     // Remove orphaned directories
-    let removedOrphans = 0;
+    let removedOrphanCount = 0;
     for (const [i, orphanDir] of orphanDirs.entries()) {
       verbose(`[clean] Removing orphaned directory: ${orphanDir}`);
       await removeDir(orphanDir);
       reclaimedBytes += orphanSizes[i] ?? 0;
-      removedOrphans++;
+      removedOrphanCount++;
     }
-    if (removedOrphans > 0) {
-      consola.success(`Removed ${removedOrphans} orphaned temp directory(ies)`);
+    if (removedOrphanCount > 0) {
+      consola.success(`Removed ${removedOrphanCount} orphaned temp directory(ies)`);
     }
 
-    if (removedConsumers === 0 && removedEntries === 0 && removedOrphans === 0) {
+    if (removedConsumerCount === 0 && removedEntryCount === 0 && removedOrphanCount === 0) {
       consola.info("Store is clean; no stale entries or registrations found");
     }
 
     const reclaimedTag = reclaimedBytes > 0 ? ` (reclaimed ${formatBytes(reclaimedBytes)})` : "";
     consola.info(`Clean complete in ${timer.elapsed()}${reclaimedTag}`);
     output({
-      removedConsumers,
-      removedPackages,
-      removedEntries,
-      removedOrphans,
+      removedConsumerCount,
+      removedPackageCount,
+      removedEntryCount,
+      removedOrphanCount,
       reclaimedBytes,
       elapsed: timer.elapsedMs(),
     } satisfies CleanOutput);

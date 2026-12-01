@@ -139,7 +139,7 @@ export default defineCommand({
           force: true,
           emitOutput: false,
         });
-        if (pushSummary.failedConsumers > 0) {
+        if (pushSummary.failedConsumerCount > 0) {
           process.exitCode = 1;
         }
       } else {
@@ -158,7 +158,7 @@ export default defineCommand({
     outputRollback({
       rolledBack: true,
       buildId: targetBuildId,
-      pushed: pushSummary ? pushSummary.failedConsumers === 0 : false,
+      pushed: pushSummary ? pushSummary.failedConsumerCount === 0 : false,
       pushSummary,
       pushError,
     });

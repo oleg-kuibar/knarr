@@ -100,7 +100,7 @@ export async function doPushAll(
     try {
       const summary = await doPush(dir, { ...options, emitOutput: streamEachPush });
       summaries.push(summary);
-      if (summary.failedConsumers > 0) {
+      if (summary.failedConsumerCount > 0) {
         failed.push(name);
         markTransitiveDependentsBlocked(name, reverseAdjacency, blocked);
       } else {

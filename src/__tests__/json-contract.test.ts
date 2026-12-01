@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { exists } from "../utils/fs.js";
+import { assertJsonKeyRule } from "./helpers/json-key-rule.js";
 
 const CLI = resolve(__dirname, "../../dist/cli.mjs");
 
@@ -57,6 +58,7 @@ function knarr(args: string[], cwd: string): CliRun {
 function oneDocument(run: CliRun): Record<string, unknown> {
   const parsed: unknown = JSON.parse(run.stdout);
   expect(typeof parsed).toBe("object");
+  assertJsonKeyRule(parsed, "the built CLI's --json document");
   return parsed as Record<string, unknown>;
 }
 
@@ -175,7 +177,7 @@ describe("the --json contract on the built CLI", () => {
       event: "push",
       name: "contract-lib",
       consumerCount: 1,
-      failedConsumers: 1,
+      failedConsumerCount: 1,
     });
   });
 
@@ -201,6 +203,7 @@ describe("the --json contract on the built CLI", () => {
 
     expect(run.status).toBe(0);
     const lines = run.stdout.trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
+    for (const line of lines) assertJsonKeyRule(line, "a workspace watch-mode NDJSON line");
     expect(lines.map((line) => line.name)).toEqual(["ws-a", "ws-b"]);
     expect(lines.map((line) => line.event)).toEqual(["push", "push"]);
     expect(lines.every((line) => Array.isArray(line.consumerResults))).toBe(true);
