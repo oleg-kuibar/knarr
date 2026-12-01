@@ -1,6 +1,6 @@
 {
   "name": "knarr",
-  "version": "1.0.0-canary.3",
+  "version": "1.0.0-canary.4",
   "description": "Copy local npm package builds into consumer node_modules with incremental sync and watch mode.",
   "type": "module",
   "types": "./dist/index.d.ts",
