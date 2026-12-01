@@ -242,6 +242,60 @@ describe("vite config rewriting edge cases", () => {
     expect(out).toContain("define: { MODE: JSON.stringify(mode) },");
   });
 
+  it.each([
+    [
+      "a generic defineConfig<UserConfig>()",
+      'import { defineConfig } from "vite";\nimport react from "@vitejs/plugin-react";\n\nexport default defineConfig<UserConfig>({ plugins: [react()] });\n',
+    ],
+    [
+      "a block-body callback that returns the config",
+      [
+        'import { defineConfig, loadEnv } from "vite";',
+        'import react from "@vitejs/plugin-react";',
+        "",
+        "export default defineConfig(({ mode }) => {",
+        "  const env = loadEnv(mode, process.cwd(), '');",
+        "  const proxy = () => { return { target: env.API } };",
+        "  return {",
+        "    plugins: [react()],",
+        "    define: { __APP_ENV__: JSON.stringify(env.APP_ENV) },",
+        "  };",
+        "});",
+        "",
+      ].join("\n"),
+    ],
+  ])("adds and removes knarr() in %s", async (_case, before) => {
+    const added = await add(before);
+    expect(added.result).toEqual({ modified: true });
+    expect(() => parseAst(added.out)).not.toThrow();
+    expect(pluginNames(added.out)).toEqual(["react", "knarr"]);
+
+    const { result, out } = await remove(added.out);
+    expect(result).toEqual({ modified: true });
+    expect(() => parseAst(out)).not.toThrow();
+    expect(pluginNames(out)).toEqual(["react"]);
+    expect(out).not.toContain("knarr");
+  });
+
+  it.each([
+    "export default defineConfig(({ command }) => {\n  if (command === 'serve') return { plugins: [] };\n  return { plugins: [react()] };\n});\n",
+    "export default defineConfig(() => {\n  const shared = { plugins: [react()] };\n  return shared;\n});\n",
+  ])("refuses a block-body callback without exactly one returned object: %s", async (content) => {
+    expect(await add(content)).toEqual({ result: { modified: false, error: "unrecognized Vite config pattern" }, out: content });
+  });
+
+  it.each([
+    ["a shorthand plugins key", "const plugins = [react()];\nexport default defineConfig({ plugins, server: {} });\n", "plugins is a shorthand property"],
+    ["a spread of a shared config", "export default defineConfig({ ...shared, server: {} });\n", "the config object has a spread"],
+  ])("refuses %s instead of adding a plugins key it would override", async (_case, content, reason) => {
+    expect(await add(content)).toEqual({ result: { modified: false, error: `config too complex (${reason})` }, out: content });
+  });
+
+  it("finds a plugins key after a value that is a plugins identifier", async () => {
+    const { out } = await add("export default defineConfig({ server: plugins, plugins: [react()] });\n");
+    expect(topLevelPlugins(out)).toEqual([["react", "knarr"]]);
+  });
+
   it("refuses a quoted plugins key instead of adding a second one", async () => {
     const content = 'export default {\n  "plugins": [react()],\n};\n';
     expect(await add(content)).toEqual({

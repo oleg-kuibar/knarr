@@ -75,12 +75,15 @@ export async function addTailwindSource(
 
   const sourceLine = `@source "${computeSourcePath(cssPath, packageName, projectRoot)}";`;
   const anchor = lastDirectiveEnd(content, scan);
-  content =
+  const updated =
     anchor === -1
       ? sourceLine + "\n" + content
       : content.slice(0, anchor) + "\n" + sourceLine + content.slice(anchor);
+  if (!scanCss(updated).wellFormed) {
+    return { modified: false, error: "rewrite would not be well formed" };
+  }
 
-  await atomicWriteFile(cssPath, content);
+  await atomicWriteFile(cssPath, updated);
   return { modified: true };
 }
 
@@ -101,9 +104,12 @@ function sourcePaths(content: string, scan: SourceScan): string[] {
  */
 function lastDirectiveEnd(content: string, scan: SourceScan): number {
   let end = -1;
-  for (const match of content.matchAll(/^[ \t]*@(?:import|source|plugin)\b[^\n;{}]*;/gm)) {
+  for (const match of content.matchAll(/^[ \t]*@(?:import|source|plugin)\b/gm)) {
     if (!scan.isCode(match.index) || scan.depthAt(match.index) !== 0) continue;
-    end = match.index + match[0].length;
+    for (const [i, ch] of scan.codeChars(match.index)) {
+      if (ch === ";") end = i + 1;
+      if (ch === ";" || ch === "{" || ch === "}") break;
+    }
   }
   return end;
 }

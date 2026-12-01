@@ -188,6 +188,29 @@ describe("addTailwindSource", () => {
     );
   });
 
+  it("anchors @source after a statement whose quoted URL holds a semicolon", async () => {
+    const cssPath = join(tempDir, "app.css");
+    const fonts = '@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;700&display=swap");';
+    await writeFile(cssPath, `@import "tailwindcss";\n${fonts}\n\nbody { font-family: Inter; }\n`);
+
+    expect(await addTailwindSource(cssPath, "my-lib", tempDir)).toEqual({ modified: true });
+    expect(await readFile(cssPath, "utf-8")).toBe(
+      `@import "tailwindcss";\n${fonts}\n@source "node_modules/my-lib";\n\nbody { font-family: Inter; }\n`,
+    );
+  });
+
+  it("refuses a rewrite that would leave the CSS file malformed", async () => {
+    const cssPath = join(tempDir, "app.css");
+    const content = '@import "tailwindcss";\n';
+    await writeFile(cssPath, content);
+
+    expect(await addTailwindSource(cssPath, 'my"lib', tempDir)).toEqual({
+      modified: false,
+      error: "rewrite would not be well formed",
+    });
+    expect(await readFile(cssPath, "utf-8")).toBe(content);
+  });
+
   it("refuses a CSS file with an unbalanced block", async () => {
     const cssPath = join(tempDir, "app.css");
     const content = '@import "tailwindcss";\n@theme {\n  --color-brand: #123456;\n';

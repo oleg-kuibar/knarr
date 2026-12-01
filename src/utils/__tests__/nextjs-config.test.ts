@@ -148,6 +148,26 @@ describe("next.config rewriting edge cases", () => {
     expect(await readFile(configPath(), "utf-8")).toBe(content);
   });
 
+  it.each([
+    [
+      "a shorthand transpilePackages key",
+      "const transpilePackages = ['a'];\nmodule.exports = { transpilePackages, reactStrictMode: true };\n",
+      "transpilePackages is a shorthand property",
+    ],
+    [
+      "a spread of a shared config",
+      "module.exports = { ...shared, reactStrictMode: true };\n",
+      "the config object has a spread",
+    ],
+  ])("refuses %s instead of adding a key it would override", async (_case, content, reason) => {
+    await writeFile(configPath(), content);
+    expect(await addToTranspilePackages(configPath(), "my-lib")).toEqual({
+      modified: false,
+      error: `config too complex (${reason})`,
+    });
+    expect(await readFile(configPath(), "utf-8")).toBe(content);
+  });
+
   it("leaves configs without the package untouched on remove", async () => {
     const content = "module.exports = { transpilePackages: ['a'] };\n";
     await writeFile(configPath(), content);

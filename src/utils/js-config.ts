@@ -1,11 +1,15 @@
 import { scanJs, type SourceScan } from "./source-scan.js";
 
-const CONFIG_OBJECT_HEADS = [
-  /(^|[^\w$.])defineConfig\s*\(\s*\{/g,
-  /(^|[^\w$.])defineConfig\s*\(\s*(?:\([^()]*\)|[\w$]+)\s*=>\s*\(\s*\{/g,
-  /(^|[^\w$.])module\.exports\s*=\s*\{/g,
-  /(^|[^\w$.])export\s+default\s*\{/g,
-  /(^|[^\w$.])(?:const|let|var)\s+[\w$]*[Cc]onfig[\w$]*\s*(?::[^=;{}]*)?=\s*\{/g,
+const DEFINE_CONFIG = String.raw`(^|[^\w$.])defineConfig\s*(?:<[^()]*>\s*)?\(\s*`;
+const ARROW_PARAMS = String.raw`(?:\([^()]*\)|[\w$]+)\s*=>\s*`;
+
+const CONFIG_OBJECT_HEADS: { pattern: RegExp; blockBody?: true }[] = [
+  { pattern: new RegExp(String.raw`${DEFINE_CONFIG}\{`, "g") },
+  { pattern: new RegExp(String.raw`${DEFINE_CONFIG}${ARROW_PARAMS}\(\s*\{`, "g") },
+  { pattern: new RegExp(String.raw`${DEFINE_CONFIG}${ARROW_PARAMS}\{`, "g"), blockBody: true },
+  { pattern: /(^|[^\w$.])module\.exports\s*=\s*\{/g },
+  { pattern: /(^|[^\w$.])export\s+default\s*\{/g },
+  { pattern: /(^|[^\w$.])(?:const|let|var)\s+[\w$]*[Cc]onfig[\w$]*\s*(?::[^=;{}]*)?=\s*\{/g },
 ];
 
 /** The body of the object literal a config file exports. */
@@ -24,15 +28,32 @@ export type ArrayValue =
 
 /** Locate the exported config object literal, ignoring heads inside comments and strings. */
 export function findConfigObject(content: string, scan: SourceScan): ConfigObject | null {
-  for (const pattern of CONFIG_OBJECT_HEADS) {
+  for (const { pattern, blockBody } of CONFIG_OBJECT_HEADS) {
     for (const match of content.matchAll(pattern)) {
-      const brace = match.index + match[0].length - 1;
-      if (!scan.isCode(brace)) continue;
+      const head = match.index + match[0].length - 1;
+      if (!scan.isCode(head)) continue;
+      const brace = blockBody ? returnedObject(content, scan, head) : head;
+      if (brace === -1) continue;
       const bodyEnd = closingIndex(scan, brace, "}");
       if (bodyEnd !== -1) return { bodyStart: brace + 1, bodyEnd };
     }
   }
   return null;
+}
+
+/**
+ * The `{` of the object a block-bodied arrow returns, when its body has exactly
+ * one `return` of its own and that `return` hands back an object literal.
+ */
+function returnedObject(content: string, scan: SourceScan, body: number): number {
+  const bodyEnd = closingIndex(scan, body, "}");
+  const depth = scan.depthAt(body) + 1;
+  const returns = [...content.matchAll(/(^|[^\w$.])return\b\s*/g)]
+    .map((match) => ({ at: match.index + (match[1]?.length ?? 0), next: match.index + match[0].length }))
+    .filter(({ at }) => at > body && at < bodyEnd && scan.isCode(at) && scan.depthAt(at) === depth);
+  const [only] = returns;
+  if (returns.length !== 1 || !only) return -1;
+  return content.charAt(only.next) === "{" && scan.isCode(only.next) ? only.next : -1;
 }
 
 /** Look up one key of the config object, matching only a real key at the object's own depth. */
@@ -43,18 +64,30 @@ export function findTopLevelArray(
   key: string,
 ): ArrayValue {
   const depth = scan.depthAt(object.bodyStart);
-  const pattern = new RegExp(`(^|[^\\w$.])(["']?)(${key})\\2\\s*:\\s*`, "g");
+  for (const [i] of scan.codeChars(object.bodyStart)) {
+    if (i >= object.bodyEnd) break;
+    if (scan.depthAt(i) === depth && content.startsWith("...", i)) {
+      return { kind: "other", reason: "the config object has a spread" };
+    }
+  }
+
+  const pattern = new RegExp(`(^|[^\\w$.])(["']?)(${key})\\2\\s*(:\\s*|(?=[,}(]))`, "g");
 
   for (const match of content.matchAll(pattern)) {
     const keyAt = match.index + (match[1]?.length ?? 0);
     if (keyAt < object.bodyStart || keyAt > object.bodyEnd) continue;
     if (scan.depthAt(keyAt) !== depth) continue;
+    const isProperty = Boolean(match[4]);
 
     if (match[2]) {
-      if (scan.isCode(keyAt) || (keyAt > 0 && !scan.isCode(keyAt - 1))) continue;
+      if (!isProperty || scan.isCode(keyAt) || (keyAt > 0 && !scan.isCode(keyAt - 1))) continue;
       return { kind: "other", reason: `${key} is a quoted key` };
     }
     if (!scan.isCode(keyAt)) continue;
+    if (!isProperty) {
+      if (startsProperty(content, scan, keyAt)) return { kind: "other", reason: `${key} is a shorthand property` };
+      continue;
+    }
 
     const valueAt = match.index + match[0].length;
     if (content.charAt(valueAt) !== "[" || !scan.isCode(valueAt)) {
@@ -66,6 +99,14 @@ export function findTopLevelArray(
   }
 
   return { kind: "missing" };
+}
+
+function startsProperty(content: string, scan: SourceScan, index: number): boolean {
+  for (let i = index - 1; i >= 0; i--) {
+    const ch = content.charAt(i);
+    if (scan.isCode(i) && ch.trim()) return ch === "{" || ch === ",";
+  }
+  return false;
 }
 
 function closingIndex(scan: SourceScan, open: number, closer: string): number {

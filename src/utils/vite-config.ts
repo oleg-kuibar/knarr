@@ -57,7 +57,7 @@ function formatPlugins(entries: string[], indent: string): string {
 }
 
 function defineConfigUsesTernary(content: string, scan: SourceScan): boolean {
-  for (const call of content.matchAll(/(^|[^\w$])defineConfig\s*\(/g)) {
+  for (const call of content.matchAll(/(^|[^\w$])defineConfig\s*(?:<[^()]*>\s*)?\(/g)) {
     const open = call.index + call[0].length - 1;
     if (!scan.isCode(open)) continue;
     const depth = scan.depthAt(open);
@@ -132,7 +132,7 @@ export function isComplexConfig(content: string): { complex: boolean; reason?: s
     return { complex: true, reason: "spread operator in plugins array" };
   }
 
-  if (/defineConfig\s*\(\s*async/.test(content) || /mergeConfig\s*\(/.test(content)) {
+  if (/defineConfig\s*(?:<[^()]*>\s*)?\(\s*async/.test(content) || /mergeConfig\s*\(/.test(content)) {
     return { complex: true, reason: "async or merged config" };
   }
 
