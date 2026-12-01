@@ -495,6 +495,23 @@ export async function runInitialWatchBuild(
 }
 
 /**
+ * Run the publish-and-inject that precedes watch mode, reporting a failure
+ * instead of throwing. A watcher has to survive it: the next save retries.
+ */
+export async function runInitialWatchPush(
+  push: () => Promise<unknown>
+): Promise<void> {
+  try {
+    await push();
+  } catch (err) {
+    consola.warn(
+      `Initial push failed: ${err instanceof Error ? err.message : String(err)}. ` +
+        "Watching anyway. Fix the error and save to retry."
+    );
+  }
+}
+
+/**
  * Run initial watch builds for all publishable workspace packages in
  * dependency-first order.
  */

@@ -4,6 +4,7 @@ import { suppressHumanOutput } from "../utils/output.js";
 import {
   doPush,
   runInitialWatchBuild,
+  runInitialWatchPush,
   runInitialWorkspaceWatchBuilds,
   startWatchMode,
   startMultiWatchMode,
@@ -91,7 +92,12 @@ export default defineCommand({
         ...initialBuild.failedPackages,
         ...initialBuild.skippedPackages,
       ]);
-      await doPushAll(packageDir, { ...pushOptions, skipPackages });
+      const pushAll = () => doPushAll(packageDir, { ...pushOptions, skipPackages });
+      if (args.watch) {
+        await runInitialWatchPush(pushAll);
+      } else {
+        await pushAll();
+      }
       if (isDryRun()) { printDryRunReport(); return; }
 
       if (args.watch) {
@@ -104,9 +110,12 @@ export default defineCommand({
         ? await runInitialWatchBuild(packageDir, args, config)
         : true;
       if (initialBuildOk) {
-        // Initial push
-        const summary = await push();
-        if (!args.watch && summary.failedConsumers > 0) process.exitCode = 1;
+        if (args.watch) {
+          await runInitialWatchPush(push);
+        } else {
+          const summary = await push();
+          if (summary.failedConsumers > 0) process.exitCode = 1;
+        }
       }
       if (isDryRun()) { printDryRunReport(); return; }
 

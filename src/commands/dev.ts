@@ -4,6 +4,7 @@ import { suppressHumanOutput } from "../utils/output.js";
 import {
   doPush,
   runInitialWatchBuild,
+  runInitialWatchPush,
   runInitialWorkspaceWatchBuilds,
   startWatchMode,
   startMultiWatchMode,
@@ -81,7 +82,9 @@ export default defineCommand({
         ...initialBuild.failedPackages,
         ...initialBuild.skippedPackages,
       ]);
-      await doPushAll(packageDir, { ...pushOptions, skipPackages });
+      await runInitialWatchPush(() =>
+        doPushAll(packageDir, { ...pushOptions, skipPackages })
+      );
       if (isDryRun()) { printDryRunReport(); return; }
 
       // Watch all workspace packages
@@ -91,8 +94,7 @@ export default defineCommand({
 
       const initialBuildOk = await runInitialWatchBuild(packageDir, args, config);
       if (initialBuildOk) {
-        // Initial push
-        await push();
+        await runInitialWatchPush(push);
       }
       if (isDryRun()) { printDryRunReport(); return; }
 

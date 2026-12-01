@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
+import { platform, tmpdir } from "node:os";
 import { runBuildCommand, startWatcher } from "../core/watcher.js";
 import { consola } from "../utils/console.js";
 
@@ -218,6 +218,82 @@ describe("startWatcher (real filesystem)", () => {
 
     await vi.waitFor(() => expect(calls).toBeGreaterThan(settled), { timeout: 10_000 });
   });
+
+  it("pushes for a change matching a glob watch pattern", async () => {
+    await mkdir(join(dir, "dist", "nested"), { recursive: true });
+    await writeFile(join(dir, "dist", "nested", "index.js"), "module.exports = 0;\n");
+    let calls = 0;
+    handle = await startWatcher(
+      dir,
+      { patterns: ["dist/**/*.js"], debounce: 50, cooldown: 0 },
+      async () => {
+        calls++;
+      }
+    );
+
+    let n = 0;
+    await vi.waitFor(
+      async () => {
+        await writeFile(join(dir, "dist", "nested", "index.js"), `module.exports = ${++n};\n`);
+        expect(calls).toBeGreaterThan(0);
+      },
+      { timeout: 10_000, interval: 400 }
+    );
+  });
+
+  it("pushes for a change matching a package-root glob watch pattern", async () => {
+    await writeFile(join(dir, "bundle.js"), "module.exports = 0;\n");
+    let calls = 0;
+    handle = await startWatcher(
+      dir,
+      { patterns: ["*.js"], debounce: 50, cooldown: 0 },
+      async () => {
+        calls++;
+      }
+    );
+
+    let n = 0;
+    await vi.waitFor(
+      async () => {
+        await writeFile(join(dir, "bundle.js"), `module.exports = ${++n};\n`);
+        expect(calls).toBeGreaterThan(0);
+      },
+      { timeout: 10_000, interval: 400 }
+    );
+  });
+
+  it.skipIf(platform() !== "win32")("leaves no build process running after close()", async () => {
+    await writeFile(
+      join(dir, "build.cjs"),
+      [
+        "const { writeFileSync } = require('node:fs');",
+        "writeFileSync('build-started', 'yes');",
+        "setTimeout(() => writeFileSync('build-outlived-close', 'yes'), 3000);",
+      ].join("\n")
+    );
+    const marker = (name: string) => readFile(join(dir, name), "utf-8").catch(() => null);
+
+    handle = await startWatcher(
+      dir,
+      { patterns: ["src"], buildCmd: "node build.cjs", debounce: 50, cooldown: 0 },
+      async () => {}
+    );
+
+    let n = 0;
+    await vi.waitFor(
+      async () => {
+        await writeFile(join(dir, "src", "index.ts"), `export const v = ${++n};\n`);
+        expect(await marker("build-started")).toBe("yes");
+      },
+      { timeout: 10_000, interval: 400 }
+    );
+
+    await handle.close();
+    handle = null;
+    await new Promise((r) => setTimeout(r, 4000));
+
+    expect(await marker("build-outlived-close")).toBeNull();
+  }, 30_000);
 });
 
 describe("runBuildCommand", () => {
