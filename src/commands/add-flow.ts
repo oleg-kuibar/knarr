@@ -139,9 +139,7 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
   }
   if (!entry) {
     const versionHint = pinnedVersion ? `@${pinnedVersion}` : "";
-    throw new UserError(
-      `Package "${packageName}${versionHint}" not found in store. Run 'knarr publish' in the package directory first, or use --from <path>.`
-    );
+    throw new UserError(`Package "${packageName}${versionHint}" not found in store.`);
   }
 
   const needsInit = !(await exists(getConsumerStatePath(consumerPath)));

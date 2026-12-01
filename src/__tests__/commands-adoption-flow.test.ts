@@ -104,7 +104,17 @@ describe("add: package argument", () => {
 
     expect(run.exitCode).toBe(1);
     expect(run.stderr).toContain('Package "test-lib@2.0.0" not found in store');
+    expect(run.stderr.split("Suggestion: Run 'knarr publish'")).toHaveLength(2);
+    expect(run.stdout).not.toContain("knarr publish");
     expect(await exists(join(consumer, "node_modules", "test-lib"))).toBe(false);
+  });
+
+  it("keeps the not-in-store suggestion on stderr under --json", async () => {
+    const run = await add(["--json"], { packageArg: "test-lib@2.0.0" });
+
+    expect(run.exitCode).toBe(1);
+    expect(run.stderr).toContain("Suggestion: Run 'knarr publish'");
+    expect(run.stdout).toBe("");
   });
 
   it("prints a refusal without a stack trace, with or without --verbose", async () => {

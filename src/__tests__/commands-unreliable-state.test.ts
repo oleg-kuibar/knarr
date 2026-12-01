@@ -206,6 +206,6 @@ describe("state.json a newer Knarr wrote", () => {
 
     expect(result.exitCode).toBe(1);
     expect(result.stderr).toContain("was written by a newer version of Knarr");
-    expect(result.stdout).toContain("Upgrade Knarr to the version that wrote the file");
+    expect(result.stderr).toContain("Upgrade Knarr to the version that wrote the file");
   });
 });

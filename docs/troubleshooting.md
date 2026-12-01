@@ -208,7 +208,7 @@ knarr status --json
 knarr push --json --verbose 2>debug.log
 ```
 
-With `--json`, human-readable output is suppressed and structured JSON is printed to stdout. Verbose debug logs still go to stderr via consola, so you can redirect them separately.
+With `--json`, structured JSON is printed to stdout and progress lines are dropped. Warnings, errors, their suggestions and verbose debug logs go to stderr, so you can redirect them separately.
 
 ---
 
