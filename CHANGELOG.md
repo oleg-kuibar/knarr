@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.0.0-canary.5
+
+Sixth 1.0 release candidate, published under the `canary` dist-tag. On Linux and macOS, stopping watch mode or timing out a lifecycle hook now stops everything the build or hook started, as it already did on Windows.
 
 ### Fixes
 
