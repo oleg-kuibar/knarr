@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { platform } from "node:os";
 import { exists } from "../utils/fs.js";
@@ -13,6 +13,7 @@ import {
 import addCommand from "../commands/add.js";
 import initCommand from "../commands/init.js";
 import migrateCommand, { runMigrate } from "../commands/migrate.js";
+import removeCommand from "../commands/remove.js";
 import {
   makeTempDir,
   runCli,
@@ -662,6 +663,67 @@ describe("migrate", () => {
     const pkgText = await readFile(join(consumer, "package.json"), "utf-8");
     expect(pkgText).toContain('\n\t"name"');
     expect(JSON.parse(pkgText).dependencies).toEqual({ react: "^18.0.0" });
+  });
+
+  it("drops the backup of a yalc link and warns that the undeclared link can be pruned", async () => {
+    await writeYalc(["test-lib"]);
+    const yalcCopy = join(consumer, ".yalc", "test-lib");
+    await mkdir(yalcCopy, { recursive: true });
+    await writeFile(join(yalcCopy, "package.json"), JSON.stringify({ name: "test-lib", version: "1.0.0" }));
+    await mkdir(join(consumer, "node_modules"), { recursive: true });
+    await symlink(yalcCopy, join(consumer, "node_modules", "test-lib"), "junction");
+
+    const run = await migrate([], { yes: true, from: lib });
+
+    expect(run.stdout + run.stderr).toContain("test-lib isn't in package.json");
+    expect(await linkedContent()).toContain("one");
+    expect(await exists(join(consumer, ".knarr", "backups", "test-lib"))).toBe(false);
+    const state = await readJson(join(consumer, ".knarr", "state.json"));
+    expect(state.links["test-lib"].backupExists).toBe(false);
+  });
+
+  it("keeps the backup of a registry install that package.json still declares", async () => {
+    await writeYalc(["test-lib"]);
+    const pkg = await readJson(join(consumer, "package.json"));
+    pkg.dependencies["test-lib"] = "^1.0.0";
+    await writeFile(join(consumer, "package.json"), JSON.stringify(pkg, null, 2));
+    const installed = join(consumer, "node_modules", "test-lib");
+    await mkdir(join(installed, "dist"), { recursive: true });
+    await writeFile(join(installed, "package.json"), JSON.stringify({ name: "test-lib", version: "1.0.0" }));
+    await writeFile(join(installed, "dist", "index.js"), "REGISTRY");
+
+    const run = await migrate([], { yes: true, from: lib });
+
+    expect(run.stdout + run.stderr).not.toContain("isn't in package.json");
+    expect(await linkedContent()).toContain("one");
+    const removed = await runCli(removeCommand, ["test-lib"], { cwd: consumer, flags: [] });
+    expect(removed.exitCode).toBeUndefined();
+    expect(await linkedContent()).toBe("REGISTRY");
+  });
+
+  it("refuses a pre-flight error before touching yalc, and links it with --no-check", async () => {
+    await writeYalc(["test-lib"]);
+    await writeFile(
+      join(lib, "package.json"),
+      JSON.stringify({ name: "test-lib", version: "1.0.0", files: ["dist"], main: "dist/missing.js" }, null, 2)
+    );
+    const pkgBefore = await readFile(join(consumer, "package.json"), "utf-8");
+
+    const refused = await runCli(migrateCommand, ["--yes", "--from", lib], { cwd: consumer, flags: [] });
+
+    expect(refused.exitCode).toBe(1);
+    expect(refused.stderr).toContain("[MISSING_PATH]");
+    expect(await exists(join(consumer, ".yalc"))).toBe(true);
+    expect(await exists(join(consumer, "yalc.lock"))).toBe(true);
+    expect(await readFile(join(consumer, "package.json"), "utf-8")).toBe(pkgBefore);
+    expect(await exists(join(consumer, "node_modules", "test-lib"))).toBe(false);
+
+    const forced = await runCli(migrateCommand, ["--yes", "--from", lib, "--no-check"], { cwd: consumer, flags: [] });
+
+    expect(forced.exitCode).toBeUndefined();
+    expect(await exists(join(consumer, ".yalc"))).toBe(false);
+    expect(await exists(join(consumer, "yalc.lock"))).toBe(false);
+    expect(await linkedContent()).toContain("one");
   });
 
   it("plans the link under --dry-run without removing anything", async () => {

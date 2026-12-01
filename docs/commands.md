@@ -72,6 +72,7 @@ Flags:
 | `-y, --yes` | Auto-accept prompts (install missing deps, etc.) |
 | `--build <cmd>` | Build command to run before publishing |
 | `--skip-build` | Skip build auto-detection before publishing |
+| `--no-check` | Skip pre-flight validation checks |
 
 When a local source path is used, Knarr detects the source package's build command and asks before running it. With `--yes` or `--json`, or without a terminal to ask in, the detected build runs without asking. Use `--skip-build` when the package output is already built.
 
@@ -114,6 +115,8 @@ Lifecycle hooks run in this order: `preknarr` → `prepack` → [publish] → `p
 
 JSON output: `{ name, version, fileCount, skipped, contentHash, buildId, elapsed }`. With `--recursive`: `{ recursive: true, packages, published, skipped, failed, elapsed }`, where each value after `recursive` is a count. `skipped` counts packages that were up to date and private packages skipped without `--private` (those with `publishConfig.directory` go to the publisher, which checks the published manifest). A package that fails to publish makes the command exit 1 after printing the document.
 
+A pre-flight error stops the publish before anything is written to the store, and the command exits 1. See [`knarr check`](#knarr-check) for the checks and their severities. `--no-check` skips them.
+
 ---
 
 ## `knarr add <package>`
@@ -132,6 +135,7 @@ Flags:
 | `--from <path>` | Path to package source — publishes first, then links |
 | `--build <cmd>` | Build command to run before publishing `--from` |
 | `--skip-build` | Skip build auto-detection before publishing `--from` |
+| `--no-check` | Skip pre-flight validation checks before publishing `--from` |
 | `-y, --yes` | Auto-accept prompts (install missing deps without asking) |
 
 Under the hood:
@@ -179,12 +183,13 @@ Flags:
 | `-f, --force` | Force copy all files, bypassing hash comparison |
 | `--notify` | Ring terminal bell on push completion (watch mode) |
 | `--no-cascade` | Disable cascading rebuilds in `--all` mode (default: cascade enabled) |
+| `--no-check` | Skip pre-flight validation checks |
 
 Without `--watch`, it runs once: publish, then copy changed files to all consumers. The summary includes the package version and build ID, consumers updated, failed or skipped consumers, copied/removed/unchanged file counts, bin links, cache invalidations, and elapsed time. With `--json`, the same summary includes per-consumer results:
 
 `{ name, version, buildId, noChange, skippedReason, consumers, updatedConsumers, failedConsumers, skippedConsumers, copied, removed, skipped, binLinks, cacheInvalidations, elapsed, consumerResults: [{ consumerPath, status, copied, removed, skipped, binLinks, cacheInvalidations, reason, error }] }`
 
-`skippedReason`, `reason`, and `error` are `null` when they don't apply. Without `--watch`, a consumer that fails makes the command exit 1 after printing the summary.
+`skippedReason`, `reason`, and `error` are `null` when they don't apply. Without `--watch`, a consumer that fails makes the command exit 1 after printing the summary. A pre-flight error stops the push before the store is written, and the command exits 1. With `--watch`, pre-flight errors are printed and the push runs anyway, so the watcher keeps running. `--no-check` skips the checks. See [`knarr check`](#knarr-check).
 
 With `--all`, `--json` prints one aggregate document instead of a summary per package:
 
@@ -253,6 +258,7 @@ Flags:
 | `-f, --force` | Force copy all files, bypassing hash comparison |
 | `--notify` | Ring terminal bell on push completion |
 | `--no-cascade` | Disable cascading rebuilds in `--all` mode (default: cascade enabled) |
+| `--no-check` | Skip pre-flight validation checks |
 
 **Cascading rebuilds:** When using `--all` in a workspace, cascading rebuilds are enabled by default. When package A changes and is pushed, any workspace packages that depend on A are automatically rebuilt and pushed too. A state machine (idle/building/queued) per package prevents infinite loops. Use `--no-cascade` to disable this and watch packages independently.
 
@@ -494,19 +500,20 @@ Flags:
 
 | Flag | Description |
 |---|---|
-| `--from <path>` | Publish and link a local package after cleanup (best for one-package yalc migrations) |
+| `--from <path>` | Publish and link a local package before cleanup (best for one-package yalc migrations) |
 | `-y, --yes` | Skip confirmation prompts |
+| `--no-check` | Skip pre-flight validation checks before publishing `--from` |
 
 Detects yalc usage in the current project and cleans it up:
 
 1. Reads `yalc.lock` to identify previously linked packages
-2. Removes `file:.yalc/` references from `package.json`
-3. Deletes the `.yalc/` directory
-4. Deletes `yalc.lock`
-5. Optionally publishes and links a local source path when `--from` is provided
+2. Publishes and links a local source path when `--from` is provided
+3. Removes `file:.yalc/` references from `package.json`
+4. Deletes the `.yalc/` directory
+5. Deletes `yalc.lock`
 6. Prints next steps (`knarr init`, `knarr add`, or `knarr dev`)
 
-If no yalc usage is detected, it exits without changes. See [Migrating from yalc](migrating-from-yalc.md) for a full guide.
+Linking comes first so that a refused publish, such as a pre-flight error, leaves the yalc setup in place to retry with. If no yalc usage is detected, it exits without changes. See [Migrating from yalc](migrating-from-yalc.md) for a full guide.
 
 JSON output: `{ migrated, packages, linkedPackages, plannedLinks, elapsed }`. `packages` and `linkedPackages` list package names; `plannedLinks` lists the `knarr add` commands a dry run would run.
 
@@ -573,15 +580,26 @@ knarr check ../my-lib      # check a specific directory
 
 Checks performed:
 
-| Check | What it verifies |
-|---|---|
-| `EMPTY_FILES` | `files` field is present in package.json |
-| `MISSING_PATH` | `main`, `module`, `types`, `typings` entry points exist |
-| `EXPORTS_PATH_MISSING` | All paths in `exports` map exist on disk |
-| `TYPES_CONDITION_ORDER` | `types` condition comes before `import`/`require`/`default` |
-| `BIN_PATH_MISSING` | `bin` entry points exist on disk |
+| Check | Severity | What it verifies |
+|---|---|---|
+| `NO_PACKAGE_JSON` | error | The directory has a package.json |
+| `INVALID_PACKAGE_JSON` | error | The package.json parses as JSON |
+| `MISSING_PATH` | error | `main`, `module`, `types`, `typings` and a string `exports` resolve to a file |
+| `EXPORTS_PATH_MISSING` | error | Every target in the `exports` map resolves on disk |
+| `BIN_PATH_MISSING` | error | `bin` entry points exist on disk |
+| `EMPTY_FILES` | warn | `files` field is present in package.json |
+| `TYPES_CONDITION_ORDER` | warn | `types` condition comes before `import`/`require`/`default` |
 
-Pre-flight checks also run automatically during `knarr publish` (suppress with `--no-check`).
+Paths are checked against the tree that will be published. `publishConfig.main`, `publishConfig.exports` and the other path overrides win over the top-level fields, and a `publishConfig.directory` is checked from that directory, using its own package.json when it has one.
+
+A path counts as resolved the way the runtime resolves it, not as a literal file name:
+
+- `main` and `module` resolve as the path itself, with a `.js`, `.json` or `.node` extension added, or as a directory holding `index` with one of those extensions. So `main: "lib/index"` and `module: "lib"` are fine.
+- `types` and `typings` resolve the same way with `.d.ts`, so `typings: "types/index"` is fine.
+- An `exports` target containing `*` is checked only as far as the directory in front of the `*`, because the rest is substituted per subpath. A target ending in `/` is checked as a directory.
+- An `exports` target that is an array is an error only when none of its entries resolve, because the runtime needs one. A `null` target is not exported and is never an error.
+
+Pre-flight checks also run before `knarr publish`, `knarr push`, `knarr add --from` and `knarr use`. An error stops those commands before anything reaches the store, and the message lists the issues. Pass `--no-check` to publish anyway. Watch modes (`knarr push --watch`, `knarr dev`) print the same errors and push anyway, because a save during a build often leaves an entry point missing for a moment and the watcher has to survive it.
 
 JSON output: `{ issues: [{ code, severity, message }], passed }`. When any issue is an error, `passed` is `false` and the command exits 1. Warnings alone exit 0.
 
