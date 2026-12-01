@@ -86,7 +86,7 @@ State machine per package prevents infinite loops: `idle → building → idle` 
 
 | Mechanism | Where | What it protects |
 |---|---|---|
-| `withFileLock()` | `publisher.ts` | Prevents concurrent publishes of the same package from corrupting the store. Uses `mkdir` as an atomic lock primitive with exponential backoff and 60s stale detection. |
+| `withFileLock()` | `publisher.ts` | Two locks, always taken in this order. The source lock (`$KNARR_HOME/locks/source-<hash of the package dir's real path>`) spans a whole publish, `preknarr` through `postknarr`, so concurrent publishes of one directory never interleave hooks. The store lock (`store/<name>@<version>.lock`) spans the store swap, so publishes of one package from different directories never corrupt the entry. Both wait up to `4 × KNARR_HOOK_TIMEOUT + 60s`. Uses `mkdir` as an atomic lock primitive with exponential backoff; the holder refreshes the lock's mtime, and a lock untouched for the stale timeout (60s for the store lock, 30s otherwise) is taken over. |
 | `pLimit(max(cpuCount, 8))` | `publisher.ts`, `hash.ts`, `utils/fs.ts` | Limits parallel file copies, hash computations, and file comparisons to the CPU core count, at least 8. |
 | `pLimit(4)` | `push-engine.ts` | Limits parallel consumer injections to 4 to avoid saturating I/O. |
 
