@@ -153,36 +153,76 @@ describe("parseConsumerState", () => {
 });
 
 describe("parseConsumersRegistry", () => {
-  it("parses valid registry", () => {
+  it("parses the versioned form", () => {
+    expect(
+      parseConsumersRegistry({
+        version: "1",
+        consumers: { "my-pkg": ["/path/to/consumer-a"] },
+      })
+    ).toEqual({ status: "ok", registry: { "my-pkg": ["/path/to/consumer-a"] } });
+  });
+
+  it("parses the legacy flat form", () => {
     expect(
       parseConsumersRegistry({
         "my-pkg": ["/path/to/consumer-a", "/path/to/consumer-b"],
         "other-pkg": ["/path/to/consumer-c"],
       })
-    ).not.toBeNull();
+    ).toMatchObject({ status: "ok" });
   });
 
-  it("parses empty registry", () => {
-    expect(parseConsumersRegistry({})).not.toBeNull();
+  it("parses empty registries in both forms", () => {
+    expect(parseConsumersRegistry({})).toMatchObject({ status: "ok" });
+    expect(parseConsumersRegistry({ version: "1", consumers: {} })).toMatchObject({ status: "ok" });
+  });
+
+  it("keeps a legacy package named like a format field", () => {
+    const parsed = parseConsumersRegistry({
+      version: ["/path/to/consumer-a"],
+      consumers: ["/path/to/consumer-b"],
+    });
+
+    expect(parsed).toEqual({
+      status: "ok",
+      registry: { version: ["/path/to/consumer-a"], consumers: ["/path/to/consumer-b"] },
+    });
+  });
+
+  it("builds a null-prototype registry", () => {
+    const parsed = parseConsumersRegistry({ version: "1", consumers: { "my-pkg": [] } });
+
+    expect(parsed.status === "ok" && Object.getPrototypeOf(parsed.registry)).toBeNull();
+  });
+
+  it("reports a version it does not understand", () => {
+    expect(parseConsumersRegistry({ version: "2", consumers: {} })).toEqual({
+      status: "unsupported-version",
+      version: "2",
+    });
+    expect(parseConsumersRegistry({ version: "2" })).toEqual({
+      status: "unsupported-version",
+      version: "2",
+    });
+  });
+
+  it("rejects a versioned file without a consumers object", () => {
+    expect(parseConsumersRegistry({ version: "1" })).toEqual({ status: "corrupt" });
+    expect(parseConsumersRegistry({ version: "1", consumers: [] })).toEqual({ status: "corrupt" });
   });
 
   it("rejects when arrays contain non-strings", () => {
+    expect(parseConsumersRegistry({ "my-pkg": [123, 456] })).toEqual({ status: "corrupt" });
     expect(
-      parseConsumersRegistry({
-        "my-pkg": [123, 456],
-      })
-    ).toBeNull();
+      parseConsumersRegistry({ version: "1", consumers: { "my-pkg": [123] } })
+    ).toEqual({ status: "corrupt" });
   });
 
   it("rejects when values are not arrays", () => {
-    expect(
-      parseConsumersRegistry({
-        "my-pkg": "not-an-array",
-      })
-    ).toBeNull();
+    expect(parseConsumersRegistry({ "my-pkg": "not-an-array" })).toEqual({ status: "corrupt" });
   });
 
-  it("rejects null", () => {
-    expect(parseConsumersRegistry(null)).toBeNull();
+  it("rejects null and arrays", () => {
+    expect(parseConsumersRegistry(null)).toEqual({ status: "corrupt" });
+    expect(parseConsumersRegistry([])).toEqual({ status: "corrupt" });
   });
 });

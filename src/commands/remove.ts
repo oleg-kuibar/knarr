@@ -3,7 +3,7 @@ import { resolve, basename } from "node:path";
 import { consola } from "../utils/console.js";
 import { copyBackupIntoPlace, discardBackup, linkedTargetIsKnarrCopy, removeInjected } from "../core/injector.js";
 import { getLink, removeLink, readConsumerState } from "../core/tracker.js";
-import { unregisterConsumer, warnOnCorruptRegistry } from "../core/tracker.js";
+import { unregisterConsumer, warnOnRefusedRegistryWrite } from "../core/tracker.js";
 import { detectBundler } from "../utils/bundler-detect.js";
 import { removeFromTranspilePackages } from "../utils/nextjs-config.js";
 import { Timer } from "../utils/timer.js";
@@ -210,7 +210,7 @@ export async function removeSinglePackage(
   // Update state (removeLink deletes entry before we check remaining links)
   await removeLink(consumerPath, packageName);
   if (restored || reinstalled) await discardBackup(consumerPath, packageName);
-  await unregisterConsumer(packageName, consumerPath).catch(warnOnCorruptRegistry);
+  await unregisterConsumer(packageName, consumerPath).catch(warnOnRefusedRegistryWrite);
 
   // Remove Vite plugin if this was the last linked package
   if (bundler.type === "vite" && bundler.configFile) {

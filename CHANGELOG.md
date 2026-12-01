@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changes
+
+- `~/.knarr/consumers.json` now carries a format version: `{ "version": "1", "consumers": { "<package>": ["<project>"] } }`. The registry used to be a bare map of package name to project paths, which left no room to mark a later format change. Knarr still reads the old flat form and rewrites it in the new form on the next registry write, so no action is needed. A registry whose `version` is not `"1"` was written by a newer Knarr: `add`, `remove` and `clean` refuse to touch it and `doctor` fails its "Global registry" check, rather than treating it as empty. Knarr 1.0.0-canary.6 and earlier cannot read a registry this version has written. Downgrading means deleting `~/.knarr/consumers.json` and re-running `knarr add` in each consumer project.
+
 ## 1.0.0-canary.6
 
 Seventh 1.0 release candidate, published under the `canary` dist-tag. In an npm or Yarn workspace, publishing now leaves out the files the workspace root ignores, as `npm pack` does.

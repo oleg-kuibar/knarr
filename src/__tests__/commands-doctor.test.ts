@@ -5,7 +5,7 @@ import doctorCommand from "../commands/doctor.js";
 import { publish } from "../core/publisher.js";
 import { exists } from "../utils/fs.js";
 import { LEGACY_POSTINSTALL_RESTORE_COMMAND } from "../utils/init-helpers.js";
-import { createSandbox, destroySandbox, linkLib, readJson, runCli, writeJson, type Sandbox } from "./helpers/cli.js";
+import { createSandbox, destroySandbox, linkLib, readJson, readRegistry, runCli, writeJson, writeRegistry, type Sandbox } from "./helpers/cli.js";
 
 let sb: Sandbox;
 
@@ -163,11 +163,10 @@ describe("knarr doctor", () => {
     await writeJson(join(unlinked, ".knarr", "state.json"), { version: "1", links: {} });
     await mkdir(join(unreadable, ".knarr"), { recursive: true });
     await writeFile(join(unreadable, ".knarr", "state.json"), "{not json");
-    const registryPath = join(sb.home, "consumers.json");
-    const registry = await readJson(registryPath);
-    const [registered] = registry["test-lib"];
-    registry["test-lib"].push(join(sb.home, "deleted-app"), unlinked, unreadable);
-    await writeJson(registryPath, registry);
+    const registry = await readRegistry(sb.home);
+    const registered = registry["test-lib"]?.[0] ?? "";
+    registry["test-lib"]?.push(join(sb.home, "deleted-app"), unlinked, unreadable);
+    await writeRegistry(sb.home, registry);
 
     const before = await doctor();
     expect(before.find("Stale registry entries")).toMatchObject({
@@ -178,7 +177,7 @@ describe("knarr doctor", () => {
 
     const fixed = await doctor(["--fix"]);
     expect(fixed.find("Stale registry entries").fixes).toEqual(["remove 2 stale consumer registration(s)"]);
-    const remaining: string[] = (await readJson(registryPath))["test-lib"];
+    const remaining = (await readRegistry(sb.home))["test-lib"] ?? [];
     expect(remaining.map((p) => p.replace(/\\/g, "/"))).toEqual(
       [registered, unreadable].map((p) => p.replace(/\\/g, "/"))
     );

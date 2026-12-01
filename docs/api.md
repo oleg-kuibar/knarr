@@ -672,6 +672,7 @@ interface WorkspaceGraph {
 }
 
 type ConsumersRegistry = OwnRecord<string[]>;  // package name → consumer project paths
+                                               // stored as { version: "1", consumers: … }
 
 interface PackageJson {
   name: string;

@@ -16,7 +16,11 @@ import {
 } from "../utils/paths.js";
 import { ensureDir, ensurePrivateDir, exists, atomicWriteFile, isNodeError } from "../utils/fs.js";
 import { withFileLock } from "../utils/lockfile.js";
-import { parseConsumerState, parseConsumersRegistry } from "../utils/validators.js";
+import {
+  CONSUMERS_REGISTRY_VERSION,
+  parseConsumerState,
+  parseConsumersRegistry,
+} from "../utils/validators.js";
 import { ownRecord, parseJson } from "../utils/json.js";
 
 // ── Consumer State (.knarr/state.json in each consumer project) ──
@@ -144,29 +148,56 @@ export async function getLink(
 
 // ── Global Consumers Registry (~/.knarr/consumers.json) ──
 
+export interface RegistryProblem {
+  message: string;
+  hint: string;
+}
+
+function corruptRegistryProblem(): RegistryProblem {
+  const regPath = getConsumersPath();
+  return {
+    message: `Consumers registry ${regPath} is corrupt or unreadable.`,
+    hint: `Fix or delete ${regPath}, then re-run 'knarr add' in each consumer project.`,
+  };
+}
+
+function unsupportedRegistryProblem(version: string): RegistryProblem {
+  const regPath = getConsumersPath();
+  return {
+    message: `Consumers registry ${regPath} has format version ${JSON.stringify(version)}, which a newer version of Knarr wrote.`,
+    hint: `Upgrade Knarr, or delete ${regPath} and re-run 'knarr add' in each consumer project.`,
+  };
+}
+
 /**
- * Read the global consumers registry with reliability information.
- * `reliable: false` means the file exists but is corrupt or unreadable, so
- * writing the returned (empty) registry back would drop registrations.
+ * Read the global consumers registry, in the current `{ version, consumers }`
+ * form or the flat form Knarr wrote before 1.0.
+ * A non-null `problem` means the file exists but cannot be read, so writing the
+ * returned (empty) registry back would drop registrations.
  */
 export async function readConsumersRegistrySafe(): Promise<{
   registry: ConsumersRegistry;
-  reliable: boolean;
+  problem: RegistryProblem | null;
 }> {
   const regPath = getConsumersPath();
   try {
-    const registry = parseConsumersRegistry(parseJson(await readFile(regPath, "utf-8")));
-    if (!registry) {
-      consola.warn(`Invalid consumers registry in ${regPath}, using empty registry`);
-      return { registry: ownRecord(), reliable: false };
+    const parsed = parseConsumersRegistry(parseJson(await readFile(regPath, "utf-8")));
+    if (parsed.status === "unsupported-version") {
+      const problem = unsupportedRegistryProblem(parsed.version);
+      consola.warn(`${problem.message} ${problem.hint}`);
+      return { registry: ownRecord<string[]>(), problem };
     }
-    return { registry, reliable: true };
+    if (parsed.status === "corrupt") {
+      consola.warn(`Invalid consumers registry in ${regPath}, using empty registry`);
+      return { registry: ownRecord<string[]>(), problem: corruptRegistryProblem() };
+    }
+    return { registry: parsed.registry, problem: null };
   } catch (err) {
     if (isNodeError(err) && err.code === "ENOENT") {
-      return { registry: ownRecord<string[]>(), reliable: true };
+      return { registry: ownRecord<string[]>(), problem: null };
     }
     consola.warn(`Failed to read consumers registry: ${err instanceof Error ? err.message : String(err)}`);
-    return { registry: ownRecord<string[]>(), reliable: false };
+    return { registry: ownRecord<string[]>(), problem: corruptRegistryProblem() };
   }
 }
 
@@ -175,25 +206,24 @@ export async function readConsumersRegistry(): Promise<ConsumersRegistry> {
   return (await readConsumersRegistrySafe()).registry;
 }
 
-export function corruptRegistryHint(): string {
-  return `Fix or delete ${getConsumersPath()}, then re-run 'knarr add' in each consumer project.`;
-}
+export class RegistryWriteRefusedError extends Error {
+  readonly problem: RegistryProblem;
 
-export class CorruptRegistryError extends Error {
-  constructor() {
-    super(`Consumers registry ${getConsumersPath()} is corrupt; refusing to overwrite it. ${corruptRegistryHint()}`);
-    this.name = "CorruptRegistryError";
+  constructor(problem: RegistryProblem) {
+    super(`${problem.message} Refusing to overwrite it. ${problem.hint}`);
+    this.name = "RegistryWriteRefusedError";
+    this.problem = problem;
   }
 }
 
-export function warnOnCorruptRegistry(err: unknown): void {
-  if (!(err instanceof CorruptRegistryError)) throw err;
-  consola.warn(`Consumers registry ${getConsumersPath()} is corrupt, so it was left unchanged. ${corruptRegistryHint()}`);
+export function warnOnRefusedRegistryWrite(err: unknown): void {
+  if (!(err instanceof RegistryWriteRefusedError)) throw err;
+  consola.warn(`${err.problem.message} It was left unchanged. ${err.problem.hint}`);
 }
 
 async function readConsumersRegistryForWrite(): Promise<ConsumersRegistry> {
-  const { registry, reliable } = await readConsumersRegistrySafe();
-  if (!reliable) throw new CorruptRegistryError();
+  const { registry, problem } = await readConsumersRegistrySafe();
+  if (problem) throw new RegistryWriteRefusedError(problem);
   return registry;
 }
 
@@ -202,8 +232,9 @@ async function writeConsumersRegistry(
   registry: ConsumersRegistry
 ): Promise<void> {
   const regPath = getConsumersPath();
-  await ensurePrivateDir(dirname(getConsumersPath()));
-  await atomicWriteFile(regPath, JSON.stringify(registry, null, 2));
+  await ensurePrivateDir(dirname(regPath));
+  const file = { version: CONSUMERS_REGISTRY_VERSION, consumers: registry };
+  await atomicWriteFile(regPath, JSON.stringify(file, null, 2));
 }
 
 /** Register a consumer for a package */

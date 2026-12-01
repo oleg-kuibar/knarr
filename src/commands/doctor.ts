@@ -6,7 +6,6 @@ import { pc } from "../utils/colors.js";
 import {
   cleanStaleConsumers,
   readConsumerStateSafe,
-  corruptRegistryHint,
   readConsumersRegistrySafe,
   recordConfigEdit,
   updateConsumerState,
@@ -118,13 +117,13 @@ export async function runDoctorDiagnostics(
   }
 
   const consumersPath = getConsumersPath();
-  const { registry, reliable: registryReliable } = await readConsumersRegistrySafe();
-  if (!registryReliable) {
+  const { registry, problem: registryProblem } = await readConsumersRegistrySafe();
+  if (registryProblem) {
     await addCheck({
       name: "Global registry",
       status: "fail",
-      message: `${consumersPath} is corrupt or unreadable.`,
-      unfixableReason: corruptRegistryHint(),
+      message: registryProblem.message,
+      unfixableReason: registryProblem.hint,
     });
   } else if (await exists(consumersPath)) {
     const total = Object.values(registry).flat().length;
