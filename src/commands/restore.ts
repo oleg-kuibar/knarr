@@ -2,7 +2,7 @@ import { defineCommand } from "citty";
 import { resolve } from "node:path";
 import { consola } from "../utils/console.js";
 import pLimit from "../utils/concurrency.js";
-import { readConsumerStateSafe, addLink, unreliableStateMessage } from "../core/tracker.js";
+import { readConsumerState, addLink, unreliableStateMessage } from "../core/tracker.js";
 import { errorWithSuggestion } from "../utils/errors.js";
 import { getStoreEntry } from "../core/store.js";
 import { inject, refreshBackupFromInstall } from "../core/injector.js";
@@ -39,7 +39,7 @@ export default defineCommand({
     suppressHumanOutput();
     const timer = new Timer();
     const consumerPath = resolve(".");
-    const read = await readConsumerStateSafe(consumerPath);
+    const read = await readConsumerState(consumerPath);
     if (!read.reliable) {
       errorWithSuggestion(unreliableStateMessage(consumerPath, read.reason));
       output({ restored: 0, failed: 0, failedPackages: [], elapsed: timer.elapsedMs() } satisfies RestoreOutput);

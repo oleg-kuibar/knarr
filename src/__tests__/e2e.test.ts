@@ -446,7 +446,7 @@ describe("tracker state management", () => {
     await addLink(consumer1, "@example/api-client", { ...base, version: "1.0.0" });
     await addLink(consumer1, "@example/ui-kit", { ...base, version: "1.0.0" });
 
-    const state = await readConsumerState(consumer1);
+    const { state } = await readConsumerState(consumer1);
     expect(Object.keys(state.links)).toHaveLength(2);
     expect(state.links["@example/api-client"]).toBeDefined();
     expect(state.links["@example/ui-kit"]).toBeDefined();
@@ -454,7 +454,7 @@ describe("tracker state management", () => {
   });
 
   it("overwrites link entry when re-adding same package", async () => {
-    const { addLink, getLink } = await import("../core/tracker.js");
+    const { addLink, readConsumerState } = await import("../core/tracker.js");
 
     const base = {
       contentHash: "sha256:old",
@@ -468,30 +468,30 @@ describe("tracker state management", () => {
     await addLink(consumer1, "my-lib", { ...base, version: "1.0.0" });
     await addLink(consumer1, "my-lib", { ...base, version: "2.0.0", contentHash: "sha256:new" });
 
-    const link = await getLink(consumer1, "my-lib");
-    expect(link!.version).toBe("2.0.0");
-    expect(link!.contentHash).toBe("sha256:new");
+    const { state } = await readConsumerState(consumer1);
+    const link = state.links["my-lib"];
+    expect(link?.version).toBe("2.0.0");
+    expect(link?.contentHash).toBe("sha256:new");
   });
 
-  it("handles empty/missing state file gracefully", async () => {
+  it("reads a missing state file as an empty, reliable state", async () => {
     const { readConsumerState } = await import("../core/tracker.js");
 
-    // Non-existent directory
-    const state = await readConsumerState("/nonexistent/path");
-    expect(state.version).toBe("1");
-    expect(state.links).toEqual({});
+    const read = await readConsumerState("/nonexistent/path");
+    expect(read.reliable).toBe(true);
+    expect(read.state.version).toBe("1");
+    expect(read.state.links).toEqual({});
   });
 
-  it("handles corrupted state file gracefully", async () => {
+  it("reports a corrupted state file as unreliable instead of empty", async () => {
     const { readConsumerState } = await import("../core/tracker.js");
 
-    // Write invalid JSON
     await mkdir(join(consumer1, ".knarr"), { recursive: true });
     await writeFile(join(consumer1, ".knarr", "state.json"), "NOT JSON {{{");
 
-    const state = await readConsumerState(consumer1);
-    expect(state.version).toBe("1");
-    expect(state.links).toEqual({});
+    const read = await readConsumerState(consumer1);
+    expect(read).toMatchObject({ reliable: false, reason: "corrupt" });
+    expect(read.state.links).toEqual({});
   });
 
   it("unregisters consumer and cleans up empty entries", async () => {
@@ -939,7 +939,7 @@ describe("full workflow: publish → add → push → restore → remove", () =>
     await registerConsumer("@example/ui-kit", consumer1);
 
     // Verify state
-    const state = await readConsumerState(consumer1);
+    const { state } = await readConsumerState(consumer1);
     expect(Object.keys(state.links)).toHaveLength(2);
 
     // Verify files exist
@@ -975,7 +975,7 @@ describe("full workflow: publish → add → push → restore → remove", () =>
 
     // ── Step 5: Restore ──
     // Re-inject all linked packages for consumer1
-    const restoreState = await readConsumerState(consumer1);
+    const { state: restoreState } = await readConsumerState(consumer1);
     for (const [name, link] of Object.entries(restoreState.links)) {
       const entry = await getStoreEntry(name, link.version);
       expect(entry).not.toBeNull();
@@ -995,7 +995,7 @@ describe("full workflow: publish → add → push → restore → remove", () =>
     await removeLink(consumer1, "@example/api-client");
     await unregisterConsumer("@example/api-client", consumer1);
 
-    const finalState = await readConsumerState(consumer1);
+    const { state: finalState } = await readConsumerState(consumer1);
     expect(Object.keys(finalState.links)).toHaveLength(1);
     expect(finalState.links["@example/ui-kit"]).toBeDefined();
     expect(finalState.links["@example/api-client"]).toBeUndefined();

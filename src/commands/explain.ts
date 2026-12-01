@@ -4,7 +4,7 @@ import { consola } from "../utils/console.js";
 import { pc } from "../utils/colors.js";
 import { getStoreEntry, findStoreEntry } from "../core/store.js";
 import { resolveInjectionTarget } from "../core/injector.js";
-import { readConsumerStateSafe, readConsumersRegistry } from "../core/tracker.js";
+import { readConsumerState, readConsumersRegistry } from "../core/tracker.js";
 import { inspectProjectPackageManager } from "../utils/package-manager.js";
 import { exists } from "../utils/fs.js";
 import {
@@ -67,7 +67,7 @@ export async function explainState(
   consumerPath: string,
   packageName?: string
 ): Promise<ExplainResult> {
-  const { state, reliable } = await readConsumerStateSafe(consumerPath);
+  const { state, reliable } = await readConsumerState(consumerPath);
   const pm = (
     await inspectProjectPackageManager(consumerPath)
   ).resolve().packageManager;
@@ -205,7 +205,7 @@ async function explainPackage(
           hasLink: null,
         };
       }
-      const { state, reliable } = await readConsumerStateSafe(path);
+      const { state, reliable } = await readConsumerState(path);
       return {
         path,
         exists: true,

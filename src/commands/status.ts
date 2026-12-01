@@ -3,7 +3,7 @@ import { resolve, join } from "node:path";
 import { consola } from "../utils/console.js";
 import { pc } from "../utils/colors.js";
 import pLimit from "../utils/concurrency.js";
-import { readConsumerStateSafe, unreliableStateMessage } from "../core/tracker.js";
+import { readConsumerState, unreliableStateMessage } from "../core/tracker.js";
 import { getStoreEntry } from "../core/store.js";
 import { exists } from "../utils/fs.js";
 import { errorWithSuggestion } from "../utils/errors.js";
@@ -28,7 +28,7 @@ export default defineCommand({
   async run() {
     suppressHumanOutput();
     const consumerPath = resolve(".");
-    const read = await readConsumerStateSafe(consumerPath);
+    const read = await readConsumerState(consumerPath);
     if (!read.reliable) {
       errorWithSuggestion(unreliableStateMessage(consumerPath, read.reason));
       output({ packages: [] });

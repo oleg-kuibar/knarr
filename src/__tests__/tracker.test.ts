@@ -257,12 +257,13 @@ describe("consumers registry format", () => {
 
 describe("consumer state keys", () => {
   it("does not report a link for a package named like an Object.prototype member", async () => {
-    const { getLink } = await import("../core/tracker.js");
+    const { readConsumerState } = await import("../core/tracker.js");
     await mkdir(join(consumer, ".knarr"), { recursive: true });
     await writeFile(join(consumer, ".knarr", "state.json"), JSON.stringify({ version: "1", links: {} }));
 
-    expect(await getLink(consumer, "constructor")).toBeNull();
-    expect(await getLink(consumer, "toString")).toBeNull();
+    const { state } = await readConsumerState(consumer);
+    expect(state.links["constructor"]).toBeUndefined();
+    expect(state.links["toString"]).toBeUndefined();
   });
 });
 
@@ -303,7 +304,7 @@ describe("state holding a link Knarr cannot resolve", () => {
       })
     );
 
-    const state = await readConsumerState(consumer);
+    const { state } = await readConsumerState(consumer);
 
     expect(Object.keys(state.links)).toEqual(["good-lib"]);
   });

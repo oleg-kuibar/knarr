@@ -456,7 +456,7 @@ describe("push summaries", () => {
     await linkPackage();
     const { addLink, readConsumerState } = await import("../core/tracker.js");
     const { doPush } = await import("../core/push-engine.js");
-    const state = await readConsumerState(testConsumer);
+    const { state } = await readConsumerState(testConsumer);
     await addLink(testConsumer, "test-lib", {
       ...state.links["test-lib"]!,
       packageManager: "pnpm",
@@ -464,7 +464,7 @@ describe("push summaries", () => {
     await writeFile(join(testLib, "dist", "index.js"), 'module.exports = "v2";');
 
     const summary = await doPush(testLib);
-    const updatedState = await readConsumerState(testConsumer);
+    const { state: updatedState } = await readConsumerState(testConsumer);
 
     expect(summary.updatedConsumerCount).toBe(1);
     expect(updatedState.links["test-lib"]?.packageManager).toBe("npm");
@@ -477,14 +477,14 @@ describe("push summaries", () => {
     await linkPackage();
     const { addLink, readConsumerState } = await import("../core/tracker.js");
     const { doPush } = await import("../core/push-engine.js");
-    const state = await readConsumerState(testConsumer);
+    const { state } = await readConsumerState(testConsumer);
     await addLink(testConsumer, "test-lib", {
       ...state.links["test-lib"]!,
       packageManager: "pnpm",
     });
 
     const summary = await doPush(testLib);
-    const updatedState = await readConsumerState(testConsumer);
+    const { state: updatedState } = await readConsumerState(testConsumer);
 
     expect(summary.noChange).toBe(true);
     expect(summary.updatedConsumerCount).toBe(1);
