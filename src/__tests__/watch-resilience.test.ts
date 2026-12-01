@@ -97,9 +97,13 @@ describe("watch mode after a failed initial push", () => {
   it("still fails knarr push --all, which is not watching", async () => {
     const root = await workspaceWithFailingPackage();
 
-    await expect(
-      runCli(pushCommand, ["--all"], { cwd: root, flags: [] })
-    ).rejects.toThrow(/Failed to push 1 workspace package/);
+    const run = await runCli(pushCommand, ["--all"], { cwd: root, flags: [] });
+
+    expect(run.exitCode).toBe(1);
+    expect(consola.error).toHaveBeenCalledWith(
+      expect.stringContaining("Failed to push 1 workspace package")
+    );
+    expect(mocks.startWatchMode).not.toHaveBeenCalled();
   });
 
   it("still fails knarr dev --all on a dependency cycle", async () => {
@@ -109,10 +113,12 @@ describe("watch mode after a failed initial push", () => {
     ]);
     dirs.push(root);
 
-    await expect(
-      runCli(devCommand, ["--all", "--skip-build"], { cwd: root, flags: [] })
-    ).rejects.toThrow(/Dependency cycle detected/);
+    const run = await runCli(devCommand, ["--all", "--skip-build"], { cwd: root, flags: [] });
 
+    expect(run.exitCode).toBe(1);
+    expect(consola.error).toHaveBeenCalledWith(
+      expect.stringContaining("Dependency cycle detected")
+    );
     expect(mocks.startMultiWatchMode).not.toHaveBeenCalled();
   });
 });

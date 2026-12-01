@@ -17,7 +17,7 @@ import { addToTranspilePackages } from "../utils/nextjs-config.js";
 import { getConsumerStatePath } from "../utils/paths.js";
 import { Timer } from "../utils/timer.js";
 import { output } from "../utils/output.js";
-import { errorWithSuggestion } from "../utils/errors.js";
+import { UserError } from "../utils/errors.js";
 import { isDryRun, verbose, isJsonOutput } from "../utils/logger.js";
 import { printDryRunReport, recordMutation } from "../utils/dry-run.js";
 import { warnVersionMismatch } from "../utils/validators.js";
@@ -89,8 +89,7 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
     try {
       validatePackageVersion(pinnedVersion);
     } catch {
-      errorWithSuggestion(`Invalid package version "${pinnedVersion}" in "${options.packageArg}".`);
-      process.exit(1);
+      throw new UserError(`Invalid package version "${pinnedVersion}" in "${options.packageArg}".`);
     }
   }
 
@@ -98,17 +97,15 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
   const resolvedPackageManager = projectPackageManager.resolve();
   const pm = resolvedPackageManager.packageManager;
   if (!resolvedPackageManager.nodeModulesCompatible) {
-    consola.error(resolvedPackageManager.incompatibilityReason);
-    process.exit(1);
+    throw new UserError(resolvedPackageManager.incompatibilityReason);
   }
 
   const stateRead = await readConsumerState(consumerPath);
   if (!stateRead.reliable) {
-    errorWithSuggestion(
+    throw new UserError(
       `${unreliableStateMessage(consumerPath, stateRead.reason)} ` +
         `Refusing to link, which would overwrite backups and config Knarr cannot see.`
     );
-    process.exit(1);
   }
 
   if (options.from) {
@@ -142,10 +139,9 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
   }
   if (!entry) {
     const versionHint = pinnedVersion ? `@${pinnedVersion}` : "";
-    errorWithSuggestion(
+    throw new UserError(
       `Package "${packageName}${versionHint}" not found in store. Run 'knarr publish' in the package directory first, or use --from <path>.`
     );
-    process.exit(1);
   }
 
   const needsInit = !(await exists(getConsumerStatePath(consumerPath)));
@@ -226,29 +222,25 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
 export async function readPackageNameFromSource(sourcePath: string): Promise<string> {
   const resolved = resolve(sourcePath);
   if (!(await exists(resolved))) {
-    errorWithSuggestion(`Source path not found: ${resolved}`);
-    process.exit(1);
+    throw new UserError(`Source path not found: ${resolved}`);
   }
 
   const pkgPath = join(resolved, "package.json");
   if (!(await exists(pkgPath))) {
-    errorWithSuggestion(`No package.json found at ${pkgPath}. Pass a package directory to 'knarr use'.`);
-    process.exit(1);
+    throw new UserError(`No package.json found at ${pkgPath}. Pass a package directory to 'knarr use'.`);
   }
 
   let pkg: unknown;
   try {
     pkg = parseJson(await readFile(pkgPath, "utf-8"));
   } catch (err) {
-    errorWithSuggestion(
+    throw new UserError(
       `Could not read package.json at ${pkgPath}: ${err instanceof Error ? err.message : String(err)}`
     );
-    process.exit(1);
   }
 
   if (!pkg || typeof pkg !== "object" || typeof (pkg as { name?: unknown }).name !== "string") {
-    errorWithSuggestion(`package.json at ${pkgPath} must include a package name for 'knarr use'.`);
-    process.exit(1);
+    throw new UserError(`package.json at ${pkgPath} must include a package name for 'knarr use'.`);
   }
 
   const name = (pkg as { name: string }).name.trim();
@@ -279,10 +271,9 @@ function validatePackageNameArg(packageName: string, original: string): void {
   try {
     validatePackageNameStrict(packageName);
   } catch {
-    errorWithSuggestion(
+    throw new UserError(
       `Invalid package name "${original}". Use format: package-name or @scope/package-name.`
     );
-    process.exit(1);
   }
 }
 
@@ -328,9 +319,7 @@ async function maybeBuildSource(
   );
   const ok = await runShellCommand(buildCmd, sourcePath);
   if (!ok) {
-    errorWithSuggestion(`Build command failed: ${buildCmd}`);
-    await explainBuildFailure(sourcePath);
-    process.exit(1);
+    throw new UserError(`Build command failed: ${buildCmd}`, await buildFailureHints(sourcePath));
   }
 
   return { buildCmd, ran: true, skipped: false };
@@ -349,15 +338,14 @@ async function workspaceRootFor(sourcePath: string): Promise<string | null> {
   return members.some((dir) => resolve(dir) === target) ? root : null;
 }
 
-/** Point at the two common, fixable causes of a failed pre-publish build. */
-async function explainBuildFailure(sourcePath: string): Promise<void> {
+async function buildFailureHints(sourcePath: string): Promise<string[]> {
+  const hints: string[] = [];
   if (!(await exists(join(sourcePath, "node_modules")))) {
     const pm = (await inspectProjectPackageManager(sourcePath)).resolve().packageManager;
-    consola.warn(
-      `Suggestion: ${sourcePath} has no node_modules. Run \`${pm} install\` there, then retry.`
-    );
+    hints.push(`${sourcePath} has no node_modules. Run \`${pm} install\` there, then retry.`);
   }
-  consola.warn("Suggestion: if the package is already built, re-run with --skip-build.");
+  hints.push("if the package is already built, re-run with --skip-build.");
+  return hints;
 }
 
 async function handleMissingDeps(

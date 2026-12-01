@@ -8,7 +8,7 @@ import { detectBundler } from "../utils/bundler-detect.js";
 import { removeFromTranspilePackages } from "../utils/nextjs-config.js";
 import { Timer } from "../utils/timer.js";
 import { suppressHumanOutput, output } from "../utils/output.js";
-import { errorWithSuggestion } from "../utils/errors.js";
+import { errorWithSuggestion, UserError } from "../utils/errors.js";
 import { isDryRun, verbose } from "../utils/logger.js";
 import { printDryRunReport } from "../utils/dry-run.js";
 import type { ConfigEdit } from "../types.js";
@@ -100,8 +100,7 @@ export default defineCommand({
 
     const packageName = args.package;
     if (!packageName) {
-      errorWithSuggestion("Package name required. Use --all to remove all linked packages.");
-      process.exit(1);
+      throw new UserError("Package name required. Use --all to remove all linked packages.");
     }
 
     const link = read.state.links[packageName];

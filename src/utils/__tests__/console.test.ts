@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stdin } from "node:process";
 import { consola } from "../console.js";
+import { reportCommandError, UserError } from "../errors.js";
 
 const terminal = vi.hoisted(() => ({ answers: [] as string[], questions: [] as string[], closed: 0 }));
 
@@ -141,9 +142,11 @@ describe("consola.prompt without a TTY", () => {
   beforeEach(() => {
     Object.defineProperty(stdin, "isTTY", { value: undefined, configurable: true });
     stderr = [];
-    vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
-      stderr.push(args.join(" "));
-    });
+    for (const stream of ["error", "warn"] as const) {
+      vi.spyOn(console, stream).mockImplementation((...args: unknown[]) => {
+        stderr.push(args.join(" "));
+      });
+    }
   });
 
   afterEach(() => {
@@ -168,30 +171,41 @@ describe("consola.prompt without a TTY", () => {
     await expect(consola.prompt("Name:", { type: "text" })).resolves.toBe("");
   });
 
-  it("exits 1 with a --yes hint for confirms without a safe default", async () => {
-    const exit = vi.spyOn(process, "exit").mockImplementation((() => {
-      throw new Error("exit");
-    }));
+  it("fails with a --yes hint for confirms without a safe default", async () => {
+    const err = await consola
+      .prompt("Reset Knarr?", { type: "confirm" })
+      .then(() => null, (e: unknown) => e);
 
-    await expect(
-      consola.prompt("Reset Knarr?", { type: "confirm" })
-    ).rejects.toThrow("exit");
-    expect(exit).toHaveBeenCalledWith(1);
-    expect(stderr.join("\n")).toContain("--yes");
+    expect(err).toBeInstanceOf(UserError);
+    expect((err as UserError).message).toContain("Reset Knarr?");
+    expect((err as UserError).suggestions).toEqual(["Re-run with --yes to confirm."]);
   });
 
-  it("exits 1 for selects and shows the command-specific hint", async () => {
-    vi.spyOn(process, "exit").mockImplementation((() => {
-      throw new Error("exit");
-    }));
-
-    await expect(
-      consola.prompt("Role?", {
+  it("fails for selects and carries the command-specific hint", async () => {
+    const err = await consola
+      .prompt("Role?", {
         type: "select",
         options: [{ label: "a", value: "a" }],
         nonInteractiveHint: "Pass --role consumer.",
       })
-    ).rejects.toThrow("exit");
-    expect(stderr.join("\n")).toContain("Pass --role consumer.");
+      .then(() => null, (e: unknown) => e);
+
+    expect(err).toBeInstanceOf(UserError);
+    expect((err as UserError).suggestions).toEqual(["Pass --role consumer."]);
+  });
+
+  it("reports the failure on stderr and exits 1 when the CLI handles it", async () => {
+    const err = await consola
+      .prompt("Reset Knarr?", { type: "confirm" })
+      .then(() => null, (e: unknown) => e);
+    const previousExitCode = process.exitCode;
+    try {
+      reportCommandError(err);
+      expect(process.exitCode).toBe(1);
+    } finally {
+      process.exitCode = previousExitCode;
+    }
+    expect(stderr.join("\n")).toContain("no interactive terminal");
+    expect(stderr.join("\n")).toContain("Suggestion: Re-run with --yes to confirm.");
   });
 });

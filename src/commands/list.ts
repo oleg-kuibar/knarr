@@ -7,7 +7,7 @@ import {
   readConsumersRegistry,
   unreliableStateMessage,
 } from "../core/tracker.js";
-import { errorWithSuggestion } from "../utils/errors.js";
+import { errorWithSuggestion, UserError } from "../utils/errors.js";
 import { listHistory as listBuildHistory } from "../core/history.js";
 import { listStoreEntries, getStoreEntry } from "../core/store.js";
 import pLimit from "../utils/concurrency.js";
@@ -56,10 +56,9 @@ export default defineCommand({
   async run({ args }) {
     suppressHumanOutput();
     if (args.store && args.history) {
-      errorWithSuggestion(
+      throw new UserError(
         "--store and --history list different things. Run `knarr list --store` for the global store, or `knarr list --history` for this project's build history."
       );
-      process.exit(1);
     }
     if (args.store) {
       await listStore();

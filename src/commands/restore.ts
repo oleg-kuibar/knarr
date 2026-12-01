@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { consola } from "../utils/console.js";
 import pLimit from "../utils/concurrency.js";
 import { readConsumerState, addLink, unreliableStateMessage } from "../core/tracker.js";
-import { errorWithSuggestion } from "../utils/errors.js";
+import { errorWithSuggestion, UserError } from "../utils/errors.js";
 import { getStoreEntry } from "../core/store.js";
 import { inject, refreshBackupFromInstall } from "../core/injector.js";
 import { Timer } from "../utils/timer.js";
@@ -53,8 +53,7 @@ export default defineCommand({
     );
     const currentPackageManager = projectPackageManager.resolve();
     if (!currentPackageManager.nodeModulesCompatible) {
-      consola.error(currentPackageManager.incompatibilityReason);
-      process.exit(1);
+      throw new UserError(currentPackageManager.incompatibilityReason);
     }
 
     const links = Object.entries(read.state.links);

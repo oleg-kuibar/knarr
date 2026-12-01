@@ -751,17 +751,13 @@ describe("package manager state migrations", () => {
     });
 
     const originalCwd = process.cwd();
-    const exitSpy = vi.spyOn(process, "exit").mockImplementation(((code?: number) => {
-      throw new Error(`process.exit:${code}`);
-    }) as typeof process.exit);
     process.chdir(testConsumer);
     try {
       await expect(updateCommand.default.run?.({ args: {} } as any)).rejects.toThrow(
-        "process.exit:1"
+        /Yarn PnP mode is not compatible/
       );
     } finally {
       process.chdir(originalCwd);
-      exitSpy.mockRestore();
     }
 
     expect(await exists(join(testConsumer, "node_modules", "test-lib"))).toBe(false);
