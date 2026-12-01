@@ -274,20 +274,6 @@ async function writeBackup(installedDir: string, backupDir: string): Promise<voi
   await removeDir(previousDir);
 }
 
-/**
- * Restore a backed-up package to node_modules and delete the backup.
- */
-export async function restoreBackup(
-  consumerPath: string,
-  packageName: string,
-  pm: PackageManager,
-  version?: string
-): Promise<boolean> {
-  if (!(await copyBackupIntoPlace(consumerPath, packageName, pm, version))) return false;
-  await discardBackup(consumerPath, packageName);
-  return true;
-}
-
 export async function copyBackupIntoPlace(
   consumerPath: string,
   packageName: string,

@@ -267,19 +267,6 @@ export async function pruneHistory(
   return removed;
 }
 
-/**
- * Remove all history for a package.
- */
-export async function clearHistory(
-  name: string,
-  version: string
-): Promise<void> {
-  const historyDir = getStoreHistoryPath(name, version);
-  if (await exists(historyDir)) {
-    await removeDir(historyDir);
-  }
-}
-
 /** Resolve the effective history limit from config or default */
 export function resolveHistoryLimit(configValue?: number): number {
   return configValue ?? DEFAULT_HISTORY_LIMIT;

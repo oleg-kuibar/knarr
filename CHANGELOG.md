@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Breaking
+
+- The `knarr` entry point no longer exports `captureHistory`, `pruneHistory`, `clearHistory`, `restoreBackup` or the `ConsumersRegistry` type. ADR 0005 freezes the programmatic API at 1.0, so these go now rather than in a later major. `captureHistory` and `pruneHistory` stay internal to the publish and rollback paths, which already apply the history limit; calling `captureHistory` on its own moved a live store directory without the atomic swap that makes it safe. `clearHistory` and `restoreBackup` had no callers and are deleted. Putting a backup back has no programmatic replacement; `knarr remove` does it, and `removeInjected` drops the injected copy without restoring. The remaining history and injection exports are unchanged.
+- `WatchOptions.awaitWriteFinish` is gone. It passed a chokidar option straight through, had no `package.json#knarr` field and no CLI flag, and nothing set it. Watch mode still turns `awaitWriteFinish` on by itself when it watches output directories with no build command.
+- `knarr` exports an explicit list of types instead of everything in `src/types.ts`, so a type added there is no longer published by accident. The list is `ConfigEdit`, `ConsumerState`, `HistoryEntry`, `KnarrMeta`, `LinkEntry`, `OwnRecord`, `PackageJson`, `PackageManager`, `StoreEntry` and `WatchOptions`. `OwnRecord`, `PackageJson`, `ConsumerState.version` and `KnarrMeta.schemaVersion` are documented as internal details and carry no stability promise.
+- The `vite` peer floor is now `>=5.1.0` and the `webpack` peer floor is now `>=5.59.0`. The Vite plugin calls `server.hot.send`, and `ViteDevServer.hot` arrived in Vite 5.1.0. The webpack plugin puts a `RegExp` in `snapshot.managedPaths`, which webpack accepted only from 5.59.0. Both floors were too low to run the plugins. The `@rspack/core` floor stays at `>=0.5.0`.
+
 ### Fixes
 
 - `knarr add --from <path> --json` and `knarr use <path> --json` run the source package's detected build, as a run without a terminal does. They used to skip the build under `--json`, so a script linked stale output while the same command without `--json` built first.
