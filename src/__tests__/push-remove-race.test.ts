@@ -108,6 +108,25 @@ it("push skips a consumer whose link a running remove drops", async () => {
   await expectOriginalRestored();
 });
 
+it("push waiting on a link lock skips when reset deletes .knarr meanwhile", async () => {
+  const held = hold();
+  holds.restore = held;
+  const remove = removeSinglePackage(sb.consumer, "test-lib");
+  await held.reached;
+  holds.restore = undefined;
+
+  const push = doPush(sb.lib, { emitOutput: false });
+  await delay(300);
+  held.release();
+  await remove;
+  await rm(join(sb.consumer, ".knarr"), { recursive: true, force: true, maxRetries: 20, retryDelay: 25 });
+  const summary = await push;
+
+  expect(summary.consumerResults).toMatchObject([{ status: "skipped", copied: 0 }]);
+  expect(await exists(join(sb.consumer, ".knarr"))).toBe(false);
+  expect((await readJson(join(installed(), "package.json"))).version).toBe("0.5.0");
+});
+
 it("push neither recreates nor locks a registered consumer that was deleted", async () => {
   await rm(sb.consumer, { recursive: true, force: true });
 

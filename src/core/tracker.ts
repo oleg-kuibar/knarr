@@ -178,10 +178,26 @@ export async function withLinkLock<T>(
   packageName: string,
   fn: (read: ConsumerStateRead) => Promise<T>
 ): Promise<T> {
-  const lockPath = join(getConsumerKnarrDir(consumerPath), `${encodePackageName(packageName)}.link`);
-  return withFileLock(lockPath, async () => fn(await readConsumerState(consumerPath)), {
-    waitMs: LINK_LOCK_WAIT_MS,
-  });
+  const knarrDir = getConsumerKnarrDir(consumerPath);
+  const lockPath = join(knarrDir, `${encodePackageName(packageName)}.link`);
+  const unlinked = async (): Promise<T> => fn(await readConsumerState(consumerPath));
+  if (!(await exists(knarrDir))) return unlinked();
+  let acquired = false;
+  try {
+    return await withFileLock(
+      lockPath,
+      async () => {
+        acquired = true;
+        return unlinked();
+      },
+      { waitMs: LINK_LOCK_WAIT_MS }
+    );
+  } catch (err) {
+    if (!acquired && isNodeError(err) && err.code === "ENOENT" && !(await exists(knarrDir))) {
+      return unlinked();
+    }
+    throw err;
+  }
 }
 
 /** Remove a link entry from the consumer state */
