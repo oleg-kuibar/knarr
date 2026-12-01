@@ -9,6 +9,13 @@ import {
 } from "../json.js";
 
 describe("json helpers", () => {
+  it("parseJsonObject reports where the JSON breaks without quoting the file", () => {
+    expect(() => parseJsonObject('{"token": abcSECRET123}', "x.json")).toThrow(/^x\.json is not valid JSON/);
+    expect(() => parseJsonObject('{"token": abcSECRET123}', "x.json")).not.toThrow(/SECRET/);
+    expect(() => parseJsonObject('{"token": "abcSECRET123"', "x.json")).not.toThrow(/SECRET/);
+    expect(() => parseJsonObject('{"a": 1,, "b": "SECRET"}', "x.json")).toThrow(/position \d+/);
+  });
+
   it("parseJsonObject rejects arrays and primitives", () => {
     expect(() => parseJsonObject("[]", "package.json")).toThrow("package.json must contain a JSON object");
     expect(() => parseJsonObject("42")).toThrow();

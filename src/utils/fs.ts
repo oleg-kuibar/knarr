@@ -434,12 +434,23 @@ export async function ensureDir(dir: string): Promise<void> {
     await mkdir(dir, { recursive: true });
   } catch (err) {
     if (isNodeError(err) && (err.code === "EEXIST" || err.code === "ENOTDIR")) {
-      throw new UserError(`Cannot create the directory ${dir}: a file already exists at that path.`, [
-        `Delete or rename that file (${dir}), then run the command again.`,
-      ]);
+      const file = err.code === "EEXIST" ? dir : await firstFileAncestor(dir);
+      throw new UserError(
+        `Cannot create the directory ${dir}: ${file} is a file.`,
+        [`Delete or rename ${file}, then run the command again.`],
+        { cause: err }
+      );
     }
     throw err;
   }
+}
+
+async function firstFileAncestor(dir: string): Promise<string> {
+  for (let current = dirname(dir); current !== dirname(current); current = dirname(current)) {
+    const info = await stat(current).catch(() => undefined);
+    if (info && !info.isDirectory()) return current;
+  }
+  return dir;
 }
 
 /** Ensure a directory exists with private permissions (0o700). */

@@ -376,6 +376,6 @@ describe("input errors", () => {
     expect(run.stdout).toBe("");
     expect(run.stderr).not.toContain("EEXIST");
     expect(run.stderr).toContain(knarrPath);
-    expect(run.stderr).toContain("Delete or rename that file");
+    expect(run.stderr).toContain(`Delete or rename ${knarrPath}`);
   });
 });

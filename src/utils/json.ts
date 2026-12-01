@@ -25,6 +25,8 @@ export function isJsonObject(value: unknown): value is JsonObject {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+const JSON_ERROR_POSITION_RE = /at position \d+(?: \(line \d+ column \d+\))?|Unexpected end of JSON input/;
+
 /** Parse JSON to `unknown`; callers must validate before use. */
 export function parseJson(text: string): unknown {
   return JSON.parse(text) as unknown;
@@ -36,7 +38,8 @@ export function parseJsonObject(text: string, label = "JSON"): JsonObject {
   try {
     value = parseJson(text);
   } catch (err) {
-    throw new Error(`${label} is not valid JSON: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
+    const where = err instanceof Error ? JSON_ERROR_POSITION_RE.exec(err.message)?.[0] : undefined;
+    throw new Error(`${label} is not valid JSON${where ? ` (${where})` : ""}`, { cause: err });
   }
   if (!isJsonObject(value)) {
     throw new Error(`${label} must contain a JSON object`);

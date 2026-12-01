@@ -1,8 +1,8 @@
 export class UserError extends Error {
   readonly suggestions: readonly string[];
 
-  constructor(message: string, suggestions: readonly string[] = []) {
-    super(message);
+  constructor(message: string, suggestions: readonly string[] = [], options?: ErrorOptions) {
+    super(message, options);
     this.name = "UserError";
     this.suggestions = suggestions;
   }
