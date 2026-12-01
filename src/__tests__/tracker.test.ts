@@ -81,6 +81,48 @@ describe("consumers registry keys", () => {
   });
 });
 
+describe("consumer paths that differ only by case", () => {
+  const originalPlatform = process.platform;
+
+  const setPlatform = (platform: string) => {
+    Object.defineProperty(process, "platform", { value: platform, configurable: true });
+  };
+
+  afterEach(() => {
+    setPlatform(originalPlatform);
+  });
+
+  it("registers a consumer once on win32", async () => {
+    setPlatform("win32");
+    const { registerConsumer, getConsumers } = await import("../core/tracker.js");
+
+    await registerConsumer("my-lib", consumer);
+    await registerConsumer("my-lib", consumer.toUpperCase());
+
+    expect(await getConsumers("my-lib")).toEqual([normalizePath(consumer)]);
+  });
+
+  it("unregisters a consumer written in another case on win32", async () => {
+    setPlatform("win32");
+    const { registerConsumer, unregisterConsumer, getConsumers } = await import("../core/tracker.js");
+
+    await registerConsumer("my-lib", consumer);
+    await unregisterConsumer("my-lib", consumer.toUpperCase());
+
+    expect(await getConsumers("my-lib")).toEqual([]);
+  });
+
+  it("keeps both registrations on a case-sensitive platform", async () => {
+    setPlatform("linux");
+    const { registerConsumer, getConsumers } = await import("../core/tracker.js");
+
+    await registerConsumer("my-lib", consumer);
+    await registerConsumer("my-lib", consumer.toUpperCase());
+
+    expect(await getConsumers("my-lib")).toHaveLength(2);
+  });
+});
+
 describe("consumer state keys", () => {
   it("does not report a link for a package named like an Object.prototype member", async () => {
     const { getLink } = await import("../core/tracker.js");
