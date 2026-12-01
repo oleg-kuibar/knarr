@@ -142,7 +142,7 @@ describe("state holding a link Knarr cannot resolve", () => {
     sourcePath: "/src/my-lib",
     backupExists: true,
     packageManager: "npm",
-  };
+  } as const;
 
   it("refuses to write over it, so the dropped link's backup survives", async () => {
     const { addLink } = await import("../core/tracker.js");
