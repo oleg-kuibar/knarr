@@ -65,14 +65,33 @@ export async function withFileLock<T>(
 }
 
 async function tryLock(lockDir: string, stale: number): Promise<boolean> {
+  if (await makeDir(lockDir)) return true;
+  if (!(await isStale(lockDir, stale))) return false;
+
+  const takeover = `${lockDir}.takeover`;
+  if (!(await makeDir(takeover))) {
+    if (await isStale(takeover, stale)) await rm(takeover, { recursive: true, force: true });
+    return false;
+  }
   try {
-    await mkdir(lockDir);
+    if (await isStale(lockDir, stale)) await rm(lockDir, { recursive: true, force: true });
+  } finally {
+    await rm(takeover, { recursive: true, force: true });
+  }
+  return makeDir(lockDir);
+}
+
+async function makeDir(dir: string): Promise<boolean> {
+  try {
+    await mkdir(dir);
     return true;
   } catch (err) {
-    if (!isNodeError(err) || err.code !== "EEXIST") throw err;
+    if (isNodeError(err) && err.code === "EEXIST") return false;
+    throw err;
   }
-  const lockedAt = await stat(lockDir).then((s) => s.mtimeMs, () => null);
-  if (lockedAt === null || Date.now() - lockedAt <= stale) return false;
-  await rm(lockDir, { recursive: true, force: true });
-  return tryLock(lockDir, stale);
+}
+
+async function isStale(dir: string, stale: number): Promise<boolean> {
+  const modifiedAt = await stat(dir).then((s) => s.mtimeMs, () => null);
+  return modifiedAt !== null && Date.now() - modifiedAt > stale;
 }

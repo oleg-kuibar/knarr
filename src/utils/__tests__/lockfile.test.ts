@@ -87,6 +87,32 @@ describe("withFileLock", () => {
     expect(await withFileLock(filePath, async () => "taken", { waitMs: 0 })).toBe("taken");
   });
 
+  it("lets only one of several waiters take over a crashed process's lock at a time", async () => {
+    const filePath = join(tempDir, "crashed-race.lock");
+    await mkdir(filePath + ".lk");
+    const longAgo = new Date(Date.now() - 120000);
+    await utimes(filePath + ".lk", longAgo, longAgo);
+
+    let holders = 0;
+    let maxHolders = 0;
+    await Promise.all(
+      Array.from({ length: 6 }, () =>
+        withFileLock(
+          filePath,
+          async () => {
+            holders++;
+            maxHolders = Math.max(maxHolders, holders);
+            await sleep(50);
+            holders--;
+          },
+          { waitMs: 10000 }
+        )
+      )
+    );
+
+    expect(maxHolders).toBe(1);
+  });
+
   it("error propagation: errors from fn() are propagated properly", async () => {
     const filePath = join(tempDir, "error-test.lock");
 
