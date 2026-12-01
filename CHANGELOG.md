@@ -4,7 +4,7 @@
 
 ### Fixes
 
-- In an npm or Yarn workspace, `knarr publish` applies the workspace root's `.gitignore` or `.npmignore`, and those of the directories between the root and the package, as `npm pack` does. Knarr read ignore files only from the package directory down, so a file the root ignores, such as `secret.env`, was copied into the store and on to every consumer. A package the root's `workspaces` field doesn't list, and every pnpm workspace, keeps its own rules only, as before (#100).
+- In an npm or Yarn workspace, `knarr publish` applies the workspace root's `.gitignore` or `.npmignore`, and those of the directories between the root and the package, as `npm pack` does. Knarr read ignore files only from the package directory down, so a file the root ignores, such as `secret.env`, was copied into the store and on to every consumer. A package the root's `workspaces` field doesn't list, every pnpm workspace, and every `publishConfig.directory` build keep their own rules only, as before (#100).
 
 ## 1.0.0-canary.5
 

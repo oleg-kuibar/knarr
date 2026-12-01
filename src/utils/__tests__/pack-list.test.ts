@@ -317,6 +317,22 @@ const PACK_CASES: PackCase[] = [
     workspaceRoot: { workspaces: ["packages/*", "!packages/c"], at: "packages/c", tree: { ".gitignore": "secret.env\n" } },
   },
   {
+    name: "workspace re-included after a negation",
+    pkg: { name: "ws-d", version: "1.0.0" },
+    tree: { "index.js": "i", "secret.env": "TOKEN=abc" },
+    workspaceRoot: {
+      workspaces: ["packages/*", "!packages/d", "packages/d"],
+      at: "packages/d",
+      tree: { ".gitignore": "secret.env\n" },
+    },
+  },
+  {
+    name: "workspace pattern with a leading slash",
+    pkg: { name: "ws-e", version: "1.0.0" },
+    tree: { "index.js": "i", "secret.env": "TOKEN=abc" },
+    workspaceRoot: { workspaces: ["/packages/*"], at: "packages/e", tree: { ".gitignore": "secret.env\n" } },
+  },
+  {
     name: "string bin written with a leading ./",
     pkg: { name: "dotbin", version: "1.0.0", files: ["dist"], bin: "./bin/cli.js" },
     tree: { "dist/index.js": "i", "bin/cli.js": "cli", "src/index.ts": "src" },

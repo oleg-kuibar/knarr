@@ -23,14 +23,17 @@ const NEVER_PUBLISHED_ROOT_DIRS = ["node_modules/", ".git/", ".knarr/"];
  * always-excluded names, and its refusal to follow symlinks or junctions out
  * of the package all behave as they do on publish. Inside an npm or Yarn
  * workspace, the ignore files of the workspace root and the directories
- * between it and the package apply too, as they do for `npm pack`.
+ * between it and the package apply too, as they do for `npm pack`. Pass
+ * `workspaceIgnores: false` for a build output directory such as
+ * `publishConfig.directory`, which `npm pack` never packs.
  */
 export async function resolvePackFiles(
   packageDir: string,
-  pkg: PackageJson
+  pkg: PackageJson,
+  { workspaceIgnores = true }: { workspaceIgnores?: boolean } = {}
 ): Promise<string[]> {
   const absDir = resolve(packageDir);
-  const workspaceRoot = await findClaimingWorkspaceRoot(absDir);
+  const workspaceRoot = workspaceIgnores ? await findClaimingWorkspaceRoot(absDir) : null;
   const workspace = workspaceRoot === null
     ? undefined
     : { path: absDir, prefix: workspaceRoot, workspaces: [absDir] };

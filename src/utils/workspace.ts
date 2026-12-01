@@ -218,9 +218,18 @@ export async function findClaimingWorkspaceRoot(packageDir: string): Promise<str
 }
 
 function listsWorkspace(rel: string, patterns: string[]): boolean {
-  const clean = (pattern: string) => posix.normalize(pattern).replace(/\/+$/, "");
-  const included = patterns.filter((p) => !p.startsWith("!")).map(clean);
-  const excluded = patterns.filter((p) => p.startsWith("!")).map((p) => clean(p.slice(1)));
+  const included: string[] = [];
+  let excluded: string[] = [];
+  for (const raw of patterns) {
+    const bangs = raw.length - raw.replace(/^!+/, "").length;
+    const pattern = posix.normalize(raw.slice(bangs).replace(/^\.?\/+/, "")).replace(/\/+$/, "");
+    if (bangs % 2 === 1) {
+      excluded.push(pattern);
+    } else {
+      excluded = excluded.filter((negated) => !picomatch(negated)(pattern));
+      included.push(pattern);
+    }
+  }
   if (included.length === 0 || !picomatch(included)(rel)) return false;
   return excluded.length === 0 || !picomatch(excluded)(rel);
 }
