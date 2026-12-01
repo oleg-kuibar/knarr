@@ -4,6 +4,7 @@ import { consola } from "../utils/console.js";
 import { pc } from "../utils/colors.js";
 import { listHistory, restoreHistoryEntry, resolveHistoryLimit } from "../core/history.js";
 import { getStoreEntry } from "../core/store.js";
+import { resolvePublishManifest } from "../core/publisher.js";
 import { pushStoreEntry } from "../core/push-engine.js";
 import type { PushSummary } from "../core/push-engine.js";
 import { loadKnarrConfig } from "../utils/config.js";
@@ -53,13 +54,14 @@ export default defineCommand({
     suppressHumanOutput();
     const packageDir = resolve(".");
 
-    let pkg: PackageJson | null;
+    let rootPkg: PackageJson | null;
     try {
-      pkg = asPackageJson(await readJsonObject(resolve(packageDir, "package.json")));
+      rootPkg = asPackageJson(await readJsonObject(resolve(packageDir, "package.json")));
     } catch {
       throw new UserError("No package.json found in current directory");
     }
 
+    const pkg = rootPkg && (await resolvePublishManifest(packageDir, rootPkg)).filePkg;
     if (!pkg?.name || !pkg.version) {
       throw new UserError("package.json missing name or version field");
     }
