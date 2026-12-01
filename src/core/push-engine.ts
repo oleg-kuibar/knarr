@@ -14,6 +14,7 @@ import { errorWithSuggestion } from "../utils/errors.js";
 import { isDryRun, verbose } from "../utils/logger.js";
 import { recordMutation } from "../utils/dry-run.js";
 import { consola } from "../utils/console.js";
+import { PrivatePackageError, UserError } from "../utils/user-error.js";
 import type { StoreEntry } from "../types.js";
 import { isJsonObject, readJsonObject, stringField } from "../utils/json.js";
 import type { JsonObject } from "../utils/json.js";
@@ -439,11 +440,24 @@ export interface WatchArgs {
   cascade?: boolean;
 }
 
-/** Parse a string CLI arg as an integer, returning undefined if invalid */
-function parseMs(value: string | undefined): number | undefined {
-  if (!value) return undefined;
-  const n = parseInt(value, 10);
-  return Number.isFinite(n) ? n : undefined;
+function parseMs(flag: "debounce" | "cooldown", value: string | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  if (!/^\d+$/.test(value)) {
+    throw new UserError(
+      `Invalid --${flag} value "${value}": expected a whole number of milliseconds, 0 or more.`,
+      [`Pass for example --${flag} 500.`]
+    );
+  }
+  return Number(value);
+}
+
+export function parseWatchDelays(args: WatchArgs): { debounce?: number; cooldown?: number } {
+  const debounce = parseMs("debounce", args.debounce);
+  const cooldown = parseMs("cooldown", args.cooldown);
+  return {
+    ...(debounce !== undefined && { debounce }),
+    ...(cooldown !== undefined && { cooldown }),
+  };
 }
 
 /**
@@ -461,13 +475,14 @@ export async function startWatchMode(
   const { buildCmd, patterns } = await resolveWatchConfig(packageDir, args, config);
 
   const notify = args.notify ?? config.notify ?? false;
+  const delays = parseWatchDelays(args);
   const watcher = await startWatcher(
     packageDir,
     {
       patterns,
       buildCmd,
-      debounce: parseMs(args.debounce) ?? config.debounce,
-      cooldown: parseMs(args.cooldown) ?? config.cooldown,
+      debounce: delays.debounce ?? config.debounce,
+      cooldown: delays.cooldown ?? config.cooldown,
       notify,
     },
     async () => {
@@ -528,8 +543,9 @@ export async function runInitialWatchPush(
   try {
     await push();
   } catch (err) {
+    if (err instanceof PrivatePackageError) throw err;
     consola.warn(
-      `Initial push failed: ${err instanceof Error ? err.message : String(err)}. ` +
+      `Initial push failed: ${(err instanceof Error ? err.message : String(err)).replace(/[.\s]+$/, "")}. ` +
         "Watching anyway. Fix the error and save to retry."
     );
   }

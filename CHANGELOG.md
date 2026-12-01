@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- `--debounce` and `--cooldown` now exit 1 with a message that names the flag when the value is not a whole number of milliseconds, 0 or more. `abc`, `-5` and `1.5` were accepted before, and `push` and `dev` ran with the defaults or a negative delay.
+- `push --watch` and `dev` on a private package now exit 1 instead of watching a package that can never publish, and the failed-initial-push warning no longer ends in a double period.
+- A `package.json` that is not valid JSON now names the file and says to fix the JSON, in every command that reads one. `knarr use` printed only the parser message before.
+- A file at `.knarr` now gives an error that names the path and says to delete or rename it, not a raw `EEXIST`.
+
 ## 1.0.0-canary.7
 
 Eighth 1.0 release candidate, published under the `canary` dist-tag. It settles the surface that 1.0 freezes. The `--json` keys follow one naming rule, `readConsumerState()` says when it can't trust the state file, a missing entry point stops a publish, the public API is trimmed to what `docs/api.md` documents, `doPushAll()` returns what it pushed, `doctor --fix` no longer reports a failed repair as done, a failed command runs its cleanup before it exits 1, an error's suggestion prints on stderr where `--json` keeps it, the NDJSON stream carries only `push` events, and the Vite and Webpack plugins reload reliably after a link, including in WebContainers.

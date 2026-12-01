@@ -45,16 +45,16 @@ const SUGGESTIONS: Suggestion[] = [
     message: "Check the 'files' field in package.json, or ensure the build output exists.",
   },
   {
-    pattern: /private.*package/i,
-    message: "Use --private flag to publish private packages.",
-  },
-  {
     pattern: /Failed to read store entry/i,
     message: "The store may be corrupted. Try 'knarr clean' then re-publish.",
   },
   {
     pattern: /Failed to acquire lock/i,
     message: "Another Knarr process may be running. Wait or delete stale .lk directories.",
+  },
+  {
+    pattern: /is not valid JSON/i,
+    message: "Fix the JSON syntax in that file (a trailing comma or a truncated file is the usual cause), then run the command again.",
   },
   {
     pattern: /not a directory/i,

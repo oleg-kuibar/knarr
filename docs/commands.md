@@ -177,8 +177,8 @@ Flags:
 | `--all` | Push all workspace packages in dependency order |
 | `--build <cmd>` | Build command to run before publishing (watch mode) |
 | `--skip-build` | Watch output dirs directly, skip build command detection |
-| `--debounce <ms>` | Coalesce delay in milliseconds (default: `500`) |
-| `--cooldown <ms>` | Minimum time between builds in milliseconds (default: `500`) |
+| `--debounce <ms>` | Coalesce delay in milliseconds (default: `500`). A whole number, 0 or more; anything else exits 1. |
+| `--cooldown <ms>` | Minimum time between builds in milliseconds (default: `500`). A whole number, 0 or more; anything else exits 1. |
 | `--no-scripts` | Skip `prepack`/`postpack` lifecycle hooks |
 | `-f, --force` | Force copy all files, bypassing hash comparison |
 | `--notify` | Ring terminal bell on push completion (watch mode) |
@@ -199,7 +199,7 @@ With `--all`, `--json` prints one aggregate document instead of a summary per pa
 
 With `--watch`, each push prints its summary as one compact line, so stdout is NDJSON for as long as the watcher runs. `--all --watch` prints no aggregate document. Each package's push is its own line, so every line is a push summary with `event: "push"`.
 
-With `--watch`, Knarr resolves the build command, runs it once before the initial publish + push, then enters continuous watch mode. If that initial build fails, Knarr skips the initial push so stale output is not published, but the watcher still starts. A failed initial push, from a failing `prepack` or a consumer Knarr can't write to, is reported and the watcher starts too, so the next save retries it. File changes are detected immediately, then coalesced — rapid saves within the debounce window collapse into a single push. If new changes arrive while a push is in progress, Knarr automatically re-pushes after it finishes so the final state is always pushed.
+With `--watch`, Knarr resolves the build command, runs it once before the initial publish + push, then enters continuous watch mode. If that initial build fails, Knarr skips the initial push so stale output is not published, but the watcher still starts. A failed initial push, from a failing `prepack` or a consumer Knarr can't write to, is reported and the watcher starts too, so the next save retries it. A private package is the exception: `push` and `dev` can never publish it, so `push --watch` and `dev` exit 1 instead of watching. File changes are detected immediately, then coalesced — rapid saves within the debounce window collapse into a single push. If new changes arrive while a push is in progress, Knarr automatically re-pushes after it finishes so the final state is always pushed.
 
 **Build command auto-detection:** When no `--build` command is specified and `--skip-build` is not set, Knarr auto-detects the build command from `package.json` scripts (checks `build`, `compile`, `bundle`, `tsc` in order). If no build script is found, the watcher monitors paths from the `files` field (typically `dist/`). A `files` entry that is a glob is watched as the directory above its first glob segment, so `"dist/**/*.js"` watches `dist/`, and a root-level glob such as `"*.js"` watches the package directory. With a build command, it watches source directories that exist (`src/`, `lib/`, `source/`, `app/`, `pages/`, `components/`), skipping any that hold build output (listed in `files`, or the top-level directory of `main`, `module`, or `types`), and falls back to `src/` if none are left. Set `package.json#knarr.watchPatterns` to choose the paths yourself. Build failures get logged but don't kill the watcher.
 
@@ -252,8 +252,8 @@ Flags:
 | `--all` | Watch all workspace packages in dependency order |
 | `--build <cmd>` | Override build command (default: auto-detect from package.json) |
 | `--skip-build` | Watch output dirs directly, skip build command detection |
-| `--debounce <ms>` | Coalesce delay in milliseconds (default: `500`) |
-| `--cooldown <ms>` | Minimum time between builds in milliseconds (default: `500`) |
+| `--debounce <ms>` | Coalesce delay in milliseconds (default: `500`). A whole number, 0 or more; anything else exits 1. |
+| `--cooldown <ms>` | Minimum time between builds in milliseconds (default: `500`). A whole number, 0 or more; anything else exits 1. |
 | `--no-scripts` | Skip `prepack`/`postpack` lifecycle hooks |
 | `-f, --force` | Force copy all files, bypassing hash comparison |
 | `--notify` | Ring terminal bell on push completion |

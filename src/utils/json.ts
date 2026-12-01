@@ -32,7 +32,12 @@ export function parseJson(text: string): unknown {
 
 /** Parse JSON that must be an object (package.json, state files). Throws otherwise. */
 export function parseJsonObject(text: string, label = "JSON"): JsonObject {
-  const value = parseJson(text);
+  let value: unknown;
+  try {
+    value = parseJson(text);
+  } catch (err) {
+    throw new Error(`${label} is not valid JSON: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
+  }
   if (!isJsonObject(value)) {
     throw new Error(`${label} must contain a JSON object`);
   }

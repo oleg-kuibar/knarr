@@ -23,6 +23,7 @@ import { availableParallelism } from "node:os";
 import { isDryRun } from "./logger.js";
 import { verbose } from "./logger.js";
 import { recordMutation } from "./dry-run.js";
+import { UserError } from "./user-error.js";
 
 /** Concurrency limit for parallel file I/O, auto-tuned to available CPUs */
 const ioLimit = pLimit(Math.max(availableParallelism(), 8));
@@ -429,7 +430,16 @@ export async function ensureDir(dir: string): Promise<void> {
     recordMutation({ type: "mkdir", path: dir });
     return;
   }
-  await mkdir(dir, { recursive: true });
+  try {
+    await mkdir(dir, { recursive: true });
+  } catch (err) {
+    if (isNodeError(err) && (err.code === "EEXIST" || err.code === "ENOTDIR")) {
+      throw new UserError(`Cannot create the directory ${dir}: a file already exists at that path.`, [
+        `Delete or rename that file (${dir}), then run the command again.`,
+      ]);
+    }
+    throw err;
+  }
 }
 
 /** Ensure a directory exists with private permissions (0o700). */
