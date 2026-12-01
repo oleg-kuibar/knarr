@@ -48,6 +48,7 @@ const PACKAGES_DIR = join(EXAMPLES_ROOT, "packages");
 const API_CLIENT_DIR = join(PACKAGES_DIR, "api-client");
 const UI_KIT_DIR = join(PACKAGES_DIR, "ui-kit");
 const STANDALONE_DIR = join(EXAMPLES_ROOT, "standalone");
+const VITE_BUILD = "node node_modules/vite/bin/vite.js build";
 
 let KNARRHome: string;
 
@@ -388,7 +389,7 @@ describe("standalone E2E: pnpm-app (vite build)", { timeout: 120_000 }, () => {
     ).toBe(false);
 
     // Build should fail without @example packages
-    const failBuild = tryRun("npx vite build", appDir);
+    const failBuild = tryRun(VITE_BUILD, appDir);
     expect(failBuild.exitCode, "vite build should fail without KNARR packages").not.toBe(0);
 
     // Save original vite.config.ts before knarr add modifies it
@@ -412,7 +413,7 @@ describe("standalone E2E: pnpm-app (vite build)", { timeout: 120_000 }, () => {
     expect(await exists(uiIndex), "ui-kit injected").toBe(true);
 
     // ── vite build should succeed ──
-    const buildOutput = run("npx vite build", appDir);
+    const buildOutput = run(VITE_BUILD, appDir);
     expect(buildOutput).toContain("built in");
 
     // Verify build output exists
@@ -435,13 +436,13 @@ describe("standalone E2E: pnpm-app (vite build)", { timeout: 120_000 }, () => {
     // Clean vite build output first
     await cleanDir(join(appDir, "dist"));
 
-    const failAfterWipe = tryRun("npx vite build", appDir);
+    const failAfterWipe = tryRun(VITE_BUILD, appDir);
     expect(failAfterWipe.exitCode, "vite build should fail after wipe").not.toBe(0);
 
     KNARR("restore", appDir);
     expect(await exists(apiIndex), "api-client restored").toBe(true);
 
-    const buildAfterRestore = run("npx vite build", appDir);
+    const buildAfterRestore = run(VITE_BUILD, appDir);
     expect(buildAfterRestore).toContain("built in");
   });
 });
