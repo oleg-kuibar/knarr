@@ -310,6 +310,8 @@ describe("KnarrWebpackPlugin watch mode", () => {
     await linkPackages("@scope/lib");
     const fake = applyPlugin(new KnarrWebpackPlugin({ root }));
     await fake.watchRun();
+    await vi.advanceTimersByTimeAsync(1000 + 200);
+    expect(fake.invalidate).not.toHaveBeenCalled();
 
     await linkPackages("@scope/lib", "other-linked");
     await vi.advanceTimersByTimeAsync(1000 + 200);
