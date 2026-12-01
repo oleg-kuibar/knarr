@@ -8,6 +8,7 @@ import {
   readConsumerStateSafe,
   corruptRegistryHint,
   readConsumersRegistrySafe,
+  recordConfigEdit,
   updateConsumerState,
 } from "../core/tracker.js";
 import { getStoreEntry, listStoreEntries } from "../core/store.js";
@@ -400,6 +401,7 @@ export async function runDoctorDiagnostics(
       if (shouldFix && check.fixable) {
         const result = await addToTranspilePackages(bundler.configFile, name);
         if (result.modified) {
+          await recordConfigEdit(consumerPath, name, "transpilePackages");
           check.fixed = !dryRun;
           check.fixes.push(`${repairPrefix}add ${name} to transpilePackages in ${basename(bundler.configFile)}`);
         } else if (result.error) {

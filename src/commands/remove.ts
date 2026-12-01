@@ -11,6 +11,7 @@ import { suppressHumanOutput, output } from "../utils/output.js";
 import { errorWithSuggestion } from "../utils/errors.js";
 import { isDryRun, verbose } from "../utils/logger.js";
 import { printDryRunReport } from "../utils/dry-run.js";
+import type { ConfigEdit } from "../types.js";
 
 export interface RemoveOutput {
   removed: string[];
@@ -140,6 +141,7 @@ export async function removeSinglePackage(
     packageManager: "npm" | "pnpm" | "yarn" | "bun";
     version?: string;
     marked?: boolean;
+    configEdits?: ConfigEdit[];
   }
 ): Promise<void> {
   verbose(`[remove] Removing ${packageName}`);
@@ -176,23 +178,29 @@ export async function removeSinglePackage(
     await removeInjected(consumerPath, packageName, link.packageManager, link.version);
   }
 
-  // Auto-update bundler configs
   const bundler = await detectBundler(consumerPath);
-  if (bundler.type === "next" && bundler.configFile) {
+  if (link.configEdits?.includes("transpilePackages") && bundler.type === "next" && bundler.configFile) {
     const result = await removeFromTranspilePackages(bundler.configFile, packageName);
     if (result.modified) {
       verbose(`[remove] Removed ${packageName} from ${basename(bundler.configFile)}`);
     }
   }
 
-  // Remove @source for Tailwind v4
-  const { findTailwindCss, removeTailwindSource } = await import("../utils/tailwind-source.js");
-  const tailwindCss = await findTailwindCss(consumerPath);
-  if (tailwindCss) {
-    const twResult = await removeTailwindSource(tailwindCss, packageName);
-    if (twResult.modified) {
-      verbose(`[remove] Removed @source for ${packageName} from ${basename(tailwindCss)}`);
+  if (link.configEdits?.includes("tailwindSource")) {
+    const { findTailwindCss, removeTailwindSource } = await import("../utils/tailwind-source.js");
+    const tailwindCss = await findTailwindCss(consumerPath);
+    if (tailwindCss) {
+      const twResult = await removeTailwindSource(tailwindCss, packageName);
+      if (twResult.modified) {
+        verbose(`[remove] Removed @source for ${packageName} from ${basename(tailwindCss)}`);
+      }
     }
+  }
+
+  if (link.configEdits === undefined) {
+    consola.info(
+      `This link predates Knarr recording its config edits, so any transpilePackages or @source entry for ${packageName} was left in place. Remove it by hand if Knarr added it.`
+    );
   }
 
   // Update state (removeLink deletes entry before we check remaining links)
@@ -208,6 +216,10 @@ export async function removeSinglePackage(
       const result = await removeFromViteConfig(bundler.configFile);
       if (result.modified) {
         verbose(`[remove] Removed Knarr plugin from ${basename(bundler.configFile)}`);
+      } else if (result.error) {
+        consola.info(
+          `Could not edit ${basename(bundler.configFile)} (${result.error}). Remove the knarr/vite import and knarr() by hand.`
+        );
       }
     }
   }

@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- The Vite, Next.js and Tailwind config rewriters now read your config with one shared scanner that knows comments, strings, template literals and regex literals, so they edit the config you wrote and leave everything else alone. Where they cannot be sure, they change nothing and print the edit for you to make by hand (#86).
+  - Vite: `knarr()` goes into the top-level `plugins` array of the exported config object, not into the first `plugins` key in the file, which could be `css.postcss.plugins`. An apostrophe in a line comment, such as `// don't drop this`, used to move the `import` into the middle of the config object and leave a file that no longer parses. A regex literal holding a quote, such as `/'/g`, used to hide the real `plugins` array and add a second one. A `plugins` key that is not an array literal is now left alone with a message instead of getting a duplicate key.
+  - Next.js: entries you wrote in `transpilePackages` survive. Spreads and identifiers, as in `[...shared.transpile, UI, 'local-ui']`, were dropped on both add and remove. A commented-out `// transpilePackages: [...]` was edited while the real config got nothing. The stock `next.config.ts` with `const nextConfig: NextConfig = {}` is now recognized, and a `transpilePackages` that is not an array literal is left alone.
+  - Tailwind: `@source` goes after the last top-level `@import`, `@source` or `@plugin`, never inside an `@theme { }` block. A package whose name prefixes one already registered, such as `@acme/ui` next to `@acme/ui-kit`, is no longer treated as already present, and a commented-out `@source` no longer counts as one.
+- `knarr remove` takes back only the `transpilePackages` and `@source` entries that `knarr add` wrote. It used to delete any entry for the package, including one you had written yourself before linking it. Each link records what it added in `.knarr/state.json` under `configEdits`. A link made by 1.0.0-canary.3 or earlier has no such record, so `remove` leaves both entries in place and says so (#86).
+
 ## 1.0.0-canary.3
 
 Fourth 1.0 release candidate, published under the `canary` dist-tag. Knarr now publishes exactly the files `npm pack` would, `knarr remove` restores the package your package manager last installed, injecting keeps a package's nested `node_modules/`, linking never replaces another package's bin command, history holds only real builds, and the Webpack plugin works on webpack 5.105.

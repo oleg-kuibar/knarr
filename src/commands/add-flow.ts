@@ -25,7 +25,7 @@ import {
   validatePackageName as validatePackageNameStrict,
   validatePackageVersion,
 } from "../utils/validators.js";
-import type { LinkEntry } from "../types.js";
+import type { ConfigEdit, LinkEntry } from "../types.js";
 import { parseJson } from "../utils/json.js";
 
 type InjectCounts = Pick<AddPackageResult, "copied" | "skipped" | "binLinks">;
@@ -160,7 +160,12 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
   }
 
   await warnVersionMismatch(consumerPath, packageName, entry.version);
-  await configureBundler(consumerPath, packageName, resolvedPackageManager);
+  const configEdits = [
+    ...new Set([
+      ...(existingLink?.configEdits ?? []),
+      ...(await configureBundler(consumerPath, packageName, resolvedPackageManager)),
+    ]),
+  ];
   await handleMissingDeps(
     entry,
     consumerPath,
@@ -186,6 +191,7 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
     packageManager: pm,
     buildId: entry.meta.buildId ?? "",
     marked: true,
+    configEdits,
   };
   await addLink(consumerPath, packageName, linkEntry);
   await registerConsumer(packageName, consumerPath).catch(warnOnCorruptRegistry);
@@ -409,7 +415,8 @@ async function configureBundler(
   consumerPath: string,
   packageName: string,
   packageManager: ResolvedPackageManager,
-): Promise<void> {
+): Promise<ConfigEdit[]> {
+  const edits: ConfigEdit[] = [];
   const bundler = await detectBundler(consumerPath);
   if (bundler.type === "next" && bundler.configFile) {
     const configResult = await addToTranspilePackages(
@@ -417,6 +424,7 @@ async function configureBundler(
       packageName
     );
     if (configResult.modified) {
+      edits.push("transpilePackages");
       consola.success(
         `Added ${packageName} to transpilePackages in ${basename(bundler.configFile)}`
       );
@@ -457,11 +465,14 @@ async function configureBundler(
   if (tailwindCss) {
     const twResult = await addTailwindSource(tailwindCss, packageName, consumerPath);
     if (twResult.modified) {
+      edits.push("tailwindSource");
       consola.success(`Added @source for ${packageName} to ${basename(tailwindCss)}`);
     } else if (twResult.error) {
       consola.info(`Add to your CSS manually: @source "../node_modules/${packageName}";`);
     }
   }
+
+  return edits;
 }
 
 function runShellCommand(cmd: string, cwd: string): Promise<boolean> {

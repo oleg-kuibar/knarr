@@ -227,7 +227,7 @@ describe("vite config rewriting edge cases", () => {
   });
 
   it("leaves the config untouched when the plugins array cannot be found on remove", async () => {
-    const content = 'import knarr from "knarr/vite";\nconst config = { plugins: [knarr()] };\nexport default createConfig(config);\n';
+    const content = 'import knarr from "knarr/vite";\nexport default createConfig({ plugins: [knarr()] });\n';
     expect(await remove(content)).toEqual({
       result: { modified: false, error: "could not find the plugins array" },
       out: content,
