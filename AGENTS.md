@@ -151,7 +151,7 @@ These are enforced in CI (zizmor, dependency review, audit, verify-pack). Don't 
 - Injection identity: a target reached through the consumer's own `node_modules/<pkg>` link is checked by name only, because version bumps mid-development are normal. Virtual-store scan candidates must match name and version.
 - Lifecycle order: `preknarr` → `prepack` → publish → `postpack` → `postknarr`. Timeout 30s (`KNARR_HOOK_TIMEOUT`).
 - `workspace:` and `catalog:` versions are rewritten in the store copy only; the source is untouched.
-- The Vite plugin watches `.knarr/state.json`: new package → server restart, update → full reload (not HMR). The Webpack plugin mirrors this.
+- The Vite plugin watches `.knarr/state.json`: new package → server restart, update → full reload (not HMR). The Webpack plugin watches the same file and calls `compiler.watching.invalidate()` instead of restarting. With rspack, a package linked after startup is not rebuilt.
 - `src/vite-plugin.ts` configures Vite's own bundled watcher; its `usePolling` options are Vite's, not chokidar 6's.
 - Watch defaults: 500ms debounce, 500ms cooldown. `dev --all` cascades rebuilds by default (`--no-cascade`), with an idle/building/queued state machine to prevent loops.
 - Config rewriters use a balanced-bracket scanner plus `isComplexConfig()`. When unsure, they print manual instructions rather than rewrite.
