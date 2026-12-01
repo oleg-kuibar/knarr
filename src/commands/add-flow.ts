@@ -3,6 +3,7 @@ import { devLoopHint } from "../utils/hints.js";
 import { basename, join, resolve } from "node:path";
 import { readFile } from "node:fs/promises";
 import { consola } from "../utils/console.js";
+import { installKnarrDevDependency } from "../utils/knarr-install.js";
 import { findStoreEntry, getStoreEntry } from "../core/store.js";
 import { publish, type PublishResult } from "../core/publisher.js";
 import { inject, backupExisting, checkMissingDeps, isDeclaredConsumerDependency, refreshBackupFromInstall } from "../core/injector.js";
@@ -427,21 +428,7 @@ async function configureBundler(
     const viteResult = await addKnarrVitePlugin(bundler.configFile);
     if (viteResult.modified) {
       consola.success(`Added knarr plugin to ${basename(bundler.configFile)}`);
-      const installCmd = packageManager.installCommand(["knarr"], {
-        dev: true,
-      });
-      const installDisplay = packageManager.formatCommand(installCmd);
-      consola.info(
-        isDryRun()
-          ? "[dry-run] Would install knarr as devDependency"
-          : "Installing knarr as devDependency..."
-      );
-      const ok = await packageManager.run(installCmd);
-      if (ok && !isDryRun()) {
-        consola.success("Installed knarr");
-      } else if (!ok) {
-        consola.warn(`Install failed. Run manually: ${installDisplay}`);
-      }
+      await installKnarrDevDependency(packageManager);
     } else if (viteResult.error) {
       consola.info(
         `Add manually:\n  import knarr from "knarr/vite"\n  plugins: [knarr()]`

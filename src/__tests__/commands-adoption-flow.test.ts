@@ -447,7 +447,7 @@ describe("add: bundler and Tailwind config", () => {
     const run = await add([], { packageArg: "test-lib" });
 
     expect(run.stdout).toContain("Added knarr plugin to vite.config.ts");
-    expect(run.stdout).toContain("Installed knarr");
+    expect(run.stdout).toContain("Installed knarr@0.0.0-dev");
     expect(await readFile(config, "utf-8")).toContain("knarr()");
   });
 
@@ -457,7 +457,7 @@ describe("add: bundler and Tailwind config", () => {
 
     const run = await add([], { packageArg: "test-lib" });
 
-    expect(run.stderr).toContain("Install failed. Run manually: npm install -D knarr");
+    expect(run.stderr).toContain("Install failed. Run manually: npm install -D knarr@0.0.0-dev");
   });
 
   it("prints manual Vite instructions for a dynamic config", async () => {
@@ -565,7 +565,7 @@ describe("init", () => {
     const run = await runCli(initCommand, ["--yes", "--role", "consumer"], { cwd: consumer, flags: [] });
 
     expect(run.stdout).toContain("Detected bundler: Vite (vite.config.ts)");
-    expect(run.stdout).toContain("Installed knarr");
+    expect(run.stdout).toContain("Installed knarr@0.0.0-dev");
     expect(await readFile(config, "utf-8")).toContain("knarr()");
   });
 
@@ -575,7 +575,7 @@ describe("init", () => {
 
     const run = await runCli(initCommand, ["--yes", "--role", "consumer"], { cwd: consumer, flags: [] });
 
-    expect(run.stderr).toContain("Install failed. Run manually: npm install -D knarr");
+    expect(run.stderr).toContain("Install failed. Run manually: npm install -D knarr@0.0.0-dev");
   });
 
   it("previews a Vite consumer under --dry-run without writing", async () => {
@@ -586,7 +586,7 @@ describe("init", () => {
 
     const run = await runCli(initCommand, ["--yes", "--role", "consumer"], { cwd: consumer, flags: ["--dry-run"] });
 
-    expect(run.stdout).toContain("[dry-run] Would install knarr as devDependency");
+    expect(run.stdout).toContain("[dry-run] Would install knarr@0.0.0-dev as devDependency");
     expect(await readFile(config, "utf-8")).toBe(content);
     expect(await readFile(join(consumer, "package.json"), "utf-8")).toBe(pkgBefore);
     expect(await exists(join(consumer, ".knarr"))).toBe(false);
