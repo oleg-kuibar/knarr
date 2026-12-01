@@ -341,13 +341,13 @@ Flags:
 | `--store` | List all packages in `~/.knarr/store/` instead of project links |
 | `--history` | Show build history for linked packages |
 
-Project mode shows name, version, and source path. Store mode adds publish time. History mode shows available rollback targets.
+Project mode shows name, version, and source path. Store mode adds publish time. History mode shows available rollback targets, newest first, each with when it was replaced.
 
 JSON output:
 
 - `knarr list`: `{ packages: [{ name, version, buildId, stale, sourcePath }] }`
 - `knarr list --store`: `{ entries: [{ name, version, buildId, publishedAt, sourcePath, consumers, size }], totalSize }`
-- `knarr list --history`: `{ history: { "<package>": [{ buildId, publishedAt, contentHash }] } }`, with `history: {}` when nothing is linked
+- `knarr list --history`: `{ history: { "<package>": [{ buildId, publishedAt, replacedAt, contentHash }] } }`, with `history: {}` when nothing is linked. `replacedAt` is when the build stopped being the live one, and entries are ordered by it, newest first
 
 ---
 
@@ -419,7 +419,7 @@ Performs three cleanup passes:
 
 1. **Stale consumers** — removes entries in `~/.knarr/consumers.json` that point to directories that no longer exist on disk.
 2. **Unreferenced store entries** — removes packages from `~/.knarr/store/` that are not linked by any active consumer.
-3. **Orphaned temp directories** — removes the `<entry>.tmp-<pid>-<ms>` and `<entry>.old-<ms>` directories an interrupted publish leaves in `~/.knarr/store/`. The age comes from the timestamp in the name, and directories younger than 5 minutes are kept because their publish may still be running.
+3. **Orphaned temp directories** — removes the `<entry>.tmp-<pid>-<ms>` and `<entry>.old-<ms>` directories an interrupted publish leaves in `~/.knarr/store/`, and the `<build-id>.tmp-<pid>-<ms>` directories it leaves in an entry's `history/`. The age comes from the timestamp in the name, and directories younger than 5 minutes are kept because their publish may still be running.
 
 Safe to run at any time. Does not affect packages that are actively linked. Reports reclaimed disk space after cleanup. If `~/.knarr/consumers.json` is corrupt, `clean` exits with an error and deletes nothing.
 
