@@ -75,12 +75,13 @@ A few things to note about the store:
 ```mermaid
 flowchart TD
     A[Read package.json] --> B{Has 'files' field?}
-    B -- Yes --> C[Collect listed files]
-    B -- No --> D[Collect all files minus defaults]
-    C --> E[Apply .npmignore exclusions]
+    B -- Yes --> C[Collect matching files, minus negated entries]
+    B -- No --> D[Collect all files]
+    C --> E[Apply .npmignore at every depth]
     D --> E
-    E --> F[Always include package.json, README, LICENSE]
-    F --> G[Compute content hash]
+    E --> F[Always include package.json, readme, license, main, bin]
+    F --> N[Never include .npmrc, lockfiles, root node_modules]
+    N --> G[Compute content hash]
     G --> H{Hash matches store?}
     H -- Yes --> I["Skip (already up to date)"]
     H -- No --> J[Copy files to store]
@@ -96,11 +97,13 @@ flowchart TD
     style L fill:#e65100,stroke:#ffb74d,color:#fff3e0
 ```
 
-File resolution follows `npm pack` rules:
-- If `package.json` has a `files` array, only those files/globs are included
-- Otherwise, all files minus `.git/`, `node_modules/`, etc.
-- `.npmignore` exclusions always apply
-- `package.json`, `README*`, `LICENSE*`, `CHANGELOG*` are always included
+File resolution is `npm pack`'s: npm's own `npm-packlist` produces the list, so the store holds what a registry install would.
+- If `package.json` has a `files` array, only matching files are included, and a negated entry such as `"!dist/*.map"` removes files from that set
+- Otherwise, all files minus npm's exclusions
+- `.npmignore` exclusions always apply, at every depth and inside a `files` directory, with `.gitignore` as the fallback when there is no `.npmignore`
+- `package.json`, the root `readme`/`license`/`licence`/`copying` variants and the `main`, `browser` and `bin` targets are always included
+- `.npmrc`, `node_modules` and lockfiles at the root, `.git`, `npm-debug.log`, `*.orig` and `.DS_Store` are never included, whatever `files` says
+- Symlinks and Windows junctions are not followed, so a `files` entry cannot pull a file in from outside the package
 
 If a dependency uses `workspace:*` (or `workspace:^`, `workspace:~`), Knarr rewrites it to the actual workspace package version in the store copy. If the dependency cannot be found in the workspace, Knarr leaves the specifier unchanged and warns instead of guessing a version. The `catalog:` protocol (pnpm's shared version definitions in `pnpm-workspace.yaml`) is also resolved — both `catalog:` (default catalog) and `catalog:<name>` (named catalog) specifiers get replaced with the actual version string. Your source `package.json` is never touched.
 
