@@ -13,6 +13,7 @@ import {
 import addCommand from "../commands/add.js";
 import initCommand from "../commands/init.js";
 import migrateCommand, { runMigrate } from "../commands/migrate.js";
+import removeCommand from "../commands/remove.js";
 import {
   makeTempDir,
   runCli,
@@ -679,6 +680,25 @@ describe("migrate", () => {
     expect(await exists(join(consumer, ".knarr", "backups", "test-lib"))).toBe(false);
     const state = await readJson(join(consumer, ".knarr", "state.json"));
     expect(state.links["test-lib"].backupExists).toBe(false);
+  });
+
+  it("keeps the backup of a registry install that package.json still declares", async () => {
+    await writeYalc(["test-lib"]);
+    const pkg = await readJson(join(consumer, "package.json"));
+    pkg.dependencies["test-lib"] = "^1.0.0";
+    await writeFile(join(consumer, "package.json"), JSON.stringify(pkg, null, 2));
+    const installed = join(consumer, "node_modules", "test-lib");
+    await mkdir(join(installed, "dist"), { recursive: true });
+    await writeFile(join(installed, "package.json"), JSON.stringify({ name: "test-lib", version: "1.0.0" }));
+    await writeFile(join(installed, "dist", "index.js"), "REGISTRY");
+
+    const run = await migrate([], { yes: true, from: lib });
+
+    expect(run.stdout + run.stderr).not.toContain("isn't in package.json");
+    expect(await linkedContent()).toContain("one");
+    const removed = await runCli(removeCommand, ["test-lib"], { cwd: consumer, flags: [] });
+    expect(removed.exitCode).toBeUndefined();
+    expect(await linkedContent()).toBe("REGISTRY");
   });
 
   it("refuses a pre-flight error before touching yalc, and links it with --no-check", async () => {
