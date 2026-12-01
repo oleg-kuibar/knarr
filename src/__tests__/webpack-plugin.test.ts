@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { Configuration, Stats } from "webpack";
 import KnarrWebpackPluginDefault, { KnarrWebpackPlugin } from "../webpack-plugin.js";
+import { writeConsumerState } from "./helpers/consumer-state.js";
 
 type ManagedPath = string | RegExp;
 type Compiler = Parameters<KnarrWebpackPlugin["apply"]>[0];
@@ -16,9 +17,15 @@ function createFakeCompiler(options: { context?: string; snapshot?: { managedPat
     watchClose: [] as (() => void)[],
   };
   const invalidate = vi.fn();
+  const warnings: string[] = [];
   const compiler: Compiler = {
     options,
     watching: { invalidate },
+    getInfrastructureLogger: () => ({
+      warn: (message: string) => {
+        warnings.push(message);
+      },
+    }),
     hooks: {
       afterEnvironment: { tap: (_name: string, fn: () => void) => taps.afterEnvironment.push(fn) },
       watchRun: { tapPromise: (_name: string, fn: (compiler: Compiler) => Promise<void>) => taps.watchRun.push(fn) },
@@ -32,6 +39,7 @@ function createFakeCompiler(options: { context?: string; snapshot?: { managedPat
   return {
     compiler,
     invalidate,
+    warnings,
     environment: () => taps.afterEnvironment.forEach((fn) => fn()),
     watchRun: () => Promise.all(taps.watchRun.map((fn) => fn(compiler))),
     compile: async () => {
@@ -47,7 +55,7 @@ let root: string;
 const stateFile = () => join(root, ".knarr", "state.json");
 
 async function linkPackages(...names: string[]): Promise<void> {
-  await writeFile(stateFile(), JSON.stringify({ links: Object.fromEntries(names.map((n) => [n, {}])) }));
+  await writeConsumerState(root, names);
 }
 
 function isManaged(paths: ManagedPath[] | undefined, path: string): boolean {
@@ -132,11 +140,78 @@ describe("KnarrWebpackPlugin snapshot", () => {
     expect(isManaged(fake.compiler.options.snapshot?.managedPaths, "/x/node_modules/@scope/lib/a.js")).toBe(false);
   });
 
-  it("leaves the snapshot alone when nothing is linked", async () => {
-    await writeFile(stateFile(), "{ broken");
+  it("excludes a package linked after the compiler started", async () => {
     const fake = applyPlugin(new KnarrWebpackPlugin({ root }));
     fake.environment();
-    expect(fake.compiler.options.snapshot).toBeUndefined();
+    await fake.watchRun();
+
+    const managed = fake.compiler.options.snapshot?.managedPaths;
+    expect(isManaged(managed, "/app/node_modules/new-pkg/index.js")).toBe(true);
+
+    await mkdir(join(root, "node_modules", "new-pkg"), { recursive: true });
+    await linkPackages("@scope/lib", "other-linked", "new-pkg");
+    await vi.waitFor(() => expect(fake.invalidate).toHaveBeenCalled(), { timeout: 10_000, interval: 50 });
+
+    expect(isManaged(managed, "/app/node_modules/new-pkg/index.js")).toBe(false);
+    expect(isManaged(managed, "C:\\app\\node_modules\\new-pkg\\index.js")).toBe(false);
+    expect(isManaged(managed, "/app/node_modules/react/index.js")).toBe(true);
+  });
+
+  it("installs the matcher before anything is linked", async () => {
+    await rm(stateFile());
+    const fake = applyPlugin(new KnarrWebpackPlugin({ root }));
+    fake.environment();
+
+    const managed = fake.compiler.options.snapshot?.managedPaths ?? [];
+    expect(managed.filter((p) => p instanceof RegExp)).toHaveLength(1);
+    expect(isManaged(managed, "/app/node_modules/react/index.js")).toBe(true);
+  });
+
+  it("keeps a source rspack can compile for the packages linked at startup", () => {
+    const fake = applyPlugin(new KnarrWebpackPlugin({ root }));
+    fake.environment();
+
+    const matcher = (fake.compiler.options.snapshot?.managedPaths ?? []).find(
+      (p): p is RegExp => p instanceof RegExp,
+    );
+    const nativeCopy = new RegExp(matcher?.source ?? "");
+    expect(nativeCopy.test("/app/node_modules/other-linked/index.js")).toBe(false);
+    expect(nativeCopy.test("/app/node_modules/react/index.js")).toBe(true);
+  });
+
+  it("warns once while state.json stays untrusted, and keeps the last good links", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    Object.defineProperty(process.versions, "webcontainer", { value: "1", configurable: true });
+    const fake = applyPlugin(new KnarrWebpackPlugin({ root }));
+    fake.environment();
+    await fake.watchRun();
+    expect(fake.warnings).toEqual([]);
+
+    await writeFile(stateFile(), "{ broken");
+    await vi.advanceTimersByTimeAsync(1000 + 200);
+    await writeFile(stateFile(), "{ broken again");
+    await vi.advanceTimersByTimeAsync(1000 + 200);
+
+    expect(fake.warnings).toHaveLength(1);
+    expect(fake.warnings[0]).toContain(stateFile());
+    expect(fake.warnings[0]).toContain("knarr doctor");
+    expect([...(await fake.compile())]).toEqual([
+      join(root, "node_modules", "@scope/lib"),
+      join(root, "node_modules", "other-linked"),
+    ]);
+  });
+
+  it("warns when state.json comes from a newer knarr, and stays quiet when it is missing", async () => {
+    await writeFile(stateFile(), JSON.stringify({ version: "2", links: {} }));
+    const fromNewerKnarr = applyPlugin(new KnarrWebpackPlugin({ root }));
+    fromNewerKnarr.environment();
+    expect(fromNewerKnarr.warnings).toHaveLength(1);
+    expect(fromNewerKnarr.warnings[0]).toContain("knarr doctor");
+
+    await rm(stateFile());
+    const nothingLinked = applyPlugin(new KnarrWebpackPlugin({ root }));
+    nothingLinked.environment();
+    expect(nothingLinked.warnings).toEqual([]);
   });
 
   it("adds linked package directories as context dependencies", async () => {

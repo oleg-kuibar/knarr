@@ -1,6 +1,6 @@
 import { join, normalize } from "node:path";
 import { readFileSync } from "node:fs";
-import { objectField, parseJsonObject } from "./utils/json.js";
+import { createLinkedPackagesReader } from "./utils/plugin-state.js";
 
 // Loose interfaces to avoid importing webpack or rspack
 interface Compiler {
@@ -10,6 +10,7 @@ interface Compiler {
     };
     context?: string;
   };
+  getInfrastructureLogger(name: string): { warn(message: string): void };
   hooks: {
     afterEnvironment: { tap(name: string, fn: () => void): void };
     watchRun: { tapPromise(name: string, fn: (compiler: Compiler) => Promise<void>): void };
@@ -25,14 +26,34 @@ interface Compilation {
   contextDependencies: { add(item: string): unknown };
 }
 
-/** Synchronously read linked package names from state.json */
-function readLinkedPackagesSync(stateFile: string): string[] {
-  try {
-    const content = readFileSync(stateFile, "utf-8");
-    const links = objectField(parseJsonObject(content, stateFile), "links");
-    return links ? Object.keys(links) : [];
-  } catch {
-    return [];
+function managedNodeModulesPattern(linkedPackages: ReadonlySet<string>): string {
+  const escaped = [...linkedPackages]
+    .sort((a, b) => b.length - a.length)
+    .map((p) => p.replace(/[\\.*+?^${}()|[\]]/g, "\\$&").replace(/\//g, "[\\\\/]"))
+    .join("|");
+
+  return String.raw`^(?<managedDirectory>.+?[\\/]node_modules[\\/])(?!(?:${escaped})(?:[\\/]|$))`;
+}
+
+class LinkedAwareManagedPaths extends RegExp {
+  readonly #linkedPackages: ReadonlySet<string>;
+  #matcher: RegExp;
+  #linkedCount: number;
+
+  constructor(linkedPackages: ReadonlySet<string>) {
+    const pattern = managedNodeModulesPattern(linkedPackages);
+    super(pattern);
+    this.#linkedPackages = linkedPackages;
+    this.#linkedCount = linkedPackages.size;
+    this.#matcher = new RegExp(pattern);
+  }
+
+  override exec(path: string): RegExpExecArray | null {
+    if (this.#linkedCount !== this.#linkedPackages.size) {
+      this.#linkedCount = this.#linkedPackages.size;
+      this.#matcher = new RegExp(managedNodeModulesPattern(this.#linkedPackages));
+    }
+    return this.#matcher.exec(path);
   }
 }
 
@@ -67,6 +88,9 @@ export class KnarrWebpackPlugin {
     let lastStateContent = "";
 
     const watchedPackages = new Set<string>();
+    const readLinkedPackages = createLinkedPackagesReader((message) => {
+      compiler.getInfrastructureLogger("knarr").warn(message);
+    });
 
     const invalidate = () => {
       if (debounceTimer) clearTimeout(debounceTimer);
@@ -80,7 +104,7 @@ export class KnarrWebpackPlugin {
 
     const syncPackages = () => {
       let changed = false;
-      for (const pkg of readLinkedPackagesSync(stateFile)) {
+      for (const pkg of readLinkedPackages(stateFile)) {
         if (!watchedPackages.has(pkg)) {
           watchedPackages.add(pkg);
           changed = true;
@@ -93,26 +117,16 @@ export class KnarrWebpackPlugin {
     // so webpack doesn't cache them as immutable node_modules
     compiler.hooks.afterEnvironment.tap("KnarrWebpackPlugin", () => {
       syncPackages();
-      if (watchedPackages.size === 0) return;
 
       const snapshot = compiler.options.snapshot ??= {};
       const managedPaths = snapshot.managedPaths ??= [];
-
-      const escaped = [...watchedPackages]
-        .sort((a, b) => b.length - a.length)
-        .map((p) => p.replace(/[\\.*+?^${}()|[\]]/g, "\\$&").replace(/\//g, "[\\\\/]"))
-        .join("|");
-
-      const excludeRegex = new RegExp(
-        String.raw`^(?<managedDirectory>.+?[\\/]node_modules[\\/])(?!(?:${escaped})(?:[\\/]|$))`
-      );
 
       // Replace any broad node_modules matcher with our more specific one
       const filtered = managedPaths.filter((p) => {
         if (typeof p === "string") return !p.includes("node_modules");
         return !p.source?.includes("node_modules");
       });
-      filtered.push(excludeRegex);
+      filtered.push(new LinkedAwareManagedPaths(watchedPackages));
       snapshot.managedPaths = filtered;
     });
 

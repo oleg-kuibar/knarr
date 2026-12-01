@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import type { UserConfig } from "vite";
 import picomatch from "picomatch";
 import knarrPlugin from "../vite-plugin.js";
+import { writeConsumerState } from "./helpers/consumer-state.js";
 
 type Ignored = string | RegExp | ((path: string) => boolean);
 
@@ -28,20 +29,47 @@ async function writePackage(dir: string, manifest: object, files: string[] = [])
   }
 }
 
+interface PluginHarness {
+  warnings: string[];
+  config: (config?: UserConfig) => UserConfig | undefined;
+  resolve: () => void;
+  serve: (server: unknown) => void;
+  close: () => void;
+}
+
+function createPlugin(options = {}): PluginHarness {
+  const plugin = knarrPlugin(options);
+  const warnings: string[] = [];
+  return {
+    warnings,
+    config: (config: UserConfig = {}) =>
+      (plugin.config as (config: UserConfig, env: { command: string; mode: string }) => UserConfig | undefined)(
+        { root, ...config },
+        { command: "serve", mode: "development" },
+      ),
+    resolve: () =>
+      (plugin.configResolved as (config: { root: string; logger: { warn: (msg: string) => void } }) => void)({
+        root,
+        logger: {
+          warn: (msg: string) => {
+            warnings.push(msg);
+          },
+        },
+      }),
+    serve: (server: unknown) => (plugin.configureServer as (server: unknown) => void)(server),
+    close: () => (plugin.closeBundle as () => void)(),
+  };
+}
+
 function runConfigHook(config: UserConfig = {}): UserConfig | undefined {
-  const plugin = knarrPlugin();
-  const hook = plugin.config as (config: UserConfig, env: { command: string; mode: string }) => UserConfig | undefined;
-  return hook({ root, ...config }, { command: "serve", mode: "development" });
+  return createPlugin().config(config);
 }
 
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "KNARR-vite-plugin-"));
   vi.spyOn(console, "log").mockImplementation(() => {});
-  await mkdir(join(root, ".knarr"), { recursive: true });
-  await writeFile(
-    join(root, ".knarr", "state.json"),
-    JSON.stringify({ links: { "@scope/lib": {}, "other-linked": {} } })
-  );
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  await writeConsumerState(root, ["@scope/lib", "other-linked"]);
   const nm = join(root, "node_modules");
   await writePackage(join(nm, "@scope/lib"), {
     name: "@scope/lib",
@@ -128,17 +156,18 @@ function createFakeServer(restart: () => Promise<void> = () => Promise.resolve()
 
 type FakeServer = ReturnType<typeof createFakeServer>;
 
-function startDevServer(fake: FakeServer, options = {}): void {
-  const plugin = knarrPlugin(options);
-  (plugin.configResolved as (config: { root: string }) => void)({ root });
-  (plugin.configureServer as (server: unknown) => void)(fake.server);
+function startDevServer(fake: FakeServer, options = {}): PluginHarness {
+  const harness = createPlugin(options);
+  harness.resolve();
+  harness.serve(fake.server);
+  return harness;
 }
 
 const stateFile = () => normalize(join(root, ".knarr", "state.json"));
 const linkedFile = (pkg: string, file = "index.js") => normalize(join(root, "node_modules", pkg, file));
 
 async function linkPackages(...names: string[]): Promise<void> {
-  await writeFile(stateFile(), JSON.stringify({ links: Object.fromEntries(names.map((n) => [n, {}])) }));
+  await writeConsumerState(root, names);
 }
 
 function isIgnored(fake: FakeServer, path: string): boolean {
@@ -158,8 +187,12 @@ describe("knarr vite plugin config hook", () => {
   it("returns no config when nothing is linked or state.json is corrupt", async () => {
     await writeFile(stateFile(), "{ not json");
     expect(runConfigHook()).toBeUndefined();
-    await writeFile(stateFile(), JSON.stringify({ links: {} }));
+    expect(vi.mocked(console.warn).mock.calls.flat().join("\n")).toContain("knarr doctor");
+
+    vi.mocked(console.warn).mockClear();
+    await writeConsumerState(root, []);
     expect(runConfigHook()).toBeUndefined();
+    expect(console.warn).not.toHaveBeenCalled();
   });
 
   it("keeps user excludes and appends linked packages once", () => {
@@ -197,6 +230,54 @@ describe("knarr vite plugin config hook", () => {
     } finally {
       Reflect.deleteProperty(process.versions, "webcontainer");
     }
+  });
+});
+
+describe("knarr vite plugin untrusted state.json", () => {
+  it("keeps watching the packages from the last good read, and warns once", async () => {
+    const harness = createPlugin();
+    expect(harness.config()?.optimizeDeps?.exclude).toEqual(["@scope/lib", "other-linked"]);
+
+    await writeFile(stateFile(), "{ broken");
+    harness.resolve();
+    const fake = createFakeServer();
+    harness.serve(fake.server);
+
+    expect(fake.added).toEqual([
+      stateFile(),
+      join(root, "node_modules", "@scope/lib"),
+      join(root, "node_modules", "other-linked"),
+    ]);
+    expect(harness.warnings).toHaveLength(1);
+    expect(harness.warnings[0]).toContain(stateFile());
+    expect(harness.warnings[0]).toContain("knarr doctor");
+  });
+
+  it("warns about state written by a newer knarr, and stays quiet when the file is missing", async () => {
+    await writeFile(stateFile(), JSON.stringify({ version: "2", links: {} }));
+    const newerKnarr = createPlugin();
+    newerKnarr.resolve();
+    newerKnarr.serve(createFakeServer().server);
+    expect(newerKnarr.warnings).toHaveLength(1);
+    expect(newerKnarr.warnings[0]).toContain("knarr doctor");
+
+    await rm(stateFile());
+    const missing = createPlugin();
+    missing.resolve();
+    missing.serve(createFakeServer().server);
+    expect(missing.warnings).toEqual([]);
+  });
+
+  it("warns when state.json exists but cannot be read", async () => {
+    await rm(stateFile());
+    await mkdir(stateFile(), { recursive: true });
+    const harness = createPlugin();
+    harness.resolve();
+    harness.serve(createFakeServer().server);
+
+    expect(harness.warnings).toHaveLength(1);
+    expect(harness.warnings[0]).toContain("Cannot read");
+    expect(harness.warnings[0]).toContain("knarr doctor");
   });
 });
 
@@ -330,14 +411,15 @@ describe("knarr vite plugin dev server", () => {
     expect(fake.added).toContain(join(root, "node_modules", "second-new"));
   });
 
-  it("cancels pending reloads and restarts when the HTTP server closes", async () => {
+  it("cancels pending reloads and restarts when the server closes in middleware mode", async () => {
     const fake = createFakeServer();
-    startDevServer(fake);
+    Reflect.deleteProperty(fake.server, "httpServer");
+    const harness = startDevServer(fake);
     fake.watcher.emit("change", linkedFile("@scope/lib"));
     await linkPackages("new-pkg");
     fake.watcher.emit("change", stateFile());
 
-    fake.httpServer.emit("close");
+    harness.close();
     await vi.advanceTimersByTimeAsync(5000);
 
     expect(fake.reloads).toEqual([]);
@@ -349,12 +431,12 @@ describe("knarr vite plugin dev server", () => {
     const fake = createFakeServer();
     const linked = { url: "/node_modules/@scope/lib/index.js", file: "a" };
     fake.modules.push(linked);
-    startDevServer(fake);
+    const harness = startDevServer(fake);
 
     await vi.advanceTimersByTimeAsync(1000);
     expect(fake.reloads).toEqual([]);
 
-    await writeFile(stateFile(), JSON.stringify({ links: { "@scope/lib": { v: 2 }, "other-linked": {} } }));
+    await writeConsumerState(root, ["@scope/lib", "other-linked"], "feedfeed");
     await vi.advanceTimersByTimeAsync(1200);
     expect(fake.invalidated).toEqual([linked]);
     expect(fake.reloads).toHaveLength(1);
@@ -363,7 +445,7 @@ describe("knarr vite plugin dev server", () => {
     await vi.advanceTimersByTimeAsync(1000 + 1500);
     expect(fake.server.restart).toHaveBeenCalledTimes(1);
 
-    fake.httpServer.emit("close");
+    harness.close();
     await linkPackages("@scope/lib");
     await vi.advanceTimersByTimeAsync(5000);
     expect(fake.reloads).toHaveLength(1);
@@ -373,7 +455,7 @@ describe("knarr vite plugin dev server", () => {
     Object.defineProperty(process.versions, "webcontainer", { value: "1", configurable: true });
     await rm(stateFile());
     const fake = createFakeServer();
-    startDevServer(fake);
+    const harness = startDevServer(fake);
     await vi.advanceTimersByTimeAsync(1000);
 
     await linkPackages("@scope/lib");
@@ -383,7 +465,7 @@ describe("knarr vite plugin dev server", () => {
     await linkPackages("@scope/lib", "late-pkg");
     await vi.advanceTimersByTimeAsync(1000 + 1500);
     expect(fake.server.restart).toHaveBeenCalledTimes(1);
-    fake.httpServer.emit("close");
+    harness.close();
   });
 
   it("logs watcher setup only when verbose", () => {

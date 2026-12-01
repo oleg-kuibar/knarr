@@ -3,18 +3,8 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import type { Plugin, UserConfig } from "vite";
 import { objectField, parseJsonObject } from "./utils/json.js";
 import type { JsonObject } from "./utils/json.js";
+import { createLinkedPackagesReader } from "./utils/plugin-state.js";
 import { validatePackageName } from "./utils/validators.js";
-
-/** Synchronously read linked package names from state.json */
-function readLinkedPackagesSync(stateFile: string): string[] {
-  try {
-    const content = readFileSync(stateFile, "utf-8");
-    const links = objectField(parseJsonObject(content, stateFile), "links");
-    return links ? Object.keys(links) : [];
-  } catch {
-    return [];
-  }
-}
 
 function readManifestSync(dir: string): JsonObject | undefined {
   try {
@@ -122,6 +112,29 @@ export default function knarrPlugin(options: KnarrVitePluginOptions = {}): Plugi
   let knarrStateFile: string;
   let nodeModulesDir: string;
   let pollTimer: ReturnType<typeof setInterval> | undefined;
+  let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+  let reloadTimer: ReturnType<typeof setTimeout> | null = null;
+  let warnSink = (message: string) => {
+    console.warn(`[knarr] ${message}`);
+  };
+  const readLinkedPackages = createLinkedPackagesReader((message) => {
+    warnSink(message);
+  });
+
+  const clearTimers = () => {
+    if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = undefined;
+    }
+    if (debounceTimer) {
+      clearTimeout(debounceTimer);
+      debounceTimer = null;
+    }
+    if (reloadTimer) {
+      clearTimeout(reloadTimer);
+      reloadTimer = null;
+    }
+  };
 
   return {
     name: "vite-plugin-knarr",
@@ -134,7 +147,7 @@ export default function knarrPlugin(options: KnarrVitePluginOptions = {}): Plugi
 
       const root = config.root ?? process.cwd();
       const stateFile = join(root, ".knarr", "state.json");
-      const linkedPackages = readLinkedPackagesSync(stateFile);
+      const linkedPackages = readLinkedPackages(stateFile);
 
       const result: UserConfig = {};
 
@@ -172,6 +185,9 @@ export default function knarrPlugin(options: KnarrVitePluginOptions = {}): Plugi
     },
 
     configResolved(config) {
+      warnSink = (message) => {
+        config.logger.warn(`[knarr] ${message}`);
+      };
       nodeModulesDir = join(config.root, "node_modules");
       knarrStateFile = normalize(join(config.root, ".knarr", "state.json"));
       debug(`[knarr] Watching state file: ${knarrStateFile}`);
@@ -182,13 +198,11 @@ export default function knarrPlugin(options: KnarrVitePluginOptions = {}): Plugi
       const watchedPackages = new Set<string>();
       let isRestarting = false;
       let pendingRestart = false;
-      let debounceTimer: ReturnType<typeof setTimeout> | null = null;
-      let reloadTimer: ReturnType<typeof setTimeout> | null = null;
 
       /** Re-read state.json and add watchers for any new linked packages */
       function syncPackageWatchers() {
         let added = false;
-        for (const pkg of readLinkedPackagesSync(knarrStateFile)) {
+        for (const pkg of readLinkedPackages(knarrStateFile)) {
           if (!watchedPackages.has(pkg)) {
             watchedPackages.add(pkg);
             added = true;
@@ -315,7 +329,7 @@ export default function knarrPlugin(options: KnarrVitePluginOptions = {}): Plugi
         const normalizedChanged = normalize(changedPath);
 
         if (normalizedChanged === knarrStateFile) {
-          const currentPackages = readLinkedPackagesSync(knarrStateFile);
+          const currentPackages = readLinkedPackages(knarrStateFile);
           const hasNew = currentPackages.some((pkg) => !watchedPackages.has(pkg));
           if (hasNew) {
             scheduleRestart("New package linked");
@@ -361,7 +375,7 @@ export default function knarrPlugin(options: KnarrVitePluginOptions = {}): Plugi
               const content = readFileSync(knarrStateFile, "utf-8");
             if (lastStateContent && content !== lastStateContent) {
               lastStateContent = content;
-              const currentPackages = readLinkedPackagesSync(knarrStateFile);
+              const currentPackages = readLinkedPackages(knarrStateFile);
               const hasNew = currentPackages.some(
                 (pkg) => !watchedPackages.has(pkg)
               );
@@ -379,12 +393,10 @@ export default function knarrPlugin(options: KnarrVitePluginOptions = {}): Plugi
 
         console.log("[knarr] WebContainer polling fallback active (1s interval)");
       }
+    },
 
-      server.httpServer?.on('close', () => {
-        if (pollTimer) { clearInterval(pollTimer); pollTimer = undefined; }
-        if (debounceTimer) { clearTimeout(debounceTimer); debounceTimer = null; }
-        if (reloadTimer) { clearTimeout(reloadTimer); reloadTimer = null; }
-      });
+    closeBundle() {
+      clearTimers();
     },
   };
 }

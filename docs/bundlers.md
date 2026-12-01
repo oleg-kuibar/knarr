@@ -49,6 +49,8 @@ Excluding a linked package also stops Vite from scanning its imports, so the plu
 
 The plugin logs only what you'd act on: which packages it excludes from pre-bundling, and when a push triggers a reload or restart. To see watcher setup details while debugging, use `knarr({ verbose: true })` or start Vite with `KNARR_VERBOSE=1`.
 
+When `.knarr/state.json` exists but Knarr cannot trust it — corrupt, unreadable, or written by a newer Knarr — the plugin warns once through Vite's logger and keeps watching the packages from its last good read, instead of acting as if nothing were linked. Run `knarr doctor` to check the file. A missing `.knarr/state.json` still means nothing is linked, and says nothing.
+
 ### Why a plugin?
 
 Vite pre-bundles dependencies into `.vite/deps/` and caches the result. The Knarr Vite plugin watches `.knarr/state.json` for changes and triggers a full reload when knarr pushes new files, ensuring the dev server always picks up the latest version.
@@ -142,11 +144,14 @@ export default {
 
 The plugin:
 
-- Excludes linked package paths from webpack's `snapshot.managedPaths` so webpack doesn't cache them as "immutable node_modules"
+- Excludes linked package paths from webpack's `snapshot.managedPaths` so webpack doesn't cache them as "immutable node_modules", including packages you link after the dev server starts
 - Watches `.knarr/state.json` and linked package directories for changes
 - Calls `compiler.watching.invalidate()` on change (200ms debounce)
 - Adds linked package directories as `contextDependencies` so webpack tracks them
 - Falls back to polling in WebContainer environments (StackBlitz, etc.)
+- Warns once through webpack's infrastructure logger, and keeps the packages from its last good read, when `.knarr/state.json` exists but cannot be trusted; run `knarr doctor` to check the file
+
+With rspack, the exclusion covers the packages linked when the compiler starts. rspack compiles `snapshot.managedPaths` natively at startup, so link a package before starting the dev server, or restart it afterwards.
 
 ### Without the plugin
 

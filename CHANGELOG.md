@@ -5,6 +5,9 @@
 ### Fixes
 
 - `knarr add --from <path> --json` and `knarr use <path> --json` run the source package's detected build, as a run without a terminal does. They used to skip the build under `--json`, so a script linked stale output while the same command without `--json` built first.
+- The Vite and Webpack/rspack plugins no longer read an untrusted `.knarr/state.json` as "nothing is linked". A corrupt file, an unreadable one, or one written by a newer Knarr now warns once through the bundler's own logger, names the file and `knarr doctor`, and keeps the linked packages from the last good read, so the dev server keeps reloading on push. Both plugins validate the file with the same parser the CLI uses. A missing `.knarr/state.json` still means nothing is linked.
+- The Webpack/rspack plugin keeps a package linked after the dev server started out of webpack's snapshot cache. Its `snapshot.managedPaths` exclusion was built once at startup, so webpack cached a package linked later as an immutable `node_modules` dependency and missed its changes. With rspack the exclusion still covers only the packages linked at startup, because rspack compiles `snapshot.managedPaths` natively before the first build.
+- The Vite plugin clears its pending reload and restart timers when the dev server closes in middleware mode. It only cleaned up on an HTTP server close, so an embedded Vite server (SSR frameworks, tests) left timers behind that could reload or restart a server that was already gone.
 
 ## 1.0.0-canary.6
 
