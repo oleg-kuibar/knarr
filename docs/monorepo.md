@@ -8,11 +8,14 @@ When you run `knarr add my-lib` in different projects, each one is registered in
 
 ```json
 {
-  "my-lib": [
-    "/home/user/projects/app-1",
-    "/home/user/projects/app-2",
-    "/home/user/projects/app-3"
-  ]
+  "version": "1",
+  "consumers": {
+    "my-lib": [
+      "/home/user/projects/app-1",
+      "/home/user/projects/app-2",
+      "/home/user/projects/app-3"
+    ]
+  }
 }
 ```
 

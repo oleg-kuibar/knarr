@@ -4,8 +4,10 @@ import { consola } from "../utils/console.js";
 import type {
   ConfigEdit,
   ConsumerState,
+  ConsumerStateRead,
   ConsumersRegistry,
   LinkEntry,
+  UnreliableStateReason,
 } from "../types.js";
 import {
   getConsumersPath,
@@ -16,53 +18,88 @@ import {
 } from "../utils/paths.js";
 import { ensureDir, ensurePrivateDir, exists, atomicWriteFile, isNodeError } from "../utils/fs.js";
 import { withFileLock } from "../utils/lockfile.js";
-import { parseConsumerState, parseConsumersRegistry } from "../utils/validators.js";
-import { ownRecord, parseJson } from "../utils/json.js";
+import {
+  CONSUMERS_REGISTRY_VERSION,
+  parseConsumerState,
+  parseConsumersRegistry,
+} from "../utils/validators.js";
+import { isJsonObject, ownRecord, parseJson } from "../utils/json.js";
 
 // ── Consumer State (.knarr/state.json in each consumer project) ──
 
-/** Read the consumer state file, or return an empty state if not found */
-export async function readConsumerState(
-  consumerPath: string
-): Promise<ConsumerState> {
-  const { state } = await readConsumerStateSafe(consumerPath);
-  return state;
+function emptyConsumerState(): ConsumerState {
+  return { version: "1", links: ownRecord() };
+}
+
+function declaresNewerStateVersion(value: unknown): boolean {
+  return isJsonObject(value) && typeof value.version === "string" && value.version !== "1";
 }
 
 /**
- * Read consumer state with reliability information.
- * Returns `reliable: true` when the state is trustworthy (valid file or ENOENT).
- * Returns `reliable: false` when the file exists but is corrupt/unreadable,
- * meaning the consumer might have links we can't see.
+ * The error a command prints when it cannot trust `.knarr/state.json`.
+ * Pair it with `errorWithSuggestion()`, whose table holds the recovery step
+ * for each wording here.
  */
-export async function readConsumerStateSafe(
-  consumerPath: string
-): Promise<{ state: ConsumerState; reliable: boolean }> {
+export function unreliableStateMessage(
+  consumerPath: string,
+  reason: UnreliableStateReason
+): string {
   const statePath = getConsumerStatePath(consumerPath);
+  switch (reason) {
+    case "corrupt":
+      return `Cannot tell which packages this project has linked: ${statePath} is corrupt.`;
+    case "newer-version":
+      return `Cannot tell which packages this project has linked: ${statePath} was written by a newer version of Knarr.`;
+    case "dropped-links":
+      return `Cannot tell which packages this project has linked: ${statePath} holds entries Knarr cannot use.`;
+    case "unreadable":
+      return `Cannot tell which packages this project has linked: ${statePath} could not be read.`;
+  }
+}
+
+/**
+ * Read consumer state, saying whether it lists every link the project has.
+ * A valid file or a missing one is `reliable: true`. Anything else carries the
+ * `reason`, because the returned `state` then hides links a command must not
+ * report success without.
+ */
+export async function readConsumerState(
+  consumerPath: string
+): Promise<ConsumerStateRead> {
+  const statePath = getConsumerStatePath(consumerPath);
+  let content: string;
   try {
-    const content = await readFile(statePath, "utf-8");
-    const parsed = parseConsumerState(parseJson(content));
-    if (!parsed) {
-      consola.warn(`Invalid consumer state in ${statePath}, using defaults`);
-      return { state: { version: "1", links: ownRecord() }, reliable: false };
-    }
-    if (parsed.droppedLinks.length > 0) {
-      const names = parsed.droppedLinks.map((name) => JSON.stringify(name)).join(", ");
-      consola.warn(
-        `Ignoring ${names} in ${statePath}: not a package name and version Knarr can resolve. ` +
-        `Knarr refuses to write to this file until you remove them, so its other links still work.`
-      );
-      return { state: parsed.state, reliable: false };
-    }
-    return { state: parsed.state, reliable: true };
+    content = await readFile(statePath, "utf-8");
   } catch (err) {
     if (isNodeError(err) && err.code === "ENOENT") {
-      // No state file → no links, this is reliable
-      return { state: { version: "1", links: ownRecord() }, reliable: true };
+      return { state: emptyConsumerState(), reliable: true };
     }
     consola.warn(`Failed to read consumer state: ${err instanceof Error ? err.message : String(err)}`);
-    return { state: { version: "1", links: ownRecord() }, reliable: false };
+    return { state: emptyConsumerState(), reliable: false, reason: "unreadable" };
   }
+
+  let value: unknown;
+  try {
+    value = parseJson(content);
+  } catch (err) {
+    consola.warn(`Invalid JSON in ${statePath}: ${err instanceof Error ? err.message : String(err)}`);
+    return { state: emptyConsumerState(), reliable: false, reason: "corrupt" };
+  }
+
+  const parsed = parseConsumerState(value);
+  if (!parsed) {
+    const reason = declaresNewerStateVersion(value) ? "newer-version" : "corrupt";
+    consola.warn(unreliableStateMessage(consumerPath, reason));
+    return { state: emptyConsumerState(), reliable: false, reason };
+  }
+  if (parsed.droppedLinks.length > 0) {
+    const names = parsed.droppedLinks.map((name) => JSON.stringify(name)).join(", ");
+    consola.warn(
+      `Ignoring ${names} in ${statePath}: not a package name and version Knarr can resolve.`
+    );
+    return { state: parsed.state, reliable: false, reason: "dropped-links" };
+  }
+  return { state: parsed.state, reliable: true };
 }
 
 async function writeConsumerState(
@@ -85,13 +122,14 @@ export async function updateConsumerState(
 ): Promise<void> {
   const statePath = getConsumerStatePath(consumerPath);
   await withFileLock(statePath, async () => {
-    const { state, reliable } = await readConsumerStateSafe(consumerPath);
-    if (!reliable) {
+    const read = await readConsumerState(consumerPath);
+    if (!read.reliable) {
       throw new Error(
-        `Consumer state in ${statePath} is corrupt — refusing to write to avoid destroying existing links. ` +
-        `Delete .knarr/state.json and re-run 'knarr add' for each package.`
+        `${unreliableStateMessage(consumerPath, read.reason)} ` +
+        `Refusing to write to it, which would destroy links Knarr cannot see.`
       );
     }
+    const { state } = read;
     const before = JSON.stringify(state);
     mutate(state);
     if (JSON.stringify(state) === before && (await exists(statePath))) return;
@@ -133,40 +171,58 @@ export async function removeLink(
   });
 }
 
-/** Get a specific link entry */
-export async function getLink(
-  consumerPath: string,
-  packageName: string
-): Promise<LinkEntry | null> {
-  const state = await readConsumerState(consumerPath);
-  return state.links[packageName] ?? null;
-}
-
 // ── Global Consumers Registry (~/.knarr/consumers.json) ──
 
+export interface RegistryProblem {
+  message: string;
+  hint: string;
+}
+
+function corruptRegistryProblem(): RegistryProblem {
+  const regPath = getConsumersPath();
+  return {
+    message: `Consumers registry ${regPath} is corrupt or unreadable.`,
+    hint: `Fix or delete ${regPath}, then re-run 'knarr add' in each consumer project.`,
+  };
+}
+
+function unsupportedRegistryProblem(version: string): RegistryProblem {
+  const regPath = getConsumersPath();
+  return {
+    message: `Consumers registry ${regPath} has format version ${JSON.stringify(version)}, which a newer version of Knarr wrote.`,
+    hint: `Upgrade Knarr, or delete ${regPath} and re-run 'knarr add' in each consumer project.`,
+  };
+}
+
 /**
- * Read the global consumers registry with reliability information.
- * `reliable: false` means the file exists but is corrupt or unreadable, so
- * writing the returned (empty) registry back would drop registrations.
+ * Read the global consumers registry, in the current `{ version, consumers }`
+ * form or the flat form Knarr wrote before 1.0.
+ * A non-null `problem` means the file exists but cannot be read, so writing the
+ * returned (empty) registry back would drop registrations.
  */
 export async function readConsumersRegistrySafe(): Promise<{
   registry: ConsumersRegistry;
-  reliable: boolean;
+  problem: RegistryProblem | null;
 }> {
   const regPath = getConsumersPath();
   try {
-    const registry = parseConsumersRegistry(parseJson(await readFile(regPath, "utf-8")));
-    if (!registry) {
-      consola.warn(`Invalid consumers registry in ${regPath}, using empty registry`);
-      return { registry: ownRecord(), reliable: false };
+    const parsed = parseConsumersRegistry(parseJson(await readFile(regPath, "utf-8")));
+    if (parsed.status === "unsupported-version") {
+      const problem = unsupportedRegistryProblem(parsed.version);
+      consola.warn(`${problem.message} ${problem.hint}`);
+      return { registry: ownRecord<string[]>(), problem };
     }
-    return { registry, reliable: true };
+    if (parsed.status === "corrupt") {
+      consola.warn(`Invalid consumers registry in ${regPath}, using empty registry`);
+      return { registry: ownRecord<string[]>(), problem: corruptRegistryProblem() };
+    }
+    return { registry: parsed.registry, problem: null };
   } catch (err) {
     if (isNodeError(err) && err.code === "ENOENT") {
-      return { registry: ownRecord<string[]>(), reliable: true };
+      return { registry: ownRecord<string[]>(), problem: null };
     }
     consola.warn(`Failed to read consumers registry: ${err instanceof Error ? err.message : String(err)}`);
-    return { registry: ownRecord<string[]>(), reliable: false };
+    return { registry: ownRecord<string[]>(), problem: corruptRegistryProblem() };
   }
 }
 
@@ -175,25 +231,24 @@ export async function readConsumersRegistry(): Promise<ConsumersRegistry> {
   return (await readConsumersRegistrySafe()).registry;
 }
 
-export function corruptRegistryHint(): string {
-  return `Fix or delete ${getConsumersPath()}, then re-run 'knarr add' in each consumer project.`;
-}
+export class RegistryWriteRefusedError extends Error {
+  readonly problem: RegistryProblem;
 
-export class CorruptRegistryError extends Error {
-  constructor() {
-    super(`Consumers registry ${getConsumersPath()} is corrupt; refusing to overwrite it. ${corruptRegistryHint()}`);
-    this.name = "CorruptRegistryError";
+  constructor(problem: RegistryProblem) {
+    super(`${problem.message} Refusing to overwrite it. ${problem.hint}`);
+    this.name = "RegistryWriteRefusedError";
+    this.problem = problem;
   }
 }
 
-export function warnOnCorruptRegistry(err: unknown): void {
-  if (!(err instanceof CorruptRegistryError)) throw err;
-  consola.warn(`Consumers registry ${getConsumersPath()} is corrupt, so it was left unchanged. ${corruptRegistryHint()}`);
+export function warnOnRefusedRegistryWrite(err: unknown): void {
+  if (!(err instanceof RegistryWriteRefusedError)) throw err;
+  consola.warn(`${err.problem.message} It was left unchanged. ${err.problem.hint}`);
 }
 
 async function readConsumersRegistryForWrite(): Promise<ConsumersRegistry> {
-  const { registry, reliable } = await readConsumersRegistrySafe();
-  if (!reliable) throw new CorruptRegistryError();
+  const { registry, problem } = await readConsumersRegistrySafe();
+  if (problem) throw new RegistryWriteRefusedError(problem);
   return registry;
 }
 
@@ -202,8 +257,9 @@ async function writeConsumersRegistry(
   registry: ConsumersRegistry
 ): Promise<void> {
   const regPath = getConsumersPath();
-  await ensurePrivateDir(dirname(getConsumersPath()));
-  await atomicWriteFile(regPath, JSON.stringify(registry, null, 2));
+  await ensurePrivateDir(dirname(regPath));
+  const file = { version: CONSUMERS_REGISTRY_VERSION, consumers: registry };
+  await atomicWriteFile(regPath, JSON.stringify(file, null, 2));
 }
 
 /** Register a consumer for a package */
@@ -258,16 +314,16 @@ export async function getConsumers(packageName: string): Promise<string[]> {
 export async function cleanStaleConsumers(
   options: { removeMissingLinks?: boolean } = {}
 ): Promise<{
-  removedConsumers: number;
-  removedPackages: number;
-  removedMissingLinks: number;
-  skippedUnreliableConsumers: number;
+  removedConsumerCount: number;
+  removedPackageCount: number;
+  removedMissingLinkCount: number;
+  skippedUnreliableConsumerCount: number;
 }> {
   const regPath = getConsumersPath();
-  let removedConsumers = 0;
-  let removedPackages = 0;
-  let removedMissingLinks = 0;
-  let skippedUnreliableConsumers = 0;
+  let removedConsumerCount = 0;
+  let removedPackageCount = 0;
+  let removedMissingLinkCount = 0;
+  let skippedUnreliableConsumerCount = 0;
 
   await withFileLock(regPath, async () => {
     const registry = await readConsumersRegistryForWrite();
@@ -281,9 +337,9 @@ export async function cleanStaleConsumers(
           }
 
           if (options.removeMissingLinks) {
-            const { state, reliable } = await readConsumerStateSafe(consumerPath);
+            const { state, reliable } = await readConsumerState(consumerPath);
             if (!reliable) {
-              skippedUnreliableConsumers++;
+              skippedUnreliableConsumerCount++;
               return { consumerPath, valid: true, reason: "unreliable-state" as const };
             }
             if (!state.links[pkgName]) {
@@ -297,12 +353,12 @@ export async function cleanStaleConsumers(
       const validConsumers = results
         .filter((r) => r.valid)
         .map((r) => r.consumerPath);
-      removedConsumers += consumers.length - validConsumers.length;
-      removedMissingLinks += results.filter((r) => r.reason === "missing-link").length;
+      removedConsumerCount += consumers.length - validConsumers.length;
+      removedMissingLinkCount += results.filter((r) => r.reason === "missing-link").length;
       if (validConsumers.length > 0) {
         updated[pkgName] = validConsumers;
       } else {
-        removedPackages++;
+        removedPackageCount++;
       }
     }
 
@@ -310,9 +366,9 @@ export async function cleanStaleConsumers(
   });
 
   return {
-    removedConsumers,
-    removedPackages,
-    removedMissingLinks,
-    skippedUnreliableConsumers,
+    removedConsumerCount,
+    removedPackageCount,
+    removedMissingLinkCount,
+    skippedUnreliableConsumerCount,
   };
 }

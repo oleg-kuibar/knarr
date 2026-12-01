@@ -240,12 +240,17 @@ The global registry at `~/.knarr/consumers.json` maps packages to projects:
 
 ```json
 {
-  "my-lib": ["/home/user/app-1", "/home/user/app-2"],
-  "@scope/other-lib": ["/home/user/app-1"]
+  "version": "1",
+  "consumers": {
+    "my-lib": ["/home/user/app-1", "/home/user/app-2"],
+    "@scope/other-lib": ["/home/user/app-1"]
+  }
 }
 ```
 
 This lets `knarr push` know which projects to update. Paths are stored with forward slashes and compared the way the platform's filesystem compares them, so on Windows one project reached through two spellings of its path is one registration.
+
+Knarr 1.0.0-canary.6 and earlier wrote the `consumers` map alone, with no `version` field. Knarr reads that form and rewrites the file in the current form the next time it registers or unregisters a consumer. A `version` Knarr does not know means a newer Knarr wrote the file, so Knarr refuses to read or overwrite it instead of starting from an empty registry.
 
 ## Hash strategy
 

@@ -63,7 +63,7 @@ describe("doctor --fix", () => {
 
     const result = await runDoctorDiagnostics(testConsumer, { fix: true });
 
-    expect(result.fixed).toBeGreaterThanOrEqual(3);
+    expect(result.fixedCount).toBeGreaterThanOrEqual(3);
     expect(await exists(join(testConsumer, ".knarr", "state.json"))).toBe(true);
     expect(await readFile(join(testConsumer, ".gitignore"), "utf-8")).toContain(".knarr/");
     const pkg = JSON.parse(await readFile(join(testConsumer, "package.json"), "utf-8"));
@@ -97,7 +97,7 @@ describe("doctor --fix", () => {
 
     const result = await runDoctorDiagnostics(testConsumer, { fix: true });
 
-    expect(result.plannedFixes).toBeGreaterThanOrEqual(3);
+    expect(result.plannedFixCount).toBeGreaterThanOrEqual(3);
     expect(await exists(join(testConsumer, ".knarr", "state.json"))).toBe(false);
     expect(await exists(join(testConsumer, ".gitignore"))).toBe(false);
     expect(await readFile(join(testConsumer, "package.json"), "utf-8")).toBe(originalPkg);
@@ -233,7 +233,7 @@ describe("doctor --fix", () => {
     const gitignore = result.results.find((r) => r.name === ".gitignore");
     const postinstall = result.results.find((r) => r.name === "Postinstall restore");
 
-    expect(result.fixed).toBe(0);
+    expect(result.fixedCount).toBe(0);
     expect(state?.fixable).toBe(false);
     expect(gitignore?.fixable).toBe(false);
     expect(postinstall?.fixable).toBe(false);
@@ -371,8 +371,8 @@ describe("push summaries", () => {
 
     const summary = await doPush(testLib);
 
-    expect(summary.updatedConsumers).toBe(1);
-    expect(summary.failedConsumers).toBe(0);
+    expect(summary.updatedConsumerCount).toBe(1);
+    expect(summary.failedConsumerCount).toBe(0);
     expect(summary.copied).toBeGreaterThanOrEqual(1);
     expect(summary.removed).toBe(1);
     expect(summary.skipped).toBeGreaterThanOrEqual(1);
@@ -411,9 +411,9 @@ describe("push summaries", () => {
 
       const summary = await doPush(testLib);
 
-      expect(summary.updatedConsumers).toBe(1);
-      expect(summary.skippedConsumers).toBe(1);
-      expect(summary.failedConsumers).toBe(1);
+      expect(summary.updatedConsumerCount).toBe(1);
+      expect(summary.skippedConsumerCount).toBe(1);
+      expect(summary.failedConsumerCount).toBe(1);
       expect(summary.consumerResults.map((r) => r.status).sort()).toEqual([
         "failed",
         "skipped",
@@ -431,7 +431,7 @@ describe("push summaries", () => {
 
     const summary = await doPush(testLib);
 
-    expect(summary.failedConsumers).toBe(0);
+    expect(summary.failedConsumerCount).toBe(0);
     expect(summary.skippedReason).toBe("dry-run");
     expect(await exists(join(knarrHome, "store", "test-lib@1.0.0"))).toBe(false);
   });
@@ -444,8 +444,8 @@ describe("push summaries", () => {
 
     const summary = await doPush(testLib);
 
-    expect(summary.failedConsumers).toBe(0);
-    expect(summary.skippedConsumers).toBe(1);
+    expect(summary.failedConsumerCount).toBe(0);
+    expect(summary.skippedConsumerCount).toBe(1);
     expect(summary.consumerResults[0]?.reason).toContain("store entry was not written");
     expect(
       await readFile(join(testConsumer, "node_modules", "test-lib", "dist", "index.js"), "utf-8")
@@ -456,7 +456,7 @@ describe("push summaries", () => {
     await linkPackage();
     const { addLink, readConsumerState } = await import("../core/tracker.js");
     const { doPush } = await import("../core/push-engine.js");
-    const state = await readConsumerState(testConsumer);
+    const { state } = await readConsumerState(testConsumer);
     await addLink(testConsumer, "test-lib", {
       ...state.links["test-lib"]!,
       packageManager: "pnpm",
@@ -464,9 +464,9 @@ describe("push summaries", () => {
     await writeFile(join(testLib, "dist", "index.js"), 'module.exports = "v2";');
 
     const summary = await doPush(testLib);
-    const updatedState = await readConsumerState(testConsumer);
+    const { state: updatedState } = await readConsumerState(testConsumer);
 
-    expect(summary.updatedConsumers).toBe(1);
+    expect(summary.updatedConsumerCount).toBe(1);
     expect(updatedState.links["test-lib"]?.packageManager).toBe("npm");
     expect(
       await readFile(join(testConsumer, "node_modules", "test-lib", "dist", "index.js"), "utf-8")
@@ -477,17 +477,17 @@ describe("push summaries", () => {
     await linkPackage();
     const { addLink, readConsumerState } = await import("../core/tracker.js");
     const { doPush } = await import("../core/push-engine.js");
-    const state = await readConsumerState(testConsumer);
+    const { state } = await readConsumerState(testConsumer);
     await addLink(testConsumer, "test-lib", {
       ...state.links["test-lib"]!,
       packageManager: "pnpm",
     });
 
     const summary = await doPush(testLib);
-    const updatedState = await readConsumerState(testConsumer);
+    const { state: updatedState } = await readConsumerState(testConsumer);
 
     expect(summary.noChange).toBe(true);
-    expect(summary.updatedConsumers).toBe(1);
+    expect(summary.updatedConsumerCount).toBe(1);
     expect(updatedState.links["test-lib"]?.packageManager).toBe("npm");
   });
 });

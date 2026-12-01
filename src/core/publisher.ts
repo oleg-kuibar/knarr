@@ -20,6 +20,8 @@ import { validatePackageIdentity } from "../utils/validators.js";
 import { inspectProjectPackageManager } from "../utils/package-manager.js";
 import { asPackageJson, parseJsonObject, readJsonObject } from "../utils/json.js";
 import { loadKnarrConfig } from "../utils/config.js";
+import { enforcePreflight } from "../utils/preflight.js";
+import type { PreflightMode } from "../utils/preflight.js";
 
 export interface PublishOptions {
   allowPrivate?: boolean;
@@ -29,14 +31,16 @@ export interface PublishOptions {
   force?: boolean;
   /** Max historical builds to keep (default: package.json#knarr.historyLimit, else 3). Set to 0 to disable. */
   historyLimit?: number;
+  /** Pre-flight checks before anything is written: "enforce" rejects on an error, "report" logs. Omitted runs none. */
+  preflight?: PreflightMode;
 }
 
 export interface PublishResult {
   name: string;
   version: string;
   fileCount: number;
-  /** True if content was unchanged and publish was skipped */
-  skipped: boolean;
+  /** True when the content hash matched the store, so nothing was written */
+  unchanged: boolean;
   contentHash: string;
   /** 8-char hex identifier generated on each successful publish */
   buildId: string;
@@ -97,6 +101,7 @@ async function publishLocked(
 
   let result: PublishResult;
   try {
+    if (options.preflight) await enforcePreflight(packageDir, options.preflight);
     result = await storePackedFiles(packageDir, pkg, options);
   } catch (err) {
     await runPostHooks(packageDir, pkg, options).catch((hookErr: unknown) => {
@@ -106,7 +111,7 @@ async function publishLocked(
   }
   await runPostHooks(packageDir, pkg, options);
 
-  if (!result.skipped) {
+  if (!result.unchanged) {
     consola.success(
       `Published ${result.name}@${result.version} (${result.fileCount} files) [${result.buildId}]`
     );
@@ -200,7 +205,7 @@ async function storePackedFiles(
       name: filePkg.name,
       version: filePkg.version,
       fileCount: files.length,
-      skipped: true,
+      unchanged: true,
       contentHash,
       buildId: meta.buildId ?? "",
     };
@@ -323,7 +328,7 @@ async function storePackedFiles(
         name: filePkg.name,
         version: filePkg.version,
         fileCount: files.length,
-        skipped: false,
+        unchanged: false,
         contentHash,
         buildId,
       } satisfies PublishResult;

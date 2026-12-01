@@ -4,6 +4,7 @@ import { join } from "node:path";
 import publishCommand from "../commands/publish.js";
 import pushCommand from "../commands/push.js";
 import devCommand from "../commands/dev.js";
+import useCommand from "../commands/use.js";
 import rollbackCommand from "../commands/rollback.js";
 import listCommand from "../commands/list.js";
 import { parseArgs } from "citty";
@@ -51,7 +52,7 @@ describe("knarr publish", () => {
   it("publishes the package in the given directory to the store", async () => {
     const run = await runCli(publishCommand, [sb.lib], { cwd: sb.consumer });
     expect(run.exitCode).toBeUndefined();
-    expect(run.json).toMatchObject({ name: "test-lib", version: "1.0.0", skipped: false });
+    expect(run.json).toMatchObject({ name: "test-lib", version: "1.0.0", unchanged: false });
     expect(run.json.elapsed).toEqual(expect.any(Number));
     expect(await exists(join(storePackage("test-lib"), "dist", "index.js"))).toBe(true);
   });
@@ -59,29 +60,52 @@ describe("knarr publish", () => {
   it("publishes the current directory and skips unchanged content", async () => {
     await runCli(publishCommand, [], { cwd: sb.lib });
     const again = await runCli(publishCommand, [], { cwd: sb.lib });
-    expect(again.json).toMatchObject({ name: "test-lib", skipped: true });
+    expect(again.json).toMatchObject({ name: "test-lib", unchanged: true });
   });
 
-  it("prints pre-flight warnings before publishing", async () => {
-    await writeJson(join(sb.lib, "package.json"), { name: "test-lib", version: "1.0.0", main: "dist/missing.js" });
+  it("prints pre-flight warnings and still publishes", async () => {
+    await writeJson(join(sb.lib, "package.json"), { name: "test-lib", version: "1.0.0", main: "dist/index.js" });
     const run = await runCli(publishCommand, [], { cwd: sb.lib, flags: [] });
     expect(run.exitCode).toBeUndefined();
-    expect(run.stderr).toContain("[MISSING_PATH]");
     expect(run.stderr).toContain("[EMPTY_FILES]");
+    expect(await exists(storePackage("test-lib"))).toBe(true);
   });
 
-  it("prints pre-flight errors and then fails on a directory without package.json", async () => {
+  it("refuses to publish a pre-flight error and leaves the store untouched", async () => {
+    await writeJson(join(sb.lib, "package.json"), { name: "test-lib", version: "1.0.0", files: ["dist"], main: "dist/missing.js" });
+    const run = await runCli(publishCommand, [], { cwd: sb.lib, flags: [] });
+    expect(run.exitCode).toBe(1);
+    expect(run.stderr).toContain("[MISSING_PATH]");
+    expect(run.stderr).toContain("--no-check");
+    expect(await exists(storePackage("test-lib"))).toBe(false);
+  });
+
+  it("fails on a directory without package.json", async () => {
     const run = await runCli(publishCommand, [join(sb.lib, "dist")], { cwd: sb.consumer, flags: [] });
     expect(run.exitCode).toBe(1);
-    expect(run.stderr).toContain("[NO_PACKAGE_JSON]");
     expect(run.stderr).toContain("No package.json found");
   });
 
+  it("publishes a package whose exports use a wildcard", async () => {
+    await writeJson(join(sb.lib, "package.json"), {
+      name: "test-lib",
+      version: "1.0.0",
+      files: ["dist"],
+      main: "dist/index.js",
+      exports: { ".": "./dist/index.js", "./*": { types: "./dist/*.d.ts", default: "./dist/*.js" } },
+    });
+    const run = await runCli(publishCommand, [], { cwd: sb.lib, flags: [] });
+    expect(run.exitCode).toBeUndefined();
+    expect(run.stderr).not.toContain("EXPORTS_PATH_MISSING");
+    expect(await exists(storePackage("test-lib"))).toBe(true);
+  });
+
   it("skips pre-flight checks with --no-check", async () => {
-    await writeJson(join(sb.lib, "package.json"), { name: "test-lib", version: "1.0.0", main: "dist/missing.js" });
+    await writeJson(join(sb.lib, "package.json"), { name: "test-lib", version: "1.0.0", files: ["dist"], main: "dist/missing.js" });
     const run = await runCli(publishCommand, ["--no-check"], { cwd: sb.lib, flags: [] });
     expect(run.exitCode).toBeUndefined();
     expect(run.stderr).not.toContain("[MISSING_PATH]");
+    expect(await exists(storePackage("test-lib"))).toBe(true);
   });
 
   it("refuses a private package unless --private is passed", async () => {
@@ -94,7 +118,7 @@ describe("knarr publish", () => {
 
     const allowed = await runCli(publishCommand, ["--private"], { cwd: sb.lib });
     expect(allowed.exitCode).toBeUndefined();
-    expect(allowed.json.skipped).toBe(false);
+    expect(allowed.json.unchanged).toBe(false);
     expect(await exists(storePackage("test-lib"))).toBe(true);
   });
 
@@ -137,7 +161,7 @@ describe("knarr publish", () => {
     });
 
     const run = await runCli(publishCommand, ["--recursive"], { cwd: root });
-    expect(run.json).toMatchObject({ recursive: true, packages: 2, published: 2, skipped: 0, failed: 0 });
+    expect(run.json).toMatchObject({ recursive: true, packageCount: 2, published: 2, skipped: 0, failed: 0 });
     expect(await exists(join(storePackage("pkg-a"), "dist", "index.js"))).toBe(true);
     expect(await exists(join(storePackage("pkg-b"), "dist", "index.js"))).toBe(true);
 
@@ -152,7 +176,7 @@ describe("knarr publish", () => {
     });
 
     const run = await runCli(publishCommand, ["--recursive"], { cwd: root, flags: ["--json"] });
-    expect(run.json).toMatchObject({ packages: 2, published: 1, failed: 1 });
+    expect(run.json).toMatchObject({ packageCount: 2, published: 1, failed: 1 });
     expect(await exists(storePackage("pkg-a"))).toBe(true);
     expect(await exists(storePackage("pkg-b"))).toBe(false);
   });
@@ -224,6 +248,43 @@ describe("knarr publish", () => {
     const run = await runCli(publishCommand, ["--recursive"], { cwd: sb.lib, flags: [] });
     expect(run.exitCode).toBe(1);
     expect(run.stderr).toContain("No workspace packages found");
+  });
+});
+
+describe("pre-flight errors across the publishing commands", () => {
+  beforeEach(async () => {
+    await writeJson(join(sb.lib, "package.json"), {
+      name: "test-lib",
+      version: "1.0.0",
+      files: ["dist"],
+      main: "dist/missing.js",
+    });
+  });
+
+  it("stops knarr push and leaves the store untouched", async () => {
+    await expect(runCli(pushCommand, [], { cwd: sb.lib, flags: [] })).rejects.toThrow(
+      "[MISSING_PATH]"
+    );
+    expect(await exists(storePackage("test-lib"))).toBe(false);
+  });
+
+  it("publishes on knarr push --no-check", async () => {
+    const run = await runCli(pushCommand, ["--no-check"], { cwd: sb.lib, flags: [] });
+    expect(run.exitCode).toBeUndefined();
+    expect(await exists(storePackage("test-lib"))).toBe(true);
+  });
+
+  it("stops knarr use and leaves the store untouched", async () => {
+    const run = await runCli(useCommand, [sb.lib, "--skip-build", "--yes"], { cwd: sb.consumer, flags: [] });
+    expect(run.exitCode).toBe(1);
+    expect(run.stderr).toContain("[MISSING_PATH]");
+    expect(await exists(storePackage("test-lib"))).toBe(false);
+  });
+
+  it("publishes on knarr use --no-check", async () => {
+    const run = await runCli(useCommand, [sb.lib, "--skip-build", "--yes", "--no-check"], { cwd: sb.consumer, flags: [] });
+    expect(run.exitCode).toBeUndefined();
+    expect(await exists(storePackage("test-lib"))).toBe(true);
   });
 });
 

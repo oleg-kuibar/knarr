@@ -5,8 +5,7 @@ import { consola } from "../utils/console.js";
 import { pc } from "../utils/colors.js";
 import {
   cleanStaleConsumers,
-  readConsumerStateSafe,
-  corruptRegistryHint,
+  readConsumerState,
   readConsumersRegistrySafe,
   recordConfigEdit,
   updateConsumerState,
@@ -49,10 +48,10 @@ export interface CheckResult {
 
 export interface DoctorDiagnostics {
   results: CheckResult[];
-  failures: number;
-  warnings: number;
-  fixed: number;
-  plannedFixes: number;
+  failureCount: number;
+  warningCount: number;
+  fixedCount: number;
+  plannedFixCount: number;
   dryRun: boolean;
 }
 
@@ -118,13 +117,13 @@ export async function runDoctorDiagnostics(
   }
 
   const consumersPath = getConsumersPath();
-  const { registry, reliable: registryReliable } = await readConsumersRegistrySafe();
-  if (!registryReliable) {
+  const { registry, problem: registryProblem } = await readConsumersRegistrySafe();
+  if (registryProblem) {
     await addCheck({
       name: "Global registry",
       status: "fail",
-      message: `${consumersPath} is corrupt or unreadable.`,
-      unfixableReason: corruptRegistryHint(),
+      message: registryProblem.message,
+      unfixableReason: registryProblem.hint,
     });
   } else if (await exists(consumersPath)) {
     const total = Object.values(registry).flat().length;
@@ -157,7 +156,7 @@ export async function runDoctorDiagnostics(
       },
       async () => {
         const cleaned = await cleanStaleConsumers({ removeMissingLinks: true });
-        return `remove ${cleaned.removedConsumers} stale consumer registration(s)`;
+        return `remove ${cleaned.removedConsumerCount} stale consumer registration(s)`;
       }
     );
   }
@@ -166,7 +165,7 @@ export async function runDoctorDiagnostics(
   const knarrDir = getConsumerKnarrDir(consumerPath);
   const knarrDirKind = await pathKind(knarrDir);
   let stateExists = await exists(statePath);
-  let { state, reliable } = await readConsumerStateSafe(consumerPath);
+  let { state, reliable } = await readConsumerState(consumerPath);
   const knarrDirBlockedReason =
     knarrDirKind === "file" ? `Move or delete ${knarrDir}, then run 'knarr init'.` : undefined;
   const restoreHookBlockedReason = isPnpProject ? pnpFixBlockedReason : knarrDirBlockedReason;
@@ -200,7 +199,7 @@ export async function runDoctorDiagnostics(
       check.fixed = !dryRun;
       check.fixes.push(`${repairPrefix}create .knarr/state.json`);
       stateExists = await exists(statePath);
-      ({ state, reliable } = await readConsumerStateSafe(consumerPath));
+      ({ state, reliable } = await readConsumerState(consumerPath));
     }
     results.push(check);
   } else if (!reliable) {
@@ -550,10 +549,10 @@ export async function runDoctorDiagnostics(
 
   return {
     results,
-    failures: failCount,
-    warnings: warnCount,
-    fixed: fixedCount,
-    plannedFixes: plannedFixCount,
+    failureCount: failCount,
+    warningCount: warnCount,
+    fixedCount,
+    plannedFixCount,
     dryRun,
   };
 }
@@ -601,16 +600,16 @@ export default defineCommand({
     }
 
     consola.log("");
-    if (diagnostics.plannedFixes > 0) {
-      consola.info(`${diagnostics.plannedFixes} fix(es) would be applied`);
-    } else if (diagnostics.fixed > 0) {
-      consola.success(`Applied ${diagnostics.fixed} fix(es)`);
+    if (diagnostics.plannedFixCount > 0) {
+      consola.info(`${diagnostics.plannedFixCount} fix(es) would be applied`);
+    } else if (diagnostics.fixedCount > 0) {
+      consola.success(`Applied ${diagnostics.fixedCount} fix(es)`);
     }
 
-    if (diagnostics.failures > 0) {
-      consola.error(`${diagnostics.failures} issue(s) found that need attention`);
-    } else if (diagnostics.warnings > 0) {
-      consola.warn(`${diagnostics.warnings} warning(s), but no critical issues`);
+    if (diagnostics.failureCount > 0) {
+      consola.error(`${diagnostics.failureCount} issue(s) found that need attention`);
+    } else if (diagnostics.warningCount > 0) {
+      consola.warn(`${diagnostics.warningCount} warning(s), but no critical issues`);
     } else {
       consola.success("All checks passed!");
     }
@@ -644,7 +643,7 @@ async function findStaleRegistryEntries(
         missingDirectories++;
         continue;
       }
-      const { state, reliable } = await readConsumerStateSafe(consumerPath);
+      const { state, reliable } = await readConsumerState(consumerPath);
       if (!reliable) {
         unreadableConsumers++;
         continue;

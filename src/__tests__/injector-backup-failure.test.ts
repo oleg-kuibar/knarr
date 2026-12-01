@@ -115,7 +115,7 @@ it("keeps a restore that stopped partway marked as Knarr's, so a retried remove 
 
   const retry = await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer });
 
-  expect(retry.json).toMatchObject({ removed: ["test-lib"], failed: [] });
+  expect(retry.json).toMatchObject({ removedPackages: ["test-lib"], failedPackages: [] });
   expect((await readJson(join(installed(), "package.json"))).version).toBe("0.5.0");
   expect(await readdir(installed())).toEqual(["index.js", "package.json"]);
 });
@@ -129,7 +129,7 @@ async function linkOverOriginal(): Promise<void> {
 
 async function expectOriginalRestoredByRetry(): Promise<void> {
   const retry = await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer });
-  expect(retry.json).toMatchObject({ removed: ["test-lib"], failed: [] });
+  expect(retry.json).toMatchObject({ removedPackages: ["test-lib"], failedPackages: [] });
   expect((await readJson(join(installed(), "package.json"))).version).toBe("0.5.0");
   expect(await readdir(installed())).toEqual(["index.js", "package.json"]);
 }
@@ -141,7 +141,7 @@ it("keeps the link and its backup when restoring the backup fails, so remove can
   const first = await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer });
 
   expect(restoreCopy.failed).toBe(true);
-  expect(first.json).toMatchObject({ removed: [], failed: ["test-lib"] });
+  expect(first.json).toMatchObject({ removedPackages: [], failedPackages: ["test-lib"] });
   expect((await readJson(join(sb.consumer, ".knarr", "state.json"))).links["test-lib"]).toBeDefined();
   await expectOriginalRestoredByRetry();
 });
@@ -153,7 +153,7 @@ it("restores the original on retry when a locked file stopped the restore from c
   const first = await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer });
 
   expect(lockedInstall.failed).toBe(true);
-  expect(first.json).toMatchObject({ removed: [], failed: ["test-lib"] });
+  expect(first.json).toMatchObject({ removedPackages: [], failedPackages: ["test-lib"] });
   lockedInstall.armed = false;
   await expectOriginalRestoredByRetry();
 });
@@ -170,10 +170,10 @@ it("restores a linked original on retry when a locked file stopped the restore f
   const first = await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer });
 
   expect(lockedInstall.failed).toBe(true);
-  expect(first.json).toMatchObject({ removed: [], failed: ["test-lib"] });
+  expect(first.json).toMatchObject({ removedPackages: [], failedPackages: ["test-lib"] });
   lockedInstall.armed = false;
   const retry = await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer });
-  expect(retry.json).toMatchObject({ removed: ["test-lib"], failed: [] });
+  expect(retry.json).toMatchObject({ removedPackages: ["test-lib"], failedPackages: [] });
   expect((await lstat(installed())).isSymbolicLink()).toBe(true);
   expect((await readJson(join(installed(), "package.json"))).version).toBe("0.5.0");
 });

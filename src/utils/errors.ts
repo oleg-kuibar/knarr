@@ -65,6 +65,21 @@ const SUGGESTIONS: Suggestion[] = [
     message: "Set KNARR_HOOK_TIMEOUT to a higher value (in ms) if your scripts need more time.",
   },
   {
+    pattern: /written by a newer version of Knarr/i,
+    message:
+      "Upgrade Knarr to the version that wrote the file. To stay on this version, delete .knarr/state.json and re-run 'knarr add' for each package.",
+  },
+  {
+    pattern: /holds entries Knarr cannot use/i,
+    message:
+      "Remove the entries named in the warning above from .knarr/state.json, then run the command again.",
+  },
+  {
+    pattern: /state\.json could not be read/i,
+    message:
+      "Check the file's permissions, or delete .knarr/state.json and re-run 'knarr add' for each package.",
+  },
+  {
     pattern: /state.*corrupt|corrupt.*state/i,
     message: "Delete .knarr/state.json and re-run 'knarr add' for each package.",
   },

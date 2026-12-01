@@ -27,7 +27,7 @@ Reads `package.json`, resolves publishable files, computes a content hash, and c
 
 ```typescript
 const result = await publish("/path/to/my-lib");
-if (!result.skipped) {
+if (!result.unchanged) {
   console.log(`Published ${result.name}@${result.version} [${result.buildId}]`);
 }
 ```
@@ -40,8 +40,11 @@ interface PublishOptions {
   runScripts?: boolean;     // run prepack/postpack hooks (default: true)
   force?: boolean;          // bypass hash comparison
   historyLimit?: number;    // builds to keep in history (default: package.json#knarr.historyLimit, else 3; 0 disables)
+  preflight?: PreflightMode; // run pre-flight checks before writing (default: no checks)
 }
 ```
+
+`preflight: "enforce"` runs the checks after the `prepack` hook and before anything is written, then throws a `PreflightError` when an issue has severity `"error"`, so the store keeps the previous build. `preflight: "report"` logs the same issues and publishes anyway, which is what the CLI's watch modes use. Omitting it runs no checks, so existing callers are unaffected.
 
 ### `PublishResult`
 
@@ -50,7 +53,7 @@ interface PublishResult {
   name: string;
   version: string;
   fileCount: number;
-  skipped: boolean;         // true if content was unchanged
+  unchanged: boolean;       // true when the content hash matched the store, so nothing was written
   contentHash: string;      // "sha256v2:..." aggregate hash
   buildId: string;          // 8-char hex identifier
 }
@@ -128,8 +131,8 @@ interface InjectResult {
   copied: number;        // files that were copied
   removed: number;       // files that were removed
   skipped: number;       // files that were unchanged
-  binLinks: number;      // bin links created
-  cacheInvalidations: number; // bundler caches cleared after the copy
+  binLinkCount: number;      // bin links created
+  cacheInvalidationCount: number; // bundler caches cleared after the copy
 }
 ```
 
@@ -149,7 +152,7 @@ async function checkMissingDeps(
 
 ### `doPush(packageDir, options?)`
 
-Publish a package to the store, then inject into all registered consumers. Used internally by both `push` and `dev` commands. It resolves with a `PushSummary`: the package `name`, `version` and `buildId`, whether the store was unchanged (`noChange`), consumer counts (`consumers`, `updatedConsumers`, `failedConsumers`, `skippedConsumers`), file counts, `elapsed` milliseconds, and one `PushConsumerResult` per consumer in `consumerResults`.
+Publish a package to the store, then inject into all registered consumers. Used internally by both `push` and `dev` commands. It resolves with a `PushSummary`: `event` (always `"push"`, the discriminator for watch-mode NDJSON readers), the package `name`, `version` and `buildId`, whether the store was unchanged (`noChange`), consumer counts (`consumerCount`, `updatedConsumerCount`, `failedConsumerCount`, `skippedConsumerCount`), file counts, `elapsed` milliseconds, and one `PushConsumerResult` per consumer in `consumerResults`.
 
 ```typescript
 async function doPush(
@@ -160,7 +163,7 @@ async function doPush(
 
 ```typescript
 const summary = await doPush("/path/to/my-lib");
-if (summary.failedConsumers > 0) process.exitCode = 1;
+if (summary.failedConsumerCount > 0) process.exitCode = 1;
 ```
 
 ### `PushOptions`
@@ -171,6 +174,7 @@ interface PushOptions {
   force?: boolean;        // force copy all files, bypassing hash comparison
   historyLimit?: number;  // historical builds to keep per package
   emitOutput?: boolean;   // print the push summary under --json (default: true)
+  preflight?: PreflightMode; // passed through to publish() (default: no checks)
 }
 ```
 
@@ -219,33 +223,39 @@ async function listStoreEntries(): Promise<StoreEntry[]>
 
 ### `readConsumerState(consumerPath)`
 
-Read the consumer state file (`.knarr/state.json`). Returns empty state if the file doesn't exist.
+Read the consumer state file (`.knarr/state.json`) and say whether it lists every link the project has. A valid file or a missing one gives `reliable: true` and the state. Anything else gives `reliable: false` with the `reason`, and the returned `state` then hides links: don't report success from it, and don't write it back.
+
+There is no form of this read that drops the `reason`, because a dropped reason reads as "nothing linked".
+
+| `reason` | Meaning |
+| --- | --- |
+| `"corrupt"` | Not valid JSON, or not a valid state file. |
+| `"newer-version"` | `version` is not `"1"`, so a newer Knarr wrote the file. |
+| `"dropped-links"` | Entries whose name and version Knarr cannot resolve were left out of `state.links`. |
+| `"unreadable"` | The file exists but reading it failed, for example on permissions. |
 
 ```typescript
+type UnreliableStateReason =
+  | "corrupt"
+  | "newer-version"
+  | "dropped-links"
+  | "unreadable";
+
+type ConsumerStateRead =
+  | { state: ConsumerState; reliable: true }
+  | { state: ConsumerState; reliable: false; reason: UnreliableStateReason };
+
 async function readConsumerState(
   consumerPath: string
-): Promise<ConsumerState>
+): Promise<ConsumerStateRead>
 ```
 
-### `readConsumerStateSafe(consumerPath)`
-
-Like `readConsumerState`, but also says whether the state can be trusted. `reliable` is `false` when the file exists but is corrupt or unreadable, so the consumer may have links the empty `state` doesn't show; don't write that state back. A missing file gives empty state with `reliable: true`.
+To read one link, check `reliable` first, then index `state.links`:
 
 ```typescript
-async function readConsumerStateSafe(
-  consumerPath: string
-): Promise<{ state: ConsumerState; reliable: boolean }>
-```
-
-### `getLink(consumerPath, packageName)`
-
-Get a single link entry from the consumer state. Returns `null` if the package is not linked.
-
-```typescript
-async function getLink(
-  consumerPath: string,
-  packageName: string
-): Promise<LinkEntry | null>
+const read = await readConsumerState(consumerPath);
+if (!read.reliable) throw new Error(`Cannot trust state.json: ${read.reason}`);
+const link = read.state.links[packageName] ?? null;
 ```
 
 ### `addLink(consumerPath, packageName, entry)`
@@ -273,7 +283,7 @@ async function removeLink(
 
 ### `getConsumers(packageName)`
 
-Get all registered consumer paths for a package.
+Get all registered consumer paths for a package. Returns an empty array when the registry file is missing, corrupt, or was written by a newer Knarr.
 
 ```typescript
 async function getConsumers(
@@ -283,7 +293,7 @@ async function getConsumers(
 
 ### `registerConsumer(packageName, consumerPath)`
 
-Register a consumer in the global registry (`~/.knarr/consumers.json`). Throws without writing when the registry file is corrupt.
+Register a consumer in the global registry (`~/.knarr/consumers.json`). Throws without writing when the registry file is corrupt or was written by a newer Knarr.
 
 ```typescript
 async function registerConsumer(
@@ -294,7 +304,7 @@ async function registerConsumer(
 
 ### `unregisterConsumer(packageName, consumerPath)`
 
-Remove a consumer from the global registry. Throws without writing when the registry file is corrupt.
+Remove a consumer from the global registry. Throws without writing when the registry file is corrupt or was written by a newer Knarr.
 
 ```typescript
 async function unregisterConsumer(
@@ -305,16 +315,16 @@ async function unregisterConsumer(
 
 ### `cleanStaleConsumers(options?)`
 
-Remove registrations for consumer directories that no longer exist on disk. With `removeMissingLinks: true`, also remove registrations whose consumer state no longer links the package; consumers with unreadable state are kept and counted in `skippedUnreliableConsumers`. Throws without writing when the registry file is corrupt.
+Remove registrations for consumer directories that no longer exist on disk. With `removeMissingLinks: true`, also remove registrations whose consumer state no longer links the package; consumers with unreadable state are kept and counted in `skippedUnreliableConsumerCount`. Throws without writing when the registry file is corrupt or was written by a newer Knarr.
 
 ```typescript
 async function cleanStaleConsumers(options?: {
   removeMissingLinks?: boolean;
 }): Promise<{
-  removedConsumers: number;
-  removedPackages: number;
-  removedMissingLinks: number;
-  skippedUnreliableConsumers: number;
+  removedConsumerCount: number;
+  removedPackageCount: number;
+  removedMissingLinkCount: number;
+  skippedUnreliableConsumerCount: number;
 }>
 ```
 
@@ -427,10 +437,30 @@ async function runPreflightChecks(
 ): Promise<PreflightIssue[]>
 ```
 
+A missing `main`, `module`, `types`, `typings`, `exports` or `bin` target is severity `"error"`. A missing `files` field and a misordered `types` condition are severity `"warn"`. `PREFLIGHT_CODES` lists every code the function can emit, and `docs/commands.md` documents the same set.
+
+Paths are resolved against the tree that will be published: `publishConfig` path overrides win over the top-level fields, and a `publishConfig.directory` is checked from that directory, using its own `package.json` when it has one.
+
 ```typescript
 const issues = await runPreflightChecks("/path/to/my-lib");
 for (const issue of issues) {
   console.log(`[${issue.severity}] ${issue.code}: ${issue.message}`);
+}
+```
+
+### `PREFLIGHT_CODES`
+
+```typescript
+const PREFLIGHT_CODES: readonly PreflightCode[]
+```
+
+### `PreflightError`
+
+Thrown by `publish()` with `preflight: "enforce"` when a check fails. `issues` holds the blocking issues, and `message` lists them.
+
+```typescript
+class PreflightError extends Error {
+  readonly issues: PreflightIssue[];
 }
 ```
 
@@ -599,8 +629,19 @@ interface HistoryEntry {
 
 type PreflightSeverity = "warn" | "error";
 
+type PreflightMode = "report" | "enforce";
+
+type PreflightCode =
+  | "NO_PACKAGE_JSON"
+  | "INVALID_PACKAGE_JSON"
+  | "EMPTY_FILES"
+  | "MISSING_PATH"
+  | "EXPORTS_PATH_MISSING"
+  | "BIN_PATH_MISSING"
+  | "TYPES_CONDITION_ORDER";
+
 interface PreflightIssue {
-  code: string;
+  code: PreflightCode;
   severity: PreflightSeverity;
   message: string;
 }
