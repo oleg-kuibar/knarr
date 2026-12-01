@@ -6,9 +6,9 @@ Knarr 1.0 promises that scripts, configs, and code written against one 1.x relea
 
 A breaking change to any of these needs a new major version:
 
-- **Commands and flags.** The command names, their flags, and what each flag does, as listed in [commands.md](../commands.md) and `knarr <command> --help`. `gc` stays an alias of `clean`.
+- **Commands and flags.** The command names, their flags, and what each flag does, as listed in [commands.md](../commands.md) and `knarr <command> --help`. `gc` stays an alias of `clean`. A flag a command does not list is a usage error that exits 1, so removing or renaming a flag is a breaking change. Adding one is not.
 - **Exit codes.** `0` means the command did what was asked. Any other code means it did not.
-- **`--json` output.** The shape documented for each command in [commands.md](../commands.md). Every documented key is present on every path, and its type doesn't change. Adding a key is not a breaking change, so parsers must ignore keys they don't know.
+- **`--json` output.** The shape documented for each command in [commands.md](../commands.md). Every documented key is present on every path, and its type doesn't change. Adding a key is not a breaking change, so parsers must ignore keys they don't know. A usage error prints nothing on stdout.
 - **The programmatic API.** The exports of `knarr`, `knarr/vite`, and `knarr/webpack`, with the signatures and options documented in [api.md](../api.md) and [bundlers.md](../bundlers.md).
 - **Configuration.** The `package.json#knarr` fields and the environment variables listed in [commands.md](../commands.md).
 - **On-disk state.** A 1.x release reads the store (`~/.knarr/`), the consumer registry, and each consumer's `.knarr/state.json` written by any earlier 1.x release. `state.json` carries a `version` field. A change to any of these formats must keep reading the old one.

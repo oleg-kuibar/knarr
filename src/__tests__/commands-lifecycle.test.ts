@@ -340,6 +340,20 @@ describe("update", () => {
     expect(run.exitCode).toBe(1);
     expect(run.stderr).toContain('Package "not-linked" is not linked');
   });
+
+  it("reports the preview under --dry-run instead of claiming an update", async () => {
+    await publish(lib);
+    await linkInto(consumer);
+    await writeLibrary(lib, { content: "two" });
+    await publish(lib);
+
+    const run = await runCli(updateCommand, [], { cwd: consumer, flags: ["--dry-run"] });
+
+    expect(run.stdout).toContain("[dry-run]");
+    expect(run.stdout).toContain("mutation(s) would be performed");
+    expect(run.stdout).not.toContain("Updated test-lib");
+    expect(await linkedContent()).not.toContain("two");
+  });
 });
 
 describe("restore", () => {
