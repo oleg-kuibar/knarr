@@ -170,7 +170,7 @@ export async function addKnarrVitePlugin(
 
   const plugins = findTopLevelArray(content, scan, object, "plugins");
   if (plugins.kind === "other") {
-    return { modified: false, error: "config too complex (plugins is not an array literal)" };
+    return { modified: false, error: `config too complex (${plugins.reason})` };
   }
 
   const indent = detectIndent(content);

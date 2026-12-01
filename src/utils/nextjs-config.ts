@@ -67,7 +67,8 @@ function formatArray(entries: string[], indent: string): string {
   if (inline) return `[${entries.join(", ")}]`;
   const lines = entries.map((entry) => {
     const end = entryTextEnd(entry);
-    return `${indent}${indent}${entry.slice(0, end)},${entry.slice(end)}`;
+    const text = end === 0 ? entry : `${entry.slice(0, end)},${entry.slice(end)}`;
+    return `${indent}${indent}${text}`;
   });
   return `[\n${lines.join("\n")}\n${indent}]`;
 }
@@ -120,10 +121,7 @@ export async function addToTranspilePackages(
 
   const value = findTopLevelArray(content, scan, object, "transpilePackages");
   if (value.kind === "other") {
-    return {
-      modified: false,
-      error: "config too complex (transpilePackages is not an array literal)",
-    };
+    return { modified: false, error: `config too complex (${value.reason})` };
   }
 
   const indent = detectIndent(content);
@@ -175,8 +173,13 @@ export async function removeFromTranspilePackages(
   if (value.kind !== "array") return { modified: false };
 
   const entries = parseArrayEntries(value.inner);
-  const kept = entries.filter((entry) => entryPackage(entry) !== packageName);
-  if (kept.length === entries.length) return { modified: false };
+  if (!entries.some((entry) => entryPackage(entry) === packageName)) return { modified: false };
+
+  const kept = entries.flatMap((entry) => {
+    if (entryPackage(entry) !== packageName) return [entry];
+    const comments = entry.slice(0, entryTextStart(entry)).trim();
+    return comments ? [comments] : [];
+  });
 
   const updated =
     content.slice(0, value.start) +

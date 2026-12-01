@@ -95,12 +95,10 @@ export function isLinkEntry(value: unknown): value is LinkEntry {
   );
 }
 
-const CONFIG_EDITS: ReadonlySet<string> = new Set<ConfigEdit>(["transpilePackages", "tailwindSource"]);
-
 function isConfigEdits(value: unknown): value is ConfigEdit[] | undefined {
   return (
     value === undefined ||
-    (Array.isArray(value) && value.every((edit) => typeof edit === "string" && CONFIG_EDITS.has(edit)))
+    (Array.isArray(value) && value.every((edit) => typeof edit === "string"))
   );
 }
 

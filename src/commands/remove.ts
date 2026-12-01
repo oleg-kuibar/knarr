@@ -178,26 +178,30 @@ export async function removeSinglePackage(
     await removeInjected(consumerPath, packageName, link.packageManager, link.version);
   }
 
+  const edits = link.configEdits;
   const bundler = await detectBundler(consumerPath);
-  if (link.configEdits?.includes("transpilePackages") && bundler.type === "next" && bundler.configFile) {
-    const result = await removeFromTranspilePackages(bundler.configFile, packageName);
+  const nextConfig = bundler.type === "next" ? bundler.configFile : undefined;
+  const { findTailwindCss, removeTailwindSource } = await import("../utils/tailwind-source.js");
+  const tailwindCss =
+    edits === undefined || edits.includes("tailwindSource")
+      ? await findTailwindCss(consumerPath)
+      : null;
+
+  if (edits?.includes("transpilePackages") && nextConfig) {
+    const result = await removeFromTranspilePackages(nextConfig, packageName);
     if (result.modified) {
-      verbose(`[remove] Removed ${packageName} from ${basename(bundler.configFile)}`);
+      verbose(`[remove] Removed ${packageName} from ${basename(nextConfig)}`);
     }
   }
 
-  if (link.configEdits?.includes("tailwindSource")) {
-    const { findTailwindCss, removeTailwindSource } = await import("../utils/tailwind-source.js");
-    const tailwindCss = await findTailwindCss(consumerPath);
-    if (tailwindCss) {
-      const twResult = await removeTailwindSource(tailwindCss, packageName);
-      if (twResult.modified) {
-        verbose(`[remove] Removed @source for ${packageName} from ${basename(tailwindCss)}`);
-      }
+  if (edits?.includes("tailwindSource") && tailwindCss) {
+    const twResult = await removeTailwindSource(tailwindCss, packageName);
+    if (twResult.modified) {
+      verbose(`[remove] Removed @source for ${packageName} from ${basename(tailwindCss)}`);
     }
   }
 
-  if (link.configEdits === undefined) {
+  if (edits === undefined && (nextConfig || tailwindCss)) {
     consola.info(
       `This link predates Knarr recording its config edits, so any transpilePackages or @source entry for ${packageName} was left in place. Remove it by hand if Knarr added it.`
     );

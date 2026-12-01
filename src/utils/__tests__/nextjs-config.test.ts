@@ -125,6 +125,29 @@ describe("next.config rewriting edge cases", () => {
     expect(await readFile(configPath(), "utf-8")).toBe(content);
   });
 
+  it("keeps a comment in transpilePackages without leaving a hole in the array", async () => {
+    const before = "module.exports = {\n  transpilePackages: [\n    'shared-ui',\n    // keep this list sorted\n  ],\n};\n";
+    await writeFile(configPath(), before);
+
+    expect(await addToTranspilePackages(configPath(), "my-lib")).toEqual({ modified: true });
+
+    expect(await readFile(configPath(), "utf-8")).toBe(
+      "module.exports = {\n  transpilePackages: [\n    'shared-ui',\n    // keep this list sorted\n    'my-lib',\n  ],\n};\n",
+    );
+    expect(await removeFromTranspilePackages(configPath(), "my-lib")).toEqual({ modified: true });
+    expect(await readFile(configPath(), "utf-8")).toBe(before);
+  });
+
+  it("refuses a quoted transpilePackages key instead of adding a second one", async () => {
+    const content = 'module.exports = {\n  "transpilePackages": ["a"],\n};\n';
+    await writeFile(configPath(), content);
+    expect(await addToTranspilePackages(configPath(), "my-lib")).toEqual({
+      modified: false,
+      error: "config too complex (transpilePackages is a quoted key)",
+    });
+    expect(await readFile(configPath(), "utf-8")).toBe(content);
+  });
+
   it("leaves configs without the package untouched on remove", async () => {
     const content = "module.exports = { transpilePackages: ['a'] };\n";
     await writeFile(configPath(), content);

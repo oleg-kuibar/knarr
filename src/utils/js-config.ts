@@ -2,6 +2,7 @@ import { scanJs, type SourceScan } from "./source-scan.js";
 
 const CONFIG_OBJECT_HEADS = [
   /(^|[^\w$.])defineConfig\s*\(\s*\{/g,
+  /(^|[^\w$.])defineConfig\s*\(\s*(?:\([^()]*\)|[\w$]+)\s*=>\s*\(\s*\{/g,
   /(^|[^\w$.])module\.exports\s*=\s*\{/g,
   /(^|[^\w$.])export\s+default\s*\{/g,
   /(^|[^\w$.])(?:const|let|var)\s+[\w$]*[Cc]onfig[\w$]*\s*(?::[^=;{}]*)?=\s*\{/g,
@@ -19,7 +20,7 @@ export interface ConfigObject {
 export type ArrayValue =
   | { kind: "missing" }
   | { kind: "array"; start: number; end: number; inner: string }
-  | { kind: "other" };
+  | { kind: "other"; reason: string };
 
 /** Locate the exported config object literal, ignoring heads inside comments and strings. */
 export function findConfigObject(content: string, scan: SourceScan): ConfigObject | null {
@@ -42,17 +43,25 @@ export function findTopLevelArray(
   key: string,
 ): ArrayValue {
   const depth = scan.depthAt(object.bodyStart);
-  const pattern = new RegExp(`(^|[^\\w$.])(${key})\\s*:\\s*`, "g");
+  const pattern = new RegExp(`(^|[^\\w$.])(["']?)(${key})\\2\\s*:\\s*`, "g");
 
   for (const match of content.matchAll(pattern)) {
     const keyAt = match.index + (match[1]?.length ?? 0);
     if (keyAt < object.bodyStart || keyAt > object.bodyEnd) continue;
-    if (!scan.isCode(keyAt) || scan.depthAt(keyAt) !== depth) continue;
+    if (scan.depthAt(keyAt) !== depth) continue;
+
+    if (match[2]) {
+      if (scan.isCode(keyAt) || (keyAt > 0 && !scan.isCode(keyAt - 1))) continue;
+      return { kind: "other", reason: `${key} is a quoted key` };
+    }
+    if (!scan.isCode(keyAt)) continue;
 
     const valueAt = match.index + match[0].length;
-    if (content.charAt(valueAt) !== "[") return { kind: "other" };
+    if (content.charAt(valueAt) !== "[" || !scan.isCode(valueAt)) {
+      return { kind: "other", reason: `${key} is not an array literal` };
+    }
     const close = closingIndex(scan, valueAt, "]");
-    if (close === -1) return { kind: "other" };
+    if (close === -1) return { kind: "other", reason: `${key} is not an array literal` };
     return { kind: "array", start: valueAt, end: close + 1, inner: content.slice(valueAt + 1, close) };
   }
 

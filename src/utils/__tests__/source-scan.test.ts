@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { scanCss, scanJs, type SourceScan } from "../source-scan.js";
 
-function code(scan: SourceScan, source: string): string {
+function code(scan: SourceScan): string {
   return Array.from(scan.codeChars(), ([, ch]) => ch).join("").replace(/\s+/g, " ").trim();
 }
 
 function jsCode(source: string): string {
-  return code(scanJs(source), source);
+  return code(scanJs(source));
 }
 
 describe("scanJs", () => {
@@ -57,7 +57,7 @@ describe("scanCss", () => {
   it("keeps // and / as CSS, and still reads comments and strings", () => {
     const source = '@import url(https://x/y);\n/* c */\n@source "a";';
     const scan = scanCss(source);
-    expect(code(scan, source)).toBe("@import url(https://x/y); @source ;");
+    expect(code(scan)).toBe("@import url(https://x/y); @source ;");
     expect(scan.wellFormed).toBe(true);
   });
 

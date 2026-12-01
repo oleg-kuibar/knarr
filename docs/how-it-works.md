@@ -223,11 +223,14 @@ Each consumer project gets a `.knarr/state.json` (gitignored):
       "backupExists": true,
       "packageManager": "npm",
       "buildId": "abc12345",
-      "marked": true
+      "marked": true,
+      "configEdits": ["transpilePackages", "tailwindSource"]
     }
   }
 }
 ```
+
+`configEdits` lists the consumer-config entries `knarr add` wrote for this link, and `knarr remove` takes back only those, so an entry you wrote yourself stays. A link made by 1.0.0-canary.3 or earlier has no `configEdits`, so `remove` leaves both entries in place and says so.
 
 Backups live in `.knarr/backups/<pkg>/`. That's the version your package manager installed, which `knarr remove` puts back. Knarr writes a `.knarr-injected` file into every package directory it injects, so it can tell its own copy from a reinstall. If your package manager reinstalled the package since the link, the marker is gone, and `remove` keeps that install and deletes the older backup. A `.knarr/backups/.previous-<pkg>` directory can appear after an interrupted backup replacement, and the next `restore`, `push` or `remove` cleans it up.
 

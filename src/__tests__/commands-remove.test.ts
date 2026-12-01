@@ -276,6 +276,26 @@ describe("knarr remove", () => {
     expect(await readFile(css, "utf-8")).toContain('@source "node_modules/test-lib";');
   });
 
+  it("still leaves the entries alone when a link made before configEdits is re-linked", async () => {
+    const config = join(sb.consumer, "next.config.js");
+    const css = join(sb.consumer, "app.css");
+    await writeFile(config, "module.exports = {\n  transpilePackages: ['test-lib'],\n};\n");
+    await writeFile(css, '@import "tailwindcss";\n@source "node_modules/test-lib";\n');
+    await linkLib(sb);
+    const state = await readJson(statePath());
+    delete state.links["test-lib"].configEdits;
+    await writeJson(statePath(), state);
+
+    await linkLib(sb);
+
+    expect((await readJson(statePath())).links["test-lib"].configEdits).toBeUndefined();
+
+    await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer });
+
+    expect(await readFile(config, "utf-8")).toContain("transpilePackages: ['test-lib']");
+    expect(await readFile(css, "utf-8")).toContain('@source "node_modules/test-lib";');
+  });
+
   it("records which consumer-config entries it added", async () => {
     await writeFile(join(sb.consumer, "next.config.js"), "module.exports = {};\n");
     await writeFile(join(sb.consumer, "app.css"), '@import "tailwindcss";\n');

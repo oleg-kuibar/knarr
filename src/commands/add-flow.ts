@@ -160,12 +160,12 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
   }
 
   await warnVersionMismatch(consumerPath, packageName, entry.version);
-  const configEdits = [
-    ...new Set([
-      ...(existingLink?.configEdits ?? []),
-      ...(await configureBundler(consumerPath, packageName, resolvedPackageManager)),
-    ]),
-  ];
+  const madeEdits = await configureBundler(consumerPath, packageName, resolvedPackageManager);
+  const predatesConfigEdits = existingLink !== null && existingLink.configEdits === undefined;
+  const configEdits =
+    predatesConfigEdits && madeEdits.length === 0
+      ? undefined
+      : [...new Set([...(existingLink?.configEdits ?? []), ...madeEdits])];
   await handleMissingDeps(
     entry,
     consumerPath,

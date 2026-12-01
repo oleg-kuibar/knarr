@@ -218,6 +218,38 @@ describe("vite config rewriting edge cases", () => {
     expect(topLevelPlugins(out)).toEqual([["react", "knarr"]]);
   });
 
+  it("adds and removes knarr() in a defineConfig callback config", async () => {
+    const before = [
+      'import { defineConfig } from "vite";',
+      'import react from "@vitejs/plugin-react";',
+      "",
+      "export default defineConfig(({ mode }) => ({",
+      "  plugins: [react()],",
+      "  define: { MODE: JSON.stringify(mode) },",
+      "}));",
+      "",
+    ].join("\n");
+
+    const added = await add(before);
+    expect(added.result).toEqual({ modified: true });
+    expect(() => parseAst(added.out)).not.toThrow();
+    expect(pluginNames(added.out)).toEqual(["react", "knarr"]);
+
+    const { out } = await remove(added.out);
+    expect(out).not.toContain("knarr");
+    expect(() => parseAst(out)).not.toThrow();
+    expect(out).toContain("plugins: [react()],");
+    expect(out).toContain("define: { MODE: JSON.stringify(mode) },");
+  });
+
+  it("refuses a quoted plugins key instead of adding a second one", async () => {
+    const content = 'export default {\n  "plugins": [react()],\n};\n';
+    expect(await add(content)).toEqual({
+      result: { modified: false, error: "config too complex (plugins is a quoted key)" },
+      out: content,
+    });
+  });
+
   it("refuses a config with an unterminated string", async () => {
     const content = 'export default {\n  base: "/app/,\n  plugins: [],\n};\n';
     expect(await add(content)).toEqual({
