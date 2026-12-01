@@ -8,7 +8,8 @@ import { inject, refreshBackupFromInstall } from "../core/injector.js";
 import { Timer } from "../utils/timer.js";
 import { suppressHumanOutput, output } from "../utils/output.js";
 import { errorWithSuggestion } from "../utils/errors.js";
-import { verbose } from "../utils/logger.js";
+import { isDryRun, verbose } from "../utils/logger.js";
+import { printDryRunReport } from "../utils/dry-run.js";
 import { warnVersionMismatch } from "../utils/validators.js";
 import { inspectProjectPackageManager } from "../utils/package-manager.js";
 import type { LinkEntry } from "../types.js";
@@ -118,7 +119,9 @@ export default defineCommand({
             await warnVersionMismatch(consumerPath, packageName, entry.version);
 
             consola.success(
-              `Updated ${packageName}@${entry.version} (${result.copied} files changed)`
+              isDryRun()
+                ? `[dry-run] Would update ${packageName}@${entry.version} (${result.copied} files would change)`
+                : `Updated ${packageName}@${entry.version} (${result.copied} files changed)`
             );
             return "updated" as const;
           } catch (err) {
@@ -138,11 +141,12 @@ export default defineCommand({
       else failed++;
     }
 
-    const parts = [`${updated} updated`, `${skipped} unchanged`];
+    const parts = [`${updated} ${isDryRun() ? "to update" : "updated"}`, `${skipped} unchanged`];
     if (missing > 0) parts.push(`${missing} missing`);
     if (failed > 0) parts.push(`${failed} failed`);
     consola.info(`Update complete: ${parts.join(", ")} in ${timer.elapsed()}`);
     output({ updated, skipped, missing, failed, elapsed: timer.elapsedMs() } satisfies UpdateOutput);
+    if (isDryRun()) printDryRunReport();
     if (missing > 0 || failed > 0) process.exitCode = 1;
   },
 });

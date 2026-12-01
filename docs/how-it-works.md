@@ -229,6 +229,8 @@ Each consumer project gets a `.knarr/state.json` (gitignored):
 }
 ```
 
+Knarr reads this file as untrusted input. A link whose name is not a package name, or whose version is not a version, cannot be turned into a store or `node_modules` path, so Knarr drops it, names it in a warning, and refuses to write the file until you remove it. Its other links keep working, which is why `knarr status`, `list`, `doctor` and `explain` still run while `knarr add` asks you to fix the file first.
+
 Backups live in `.knarr/backups/<pkg>/`. That's the version your package manager installed, which `knarr remove` puts back. Knarr writes a `.knarr-injected` file into every package directory it injects, so it can tell its own copy from a reinstall. If your package manager reinstalled the package since the link, the marker is gone, and `remove` keeps that install and deletes the older backup. A `.knarr/backups/.previous-<pkg>` directory can appear after an interrupted backup replacement, and the next `restore`, `push` or `remove` cleans it up.
 
 The global registry at `~/.knarr/consumers.json` maps packages to projects:
@@ -240,7 +242,7 @@ The global registry at `~/.knarr/consumers.json` maps packages to projects:
 }
 ```
 
-This lets `knarr push` know which projects to update.
+This lets `knarr push` know which projects to update. Paths are stored with forward slashes and compared the way the platform's filesystem compares them, so on Windows one project reached through two spellings of its path is one registration.
 
 ## Hash strategy
 

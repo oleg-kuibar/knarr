@@ -93,17 +93,36 @@ export function isLinkEntry(value: unknown): value is LinkEntry {
   );
 }
 
-export function parseConsumerState(value: unknown): ConsumerState | null {
+export function isValidPackageIdentity(name: string, version: string): boolean {
+  try {
+    validatePackageIdentity(name, version);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export interface ParsedConsumerState {
+  state: ConsumerState;
+  droppedLinks: string[];
+}
+
+export function parseConsumerState(value: unknown): ParsedConsumerState | null {
   if (typeof value !== "object" || value === null) return null;
   const v = value as Record<string, unknown>;
   if (v.version !== "1") return null;
   if (typeof v.links !== "object" || v.links === null) return null;
   const links = ownRecord<LinkEntry>();
+  const droppedLinks: string[] = [];
   for (const [name, entry] of Object.entries(v.links)) {
     if (!isLinkEntry(entry)) return null;
+    if (!isValidPackageIdentity(name, entry.version)) {
+      droppedLinks.push(name);
+      continue;
+    }
     links[name] = entry;
   }
-  return { ...(v as Omit<ConsumerState, "links">), links };
+  return { state: { ...(v as Omit<ConsumerState, "links">), links }, droppedLinks };
 }
 
 /**
