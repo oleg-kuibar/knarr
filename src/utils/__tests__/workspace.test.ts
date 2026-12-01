@@ -2,8 +2,9 @@ import { describe, expect, it } from "vitest";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { filterPublishableWorkspaceGraph, parseCatalogs } from "../workspace.js";
+import { buildWorkspaceGraph, filterPublishableWorkspaceGraph, parseCatalogs } from "../workspace.js";
 import type { WorkspaceGraph } from "../workspace.js";
+import { createWorkspace } from "../../__tests__/helpers/workspace.js";
 
 describe("filterPublishableWorkspaceGraph", () => {
   it("removes private packages and edges to them", () => {
@@ -32,6 +33,21 @@ describe("filterPublishableWorkspaceGraph", () => {
 
     expect(filtered.packages.map((pkg) => pkg.name)).toEqual(["public-lib"]);
     expect([...filtered.adjacency.get("public-lib")!]).toEqual([]);
+  });
+});
+
+describe("buildWorkspaceGraph", () => {
+  it("finds packages listed by a flow-style pnpm-workspace.yaml", async () => {
+    const root = await createWorkspace([{ name: "a" }, { name: "b" }]);
+    try {
+      await writeFile(join(root, "pnpm-workspace.yaml"), "packages: ['packages/*']\n");
+
+      const graph = await buildWorkspaceGraph(root);
+
+      expect(graph.packages.map((pkg) => pkg.name).sort()).toEqual(["a", "b"]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });
 
