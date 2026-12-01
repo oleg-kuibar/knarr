@@ -8,6 +8,9 @@
 - A `files` entry with a glob, such as `"dist/**/*.js"`, is watched again. Without a build command Knarr watches the directories in `package.json#files`, and chokidar 6 has no glob support, so such an entry matched nothing and only the initial push ever ran. Knarr now watches the directory above the first glob segment, `dist` here, and the package directory for a root-level glob such as `"*.js"` (#85).
 - On Windows, stopping watch mode stops the build it started. The build ran under `cmd.exe`, and closing the watcher terminated only that shell, leaving the build writing into your package seconds after Knarr had gone. The whole process tree is now terminated. Linux and macOS still stop only the shell (#104).
 - `pnpm-workspace.yaml` with a flow-style list, `packages: ['packages/*']`, finds its packages. The parser only read block-style `- packages/*` entries, so `--all` and workspace version rewriting saw an empty workspace (#85).
+- On Windows, commands no longer exit 1 because another program had a file open or had marked one read-only (#82).
+  - Writing `.knarr/state.json` now retries for about a second while a reader holds it open. Windows refuses to replace an open file, so a Vite or Webpack dev server watching that file was enough to make `knarr add`, `knarr push` and `knarr remove` exit 1 after they had already injected the package, leaving the link untracked.
+  - Injecting now clears the read-only attribute on a file it is replacing. One read-only file in a library's build output used to fail every push after the first and leave the consumer on the old build, and because Windows copies the attribute along with the file, the first push was what put it there.
 
 ## 1.0.0-canary.3
 
