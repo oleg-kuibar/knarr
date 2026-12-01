@@ -11,7 +11,7 @@ import {
   updateConsumerState,
 } from "../core/tracker.js";
 import { getStoreEntry, listStoreEntries } from "../core/store.js";
-import { resolveInjectionTarget } from "../core/injector.js";
+import { linkedTargetIsKnarrCopy, resolveInjectionTarget } from "../core/injector.js";
 import { exists, isNodeError } from "../utils/fs.js";
 import {
   getConsumerKnarrDir,
@@ -316,6 +316,13 @@ export async function runDoctorDiagnostics(
         name: `node_modules: ${name}`,
         status: "fail",
         message: `Missing from node_modules. Run 'knarr restore'.`,
+        unfixableReason: MANUAL_STEP.inject,
+      });
+    } else if (!(await linkedTargetIsKnarrCopy(consumerPath, name, link))) {
+      await addCheck({
+        name: `node_modules: ${name}`,
+        status: "fail",
+        message: `The package manager replaced Knarr's copy. Run 'knarr restore'.`,
         unfixableReason: MANUAL_STEP.inject,
       });
     } else {

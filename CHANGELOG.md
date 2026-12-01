@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- `knarr status`, `knarr explain` and `knarr doctor` now flag a linked package whose installed copy the package manager replaced, for example after `npm ci`, instead of reporting it healthy. They report the replaced copy like a missing one and suggest `knarr restore`. `status` also checks the resolved pnpm and Yarn target rather than `node_modules/<name>`.
+
 ## 1.0.0-canary.7
 
 Eighth 1.0 release candidate, published under the `canary` dist-tag. It settles the surface that 1.0 freezes. The `--json` keys follow one naming rule, `readConsumerState()` says when it can't trust the state file, a missing entry point stops a publish, the public API is trimmed to what `docs/api.md` documents, `doPushAll()` returns what it pushed, `doctor --fix` no longer reports a failed repair as done, a failed command runs its cleanup before it exits 1, an error's suggestion prints on stderr where `--json` keeps it, the NDJSON stream carries only `push` events, and the Vite and Webpack plugins reload reliably after a link, including in WebContainers.

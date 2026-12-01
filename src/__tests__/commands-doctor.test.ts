@@ -143,6 +143,17 @@ describe("knarr doctor", () => {
     });
   });
 
+  it("fails a copy the package manager replaced", async () => {
+    await linkLib(sb);
+    await rm(installed(), { recursive: true, force: true });
+    await mkdir(installed(), { recursive: true });
+    await writeJson(join(installed(), "package.json"), { name: "test-lib", version: "1.0.0" });
+    expect((await doctor()).find("node_modules: test-lib")).toMatchObject({
+      status: "fail",
+      message: "The package manager replaced Knarr's copy. Run 'knarr restore'.",
+    });
+  });
+
   it("fails a link whose store entry is gone", async () => {
     await linkLib(sb);
     for (const entry of await readdir(join(sb.home, "store"))) {
