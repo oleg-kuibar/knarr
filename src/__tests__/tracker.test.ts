@@ -123,6 +123,138 @@ describe("consumer paths that differ only by case", () => {
   });
 });
 
+describe("consumers registry format", () => {
+  const readRegistryFile = async () => JSON.parse(await readFile(registryPath, "utf-8"));
+
+  it("writes the versioned form", async () => {
+    const { registerConsumer } = await import("../core/tracker.js");
+
+    await registerConsumer("my-lib", consumer);
+
+    expect(await readRegistryFile()).toEqual({
+      version: "1",
+      consumers: { "my-lib": [normalizePath(consumer)] },
+    });
+  });
+
+  it("round-trips the versioned form", async () => {
+    const { getConsumers, registerConsumer } = await import("../core/tracker.js");
+    await writeFile(
+      registryPath,
+      JSON.stringify({ version: "1", consumers: { "other-lib": ["/elsewhere"] } })
+    );
+
+    await registerConsumer("my-lib", consumer);
+
+    expect(await getConsumers("other-lib")).toEqual(["/elsewhere"]);
+    expect(await getConsumers("my-lib")).toEqual([normalizePath(consumer)]);
+  });
+
+  it("reads the legacy flat form and migrates it on the next write", async () => {
+    const { getConsumers, registerConsumer } = await import("../core/tracker.js");
+    await writeFile(registryPath, JSON.stringify({ "other-lib": ["/elsewhere"] }));
+
+    expect(await getConsumers("other-lib")).toEqual(["/elsewhere"]);
+
+    await registerConsumer("my-lib", consumer);
+
+    expect(await readRegistryFile()).toEqual({
+      version: "1",
+      consumers: { "other-lib": ["/elsewhere"], "my-lib": [normalizePath(consumer)] },
+    });
+  });
+
+  it("migrates a legacy file holding packages named like the format fields", async () => {
+    const { getConsumers, registerConsumer } = await import("../core/tracker.js");
+    await writeFile(
+      registryPath,
+      JSON.stringify({ version: ["/app-a"], consumers: ["/app-b"] })
+    );
+
+    expect(await getConsumers("version")).toEqual(["/app-a"]);
+    expect(await getConsumers("consumers")).toEqual(["/app-b"]);
+
+    await registerConsumer("my-lib", consumer);
+
+    expect(await readRegistryFile()).toEqual({
+      version: "1",
+      consumers: {
+        version: ["/app-a"],
+        consumers: ["/app-b"],
+        "my-lib": [normalizePath(consumer)],
+      },
+    });
+  });
+
+  it("writes the same bytes when a registration is repeated", async () => {
+    const { registerConsumer } = await import("../core/tracker.js");
+
+    await registerConsumer("my-lib", consumer);
+    const first = await readFile(registryPath, "utf-8");
+    await registerConsumer("my-lib", consumer);
+
+    expect(await readFile(registryPath, "utf-8")).toBe(first);
+  });
+
+  it("refuses to write over a file a newer Knarr wrote", async () => {
+    const { getConsumers, registerConsumer } = await import("../core/tracker.js");
+    const newer = JSON.stringify({ version: "2", consumers: { "my-lib": ["/app-a"] } });
+    await writeFile(registryPath, newer);
+
+    await expect(registerConsumer("my-lib", consumer)).rejects.toThrow(
+      /format version "2", which a newer version of Knarr wrote/
+    );
+    expect(await readFile(registryPath, "utf-8")).toBe(newer);
+    expect(await getConsumers("my-lib")).toEqual([]);
+  });
+
+  it("makes clean delete nothing when a newer Knarr wrote the registry", async () => {
+    const cleanCommand = await import("../commands/clean.js");
+    const newer = JSON.stringify({ version: "2", consumers: {} });
+    await writeFile(registryPath, newer);
+    const entryDir = join(knarrHome, "store", "foo@1.0.0");
+    await mkdir(join(entryDir, "package"), { recursive: true });
+    await writeFile(
+      join(entryDir, ".knarr-meta.json"),
+      JSON.stringify({
+        contentHash: "sha256:abc",
+        publishedAt: new Date(Date.now() - 10 * 60_000).toISOString(),
+        sourcePath: "/src/foo",
+      })
+    );
+
+    await expect(cleanCommand.default.run?.({ args: { yes: true } } as any)).rejects.toThrow(
+      /newer version of Knarr/
+    );
+    expect(await exists(entryDir)).toBe(true);
+    expect(await readFile(registryPath, "utf-8")).toBe(newer);
+  });
+
+  it("makes doctor fail the global registry check for a newer format", async () => {
+    const { runDoctorDiagnostics } = await import("../commands/doctor.js");
+    await writeFile(registryPath, JSON.stringify({ version: "2", consumers: {} }));
+
+    const result = await runDoctorDiagnostics(consumer);
+
+    const check = result.results.find((r) => r.name === "Global registry");
+    expect(check?.status).toBe("fail");
+    expect(check?.message).toMatch(/newer version of Knarr/);
+    expect(check?.unfixableReason).toContain("Upgrade Knarr");
+  });
+
+  it("makes doctor pass the global registry check for a legacy file", async () => {
+    const { runDoctorDiagnostics } = await import("../commands/doctor.js");
+    await writeFile(registryPath, JSON.stringify({ "my-lib": ["/app-a", "/app-b"] }));
+
+    const result = await runDoctorDiagnostics(consumer);
+
+    expect(result.results.find((r) => r.name === "Global registry")).toMatchObject({
+      status: "pass",
+      message: "1 packages, 2 consumer registrations",
+    });
+  });
+});
+
 describe("consumer state keys", () => {
   it("does not report a link for a package named like an Object.prototype member", async () => {
     const { readConsumerState } = await import("../core/tracker.js");

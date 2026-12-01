@@ -439,7 +439,7 @@ Performs three cleanup passes:
 2. **Unreferenced store entries** — removes packages from `~/.knarr/store/` that are not linked by any active consumer.
 3. **Orphaned temp directories** — removes the `<entry>.tmp-<pid>-<ms>` and `<entry>.old-<ms>` directories an interrupted publish leaves in `~/.knarr/store/`, and the `<build-id>.tmp-<pid>-<ms>` directories it leaves in an entry's `history/`. The age comes from the timestamp in the name, and directories younger than 5 minutes are kept because their publish may still be running.
 
-Safe to run at any time. Does not affect packages that are actively linked. Reports reclaimed disk space after cleanup. If `~/.knarr/consumers.json` is corrupt, `clean` exits with an error and deletes nothing.
+Safe to run at any time. Does not affect packages that are actively linked. Reports reclaimed disk space after cleanup. If `~/.knarr/consumers.json` is corrupt, or a newer Knarr wrote its format, `clean` exits with an error and deletes nothing.
 
 JSON output: `{ removedConsumers, removedPackages, removedEntries, removedOrphans, reclaimedBytes, elapsed }`, all numbers. A declined confirmation prints the same shape, reporting the stale consumer registrations already cleaned and zero for the rest.
 
@@ -465,7 +465,7 @@ Checks performed:
 | Check | What it verifies |
 |---|---|
 | Store directory | Exists and reports entry count |
-| Global registry | `consumers.json` exists and reports registration count; fails when the file is corrupt |
+| Global registry | `consumers.json` exists and reports registration count; fails when the file is corrupt or a newer Knarr wrote its format |
 | Consumer state | `.knarr/state.json` has linked packages |
 | Store entries | Each linked package has a matching store entry |
 | Content hash | Store and consumer hashes are in sync |
