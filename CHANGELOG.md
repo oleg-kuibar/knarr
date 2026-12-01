@@ -1,6 +1,12 @@
 # Changelog
 
-## 1.0.0-canary.3
+## Unreleased
+
+### Fixes
+
+- On Windows, commands no longer exit 1 because another program had a file open or had marked one read-only (#82).
+  - Writing `.knarr/state.json` now retries for about a second while a reader holds it open. Windows refuses to replace an open file, so a Vite or Webpack dev server watching that file was enough to make `knarr add`, `knarr push` and `knarr remove` exit 1 after they had already injected the package, leaving the link untracked.
+  - Injecting now clears the read-only attribute on a file it is replacing. One read-only file in a library's build output used to fail every push after the first and leave the consumer on the old build, and because Windows copies the attribute along with the file, the first push was what put it there.
 
 Fourth 1.0 release candidate, published under the `canary` dist-tag. Knarr now publishes exactly the files `npm pack` would, `knarr remove` restores the package your package manager last installed, injecting keeps a package's nested `node_modules/`, linking never replaces another package's bin command, history holds only real builds, and the Webpack plugin works on webpack 5.105.
 

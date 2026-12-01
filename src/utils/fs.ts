@@ -1,4 +1,5 @@
 import {
+  chmod,
   copyFile,
   cp,
   lstat,
@@ -98,7 +99,7 @@ export async function copyWithCoW(
   const tmp = `${dest}${COPY_TEMP_MARKER}${process.pid}-${randomUUID()}`;
   try {
     await copyToFreshFile(src, tmp, volumeRoot(dest));
-    await renameOverLockedTarget(tmp, dest);
+    await renameOverLockedTarget(tmp, dest, { clearReadOnlyTarget: true });
   } catch (err) {
     await rm(tmp, { force: true });
     throw err;
@@ -124,7 +125,12 @@ function isInFlightCopyTemp(path: string): boolean {
 const RENAME_RETRY_DELAYS_MS = [10, 20, 40, 80, 160, 300, 400];
 const WINDOWS_LOCK_CODES = new Set(["EPERM", "EACCES", "EBUSY"]);
 
-async function renameOverLockedTarget(from: string, to: string): Promise<void> {
+async function renameOverLockedTarget(
+  from: string,
+  to: string,
+  options: { clearReadOnlyTarget?: boolean } = {}
+): Promise<void> {
+  let triedClearingReadOnly = false;
   for (const delay of RENAME_RETRY_DELAYS_MS) {
     try {
       await rename(from, to);
@@ -132,10 +138,26 @@ async function renameOverLockedTarget(from: string, to: string): Promise<void> {
     } catch (err) {
       // Windows refuses to replace a file another process opened without FILE_SHARE_DELETE until it closes it.
       if (process.platform !== "win32" || !isNodeError(err) || !WINDOWS_LOCK_CODES.has(err.code ?? "")) throw err;
+      if (options.clearReadOnlyTarget === true && !triedClearingReadOnly) {
+        triedClearingReadOnly = true;
+        if (await clearReadOnlyAttribute(to)) continue;
+      }
       await sleep(delay);
     }
   }
   await rename(from, to);
+}
+
+// Windows cannot replace a file carrying FILE_ATTRIBUTE_READONLY, and waiting never clears it.
+async function clearReadOnlyAttribute(path: string): Promise<boolean> {
+  try {
+    const stats = await lstat(path);
+    if (!stats.isFile() || (stats.mode & 0o200) !== 0) return false;
+    await chmod(path, stats.mode | 0o200);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 async function copyToFreshFile(src: string, dest: string, root: string): Promise<void> {
@@ -446,7 +468,7 @@ export async function atomicWriteFile(
   const tmpPath = `${filePath}.tmp-${process.pid}-${randomUUID()}`;
   try {
     await writeFile(tmpPath, data);
-    await rename(tmpPath, filePath);
+    await renameOverLockedTarget(tmpPath, filePath);
   } catch (err) {
     await rm(tmpPath, { force: true });
     throw err;
