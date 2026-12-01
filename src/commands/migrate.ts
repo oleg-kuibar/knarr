@@ -10,11 +10,13 @@ import { isDryRun, isJsonOutput } from "../utils/logger.js";
 import { printDryRunReport, recordMutation } from "../utils/dry-run.js";
 import { addPackageToConsumer, readPackageNameFromSource } from "./add-flow.js";
 import { devLoopHint } from "../utils/hints.js";
+import { exitWithError } from "../utils/errors.js";
 import { objectField, parseJsonObject } from "../utils/json.js";
 
 interface MigrateOptions {
   yes?: boolean;
   from?: string;
+  check?: boolean;
 }
 
 export interface MigrateResult {
@@ -41,13 +43,20 @@ export default defineCommand({
       description: "Skip confirmation prompts",
       default: false,
     },
+    check: {
+      type: "boolean",
+      description: "Run pre-flight validation checks before publishing --from",
+      negativeDescription: "Skip pre-flight validation checks",
+      default: true,
+    },
   },
   async run({ args }) {
     suppressHumanOutput();
     await runMigrate({
       yes: args.yes,
       from: args.from,
-    });
+      check: args.check,
+    }).catch(exitWithError);
   },
 });
 
@@ -104,6 +113,28 @@ export async function runMigrate(options: MigrateOptions = {}): Promise<MigrateR
     );
   }
 
+  const sources = await resolveMigrationSources(packages, options);
+  const linkedPackages: string[] = [];
+  const plannedLinks: string[] = [];
+
+  for (const source of sources) {
+    const command = `knarr add ${source.packageName} --from ${source.sourcePath}`;
+    if (isDryRun()) {
+      recordMutation({ type: "command-skip", path: projectDir, detail: command });
+      plannedLinks.push(command);
+      continue;
+    }
+
+    await addPackageToConsumer({
+      packageArg: source.packageName,
+      from: source.sourcePath,
+      yes: options.yes ?? false,
+      check: options.check,
+      emitOutput: false,
+    });
+    linkedPackages.push(source.packageName);
+  }
+
   await cleanupPackageJson(pkgPath);
   if (hasYalcDir) {
     await removeDir(yalcDir);
@@ -117,29 +148,6 @@ export async function runMigrate(options: MigrateOptions = {}): Promise<MigrateR
       await rm(yalcLockPath, { force: true });
     }
     consola.success("Removed yalc.lock");
-  }
-
-  const sources = await resolveMigrationSources(packages, options);
-  const linkedPackages: string[] = [];
-  const plannedLinks: string[] = [];
-
-  if (sources.length > 0) {
-    for (const source of sources) {
-      const command = `knarr add ${source.packageName} --from ${source.sourcePath}`;
-      if (isDryRun()) {
-        recordMutation({ type: "command-skip", path: projectDir, detail: command });
-        plannedLinks.push(command);
-        continue;
-      }
-
-      await addPackageToConsumer({
-        packageArg: source.packageName,
-        from: source.sourcePath,
-        yes: options.yes ?? false,
-        emitOutput: false,
-      });
-      linkedPackages.push(source.packageName);
-    }
   }
 
   consola.log("");

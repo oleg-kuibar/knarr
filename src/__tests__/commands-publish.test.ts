@@ -86,6 +86,20 @@ describe("knarr publish", () => {
     expect(run.stderr).toContain("No package.json found");
   });
 
+  it("publishes a package whose exports use a wildcard", async () => {
+    await writeJson(join(sb.lib, "package.json"), {
+      name: "test-lib",
+      version: "1.0.0",
+      files: ["dist"],
+      main: "dist/index.js",
+      exports: { ".": "./dist/index.js", "./*": { types: "./dist/*.d.ts", default: "./dist/*.js" } },
+    });
+    const run = await runCli(publishCommand, [], { cwd: sb.lib, flags: [] });
+    expect(run.exitCode).toBeUndefined();
+    expect(run.stderr).not.toContain("EXPORTS_PATH_MISSING");
+    expect(await exists(storePackage("test-lib"))).toBe(true);
+  });
+
   it("skips pre-flight checks with --no-check", async () => {
     await writeJson(join(sb.lib, "package.json"), { name: "test-lib", version: "1.0.0", files: ["dist"], main: "dist/missing.js" });
     const run = await runCli(publishCommand, ["--no-check"], { cwd: sb.lib, flags: [] });

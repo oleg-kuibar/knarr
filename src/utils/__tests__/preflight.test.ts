@@ -139,9 +139,85 @@ describe("runPreflightChecks", () => {
     expect(await codes()).toEqual([]);
   });
 
-  it("checks types before typings and treats a directory as missing", async () => {
+  it("resolves types through its index and ignores typings when types is a string", async () => {
     await writePackage({ name: "x", files: ["dist"], types: "dist", typings: "missing.d.ts" }, ["dist/index.d.ts"]);
+    expect(await codes()).toEqual([]);
+  });
+
+  it("errors when no candidate for types exists", async () => {
+    await writePackage({ name: "x", files: ["dist"], types: "dist", typings: "missing.d.ts" }, ["dist/index.js"]);
     expect(await messages()).toEqual(['"types" points to "dist" which does not exist']);
+  });
+
+  it("accepts extensionless main, module and typings the way Node and TypeScript resolve them", async () => {
+    await writePackage(
+      { name: "x", files: ["lib", "types"], main: "lib/index", module: "lib", typings: "types/index" },
+      ["lib/index.js", "types/index.d.ts"],
+    );
+    expect(await codes()).toEqual([]);
+  });
+
+  it("accepts a wildcard export whose static directory exists", async () => {
+    await writePackage({ name: "x", files: ["dist"], exports: { ".": "./dist/a.js", "./*": "./dist/*.js" } }, [
+      "dist/a.js",
+    ]);
+    expect(await codes()).toEqual([]);
+  });
+
+  it("accepts a wildcard inside nested conditions", async () => {
+    await writePackage(
+      {
+        name: "x",
+        files: ["dist"],
+        exports: { "./*": { types: "./dist/*.d.ts", node: { import: "./dist/*.mjs" }, default: "./dist/*.js" } },
+      },
+      ["dist/a.js"],
+    );
+    expect(await codes()).toEqual([]);
+  });
+
+  it("errors when a wildcard export's static directory is missing", async () => {
+    await writePackage({ name: "x", files: ["dist"], exports: { "./*": "./nope/*.js" } }, ["dist/a.js"]);
+    expect(await messages()).toEqual([
+      'exports["./*"] points to "./nope/*.js" which does not exist',
+    ]);
+  });
+
+  it("accepts a legacy folder export target", async () => {
+    await writePackage({ name: "x", files: ["lib"], exports: { "./lib/": "./lib/" } }, ["lib/a.js"]);
+    expect(await codes()).toEqual([]);
+  });
+
+  it("errors when a legacy folder export target is missing", async () => {
+    await writePackage({ name: "x", files: ["lib"], exports: { "./lib/": "./gone/" } }, ["lib/a.js"]);
+    expect(await codes()).toEqual(["EXPORTS_PATH_MISSING"]);
+  });
+
+  it("accepts a fallback array when one entry exists", async () => {
+    await writePackage(
+      {
+        name: "x",
+        files: ["dist"],
+        exports: {
+          ".": ["./dist/missing.js", "./dist/a.js"],
+          "./b": { import: ["./dist/missing.mjs", "./dist/a.js"] },
+          "./c": [{ import: "./dist/missing.mjs" }, "./dist/a.js"],
+        },
+      },
+      ["dist/a.js"],
+    );
+    expect(await codes()).toEqual([]);
+  });
+
+  it("errors when no entry of a fallback array exists", async () => {
+    await writePackage({
+      name: "x",
+      files: ["dist"],
+      exports: { ".": ["./dist/a.js", { import: "./dist/b.mjs" }] },
+    });
+    expect(await messages()).toEqual([
+      'exports["."] lists "./dist/a.js", a condition map, and none of them exist',
+    ]);
   });
 
   it("errors for missing paths anywhere in the exports map, including nested conditions", async () => {

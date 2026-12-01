@@ -40,16 +40,19 @@ knarr migrate --from ../my-lib
 This command:
 
 1. Reads `yalc.lock` to find which packages were linked via yalc
-2. Removes `file:.yalc/` references from `package.json` (dependencies, devDependencies, peerDependencies)
-3. Deletes the `.yalc/` directory
-4. Deletes `yalc.lock`
-5. Prints next steps
+2. Publishes and links the `--from` source, when one is given
+3. Removes `file:.yalc/` references from `package.json` (dependencies, devDependencies, peerDependencies)
+4. Deletes the `.yalc/` directory
+5. Deletes `yalc.lock`
+6. Prints next steps
 
-For a one-package migration, pass `--from` to clean up yalc, publish the local package, and link it in one pass:
+For a one-package migration, pass `--from` to publish the local package, link it, and clean up yalc in one pass:
 
 ```bash
 npx knarr migrate --from ../my-lib
 ```
+
+The link comes before the cleanup, so a publish Knarr refuses, such as one that fails a [pre-flight check](commands.md#knarr-check), leaves your yalc setup in place. Fix the package and run the same command again, or pass `--no-check` to publish anyway.
 
 Without `--from`, `migrate` cleans up yalc artifacts and prints the exact `knarr add --from <path>` follow-up commands.
 

@@ -490,19 +490,20 @@ Flags:
 
 | Flag | Description |
 |---|---|
-| `--from <path>` | Publish and link a local package after cleanup (best for one-package yalc migrations) |
+| `--from <path>` | Publish and link a local package before cleanup (best for one-package yalc migrations) |
 | `-y, --yes` | Skip confirmation prompts |
+| `--no-check` | Skip pre-flight validation checks before publishing `--from` |
 
 Detects yalc usage in the current project and cleans it up:
 
 1. Reads `yalc.lock` to identify previously linked packages
-2. Removes `file:.yalc/` references from `package.json`
-3. Deletes the `.yalc/` directory
-4. Deletes `yalc.lock`
-5. Optionally publishes and links a local source path when `--from` is provided
+2. Publishes and links a local source path when `--from` is provided
+3. Removes `file:.yalc/` references from `package.json`
+4. Deletes the `.yalc/` directory
+5. Deletes `yalc.lock`
 6. Prints next steps (`knarr init`, `knarr add`, or `knarr dev`)
 
-If no yalc usage is detected, it exits without changes. See [Migrating from yalc](migrating-from-yalc.md) for a full guide.
+Linking comes first so that a refused publish, such as a pre-flight error, leaves the yalc setup in place to retry with. If no yalc usage is detected, it exits without changes. See [Migrating from yalc](migrating-from-yalc.md) for a full guide.
 
 JSON output: `{ migrated, packages, linkedPackages, plannedLinks, elapsed }`. `packages` and `linkedPackages` list package names; `plannedLinks` lists the `knarr add` commands a dry run would run.
 
@@ -573,13 +574,20 @@ Checks performed:
 |---|---|---|
 | `NO_PACKAGE_JSON` | error | The directory has a package.json |
 | `INVALID_PACKAGE_JSON` | error | The package.json parses as JSON |
-| `MISSING_PATH` | error | `main`, `module`, `types`, `typings` and a string `exports` point at files that exist |
-| `EXPORTS_PATH_MISSING` | error | All paths in the `exports` map exist on disk |
+| `MISSING_PATH` | error | `main`, `module`, `types`, `typings` and a string `exports` resolve to a file |
+| `EXPORTS_PATH_MISSING` | error | Every target in the `exports` map resolves on disk |
 | `BIN_PATH_MISSING` | error | `bin` entry points exist on disk |
 | `EMPTY_FILES` | warn | `files` field is present in package.json |
 | `TYPES_CONDITION_ORDER` | warn | `types` condition comes before `import`/`require`/`default` |
 
 Paths are checked against the tree that will be published. `publishConfig.main`, `publishConfig.exports` and the other path overrides win over the top-level fields, and a `publishConfig.directory` is checked from that directory, using its own package.json when it has one.
+
+A path counts as resolved the way the runtime resolves it, not as a literal file name:
+
+- `main` and `module` resolve as the path itself, with a `.js`, `.json` or `.node` extension added, or as a directory holding `index` with one of those extensions. So `main: "lib/index"` and `module: "lib"` are fine.
+- `types` and `typings` resolve the same way with `.d.ts`, so `typings: "types/index"` is fine.
+- An `exports` target containing `*` is checked only as far as the directory in front of the `*`, because the rest is substituted per subpath. A target ending in `/` is checked as a directory.
+- An `exports` target that is an array is an error only when none of its entries resolve, because the runtime needs one. A `null` target is not exported and is never an error.
 
 Pre-flight checks also run before `knarr publish`, `knarr push`, `knarr add --from` and `knarr use`. An error stops those commands before anything reaches the store, and the message lists the issues. Pass `--no-check` to publish anyway. Watch modes (`knarr push --watch`, `knarr dev`) print the same errors and push anyway, because a save during a build often leaves an entry point missing for a moment and the watcher has to survive it.
 

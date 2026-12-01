@@ -664,6 +664,31 @@ describe("migrate", () => {
     expect(JSON.parse(pkgText).dependencies).toEqual({ react: "^18.0.0" });
   });
 
+  it("refuses a pre-flight error before touching yalc, and links it with --no-check", async () => {
+    await writeYalc(["test-lib"]);
+    await writeFile(
+      join(lib, "package.json"),
+      JSON.stringify({ name: "test-lib", version: "1.0.0", files: ["dist"], main: "dist/missing.js" }, null, 2)
+    );
+    const pkgBefore = await readFile(join(consumer, "package.json"), "utf-8");
+
+    const refused = await runCli(migrateCommand, ["--yes", "--from", lib], { cwd: consumer, flags: [] });
+
+    expect(refused.exitCode).toBe(1);
+    expect(refused.stderr).toContain("[MISSING_PATH]");
+    expect(await exists(join(consumer, ".yalc"))).toBe(true);
+    expect(await exists(join(consumer, "yalc.lock"))).toBe(true);
+    expect(await readFile(join(consumer, "package.json"), "utf-8")).toBe(pkgBefore);
+    expect(await exists(join(consumer, "node_modules", "test-lib"))).toBe(false);
+
+    const forced = await runCli(migrateCommand, ["--yes", "--from", lib, "--no-check"], { cwd: consumer, flags: [] });
+
+    expect(forced.exitCode).toBeUndefined();
+    expect(await exists(join(consumer, ".yalc"))).toBe(false);
+    expect(await exists(join(consumer, "yalc.lock"))).toBe(false);
+    expect(await linkedContent()).toContain("one");
+  });
+
   it("plans the link under --dry-run without removing anything", async () => {
     await writeYalc(["test-lib"]);
     const pkgBefore = await readFile(join(consumer, "package.json"), "utf-8");
