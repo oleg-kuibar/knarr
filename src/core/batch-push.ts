@@ -19,7 +19,7 @@ export interface PushAllOptions extends PushOptions {
   skipPackages?: Iterable<string>;
 }
 
-export interface PushAllOutput {
+export interface PushAllSummary {
   packageCount: number;
   pushed: number;
   failedPackages: string[];
@@ -28,26 +28,37 @@ export interface PushAllOutput {
   summaries: PushSummary[];
 }
 
+/** Thrown by `doPushAll()` after the run when any package failed to push. */
+export class PushAllError extends Error {
+  readonly summary: PushAllSummary;
+
+  constructor(message: string, summary: PushAllSummary) {
+    super(message);
+    this.name = "PushAllError";
+    this.summary = summary;
+  }
+}
+
 /**
  * Push all workspace packages in topological (dependency-first) order.
  * Each package is published and injected sequentially to ensure
  * dependencies are available before dependents.
  *
  * Resolves with the same aggregate that `knarr push --all --json` prints.
- * Throws a `CycleError` for a dependency cycle, and an `Error` after the run
- * when any package failed to push.
+ * Throws a `CycleError` for a dependency cycle, and a `PushAllError` carrying
+ * the same aggregate after the run when any package failed to push.
  */
 export async function doPushAll(
   startDir: string,
   options: PushAllOptions = {}
-): Promise<PushAllOutput> {
+): Promise<PushAllSummary> {
   const timer = new Timer();
 
   const discovered = await buildWorkspaceGraph(startDir);
   const graph = filterPublishableWorkspaceGraph(discovered);
   if (graph.packages.length === 0) {
     consola.warn("No publishable workspace packages found");
-    const empty: PushAllOutput = {
+    const empty: PushAllSummary = {
       packageCount: 0,
       pushed: 0,
       failedPackages: [],
@@ -120,7 +131,7 @@ export async function doPushAll(
     }
   }
 
-  const result: PushAllOutput = {
+  const result: PushAllSummary = {
     packageCount: ordered.length,
     pushed: success,
     failedPackages: failed,
@@ -139,7 +150,7 @@ export async function doPushAll(
     (details.length > 0 ? ` (${details.join(", ")})` : "");
   if (failed.length > 0) {
     consola.warn(summaryMessage);
-    throw new Error(`Failed to push ${failed.length} workspace package(s)`);
+    throw new PushAllError(`Failed to push ${failed.length} workspace package(s)`, result);
   }
   if (skipped.length > 0) {
     consola.warn(summaryMessage);

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { doPushAll } from "../core/batch-push.js";
+import { doPushAll, PushAllError } from "../core/batch-push.js";
 import { getStoreEntry } from "../core/store.js";
 import { CycleError } from "../utils/topo-sort.js";
 import { consola } from "../utils/console.js";
@@ -78,9 +78,12 @@ describe("doPushAll", () => {
       { name: "z-core", scripts: { preknarr: "node -e \"process.exit(3)\"" } },
     ]);
 
-    await expect(doPushAll(root, { runScripts: false })).rejects.toThrow(
-      "Failed to push 1 workspace package(s)"
-    );
+    const failure = doPushAll(root, { runScripts: false });
+    await expect(failure).rejects.toThrow("Failed to push 1 workspace package(s)");
+    await expect(failure).rejects.toBeInstanceOf(PushAllError);
+    await expect(failure).rejects.toMatchObject({
+      summary: { packageCount: 4, pushed: 1, failedPackages: ["z-core"] },
+    });
 
     expect(await publishOrder(root)).toEqual(["solo"]);
     expect(await inStore("z-core")).toBe(false);
