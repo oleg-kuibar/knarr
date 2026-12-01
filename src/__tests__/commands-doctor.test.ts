@@ -24,15 +24,26 @@ interface Check {
   fixable: boolean;
   fixed: boolean;
   fixes: string[];
-  unfixableReason?: string;
+  unfixableReason: string | null;
 }
 
 const installed = () => join(sb.consumer, "node_modules", "test-lib");
 const consumerPkg = () => join(sb.consumer, "package.json");
 
-async function doctor(args: string[] = [], flags: string[] = ["--json"]) {
-  const run = await runCli(doctorCommand, args, { cwd: sb.consumer, flags });
+function expectFixableMeansNoReason(checks: Check[]): void {
+  for (const check of checks) {
+    if (check.status === "pass") continue;
+    expect(
+      check.fixable,
+      `${check.name} must carry an unfixableReason exactly when it is not fixable`
+    ).toBe(check.unfixableReason === null);
+  }
+}
+
+async function doctor(args: string[] = [], flags: string[] = ["--json"], cwd: string = sb.consumer) {
+  const run = await runCli(doctorCommand, args, { cwd, flags });
   const checks: Check[] = run.json.results;
+  expectFixableMeansNoReason(checks);
   const unresolved = checks.some((c) => c.status === "fail" && !c.fixed);
   expect(run.exitCode).toBe(unresolved ? 1 : undefined);
   const find = (name: string) => {
@@ -321,6 +332,70 @@ describe("knarr doctor", () => {
 
     await rm(consumerPkg());
     expect((await doctor()).find("Postinstall restore")).toMatchObject({ status: "warn", message: "No package.json found." });
+  });
+
+  it("refuses to set up a directory that has no package.json", async () => {
+    const bare = join(sb.home, "not-a-project");
+    await mkdir(bare);
+
+    const { json, find } = await doctor(["--fix"], ["--json"], bare);
+    for (const name of ["Consumer state", ".gitignore", "Postinstall restore"]) {
+      expect(find(name)).toMatchObject({
+        fixable: false,
+        fixed: false,
+        unfixableReason: expect.stringContaining("package.json"),
+      });
+    }
+    expect(json.fixedCount).toBe(0);
+    expect(await readdir(bare)).toEqual([]);
+  });
+
+  it("refuses to repair a project whose package.json is not valid JSON", async () => {
+    await writeFile(consumerPkg(), "{not json");
+
+    const { json, find } = await doctor(["--fix"]);
+    expect(find("Postinstall restore")).toMatchObject({
+      status: "fail",
+      fixable: false,
+      fixed: false,
+      unfixableReason: expect.stringContaining("valid JSON"),
+    });
+    expect(json.failureCount).toBeGreaterThan(0);
+    expect(await readFile(consumerPkg(), "utf-8")).toBe("{not json");
+    expect(await exists(join(sb.consumer, ".knarr"))).toBe(false);
+    expect(await exists(join(sb.consumer, ".gitignore"))).toBe(false);
+  });
+
+  it("counts only the warnings --fix left unresolved", async () => {
+    const { json } = await doctor(["--fix"]);
+    const stillWarning = json.results.filter((c: Check) => c.status === "warn" && !c.fixed);
+    expect(json.warningCount).toBe(stillWarning.length);
+    expect(json.fixedCount).toBe(3);
+    expect(json.results.filter((c: Check) => c.name === "Consumer state")).toHaveLength(1);
+  });
+
+  it("marks a Vite config it cannot rewrite as unfixable", async () => {
+    const config = join(sb.consumer, "vite.config.ts");
+    await writeFile(config, "export default function () {\n  return {};\n}\n");
+
+    const { find } = await doctor(["--fix"]);
+    expect(find("Vite integration")).toMatchObject({
+      status: "warn",
+      fixable: false,
+      fixed: false,
+      unfixableReason: expect.stringContaining("too complex"),
+    });
+    expect(await readFile(config, "utf-8")).not.toContain("knarr");
+  });
+
+  it("records a fix that throws on its own check and still prints the document", async () => {
+    await mkdir(join(sb.consumer, ".gitignore"));
+
+    const { json, find } = await doctor(["--fix"]);
+    expect(find(".gitignore")).toMatchObject({ status: "fail", fixable: false, fixed: false });
+    expect(find(".gitignore").unfixableReason).toBeTruthy();
+    expect(json.fixedCount).toBeGreaterThan(0);
+    expect(json.failureCount).toBe(1);
   });
 
   it("prints results, fixes, and a summary for humans", async () => {
