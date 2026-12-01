@@ -431,7 +431,7 @@ async function runLifecycleHook(
     });
 
     const timer = setTimeout(() => {
-      killProcessTree(child);
+      void killProcessTree(child);
       reject(new Error(`${hookName} script timed out after ${timeoutMs / 1000}s. Increase KNARR_HOOK_TIMEOUT env var if the script needs more time.`));
     }, timeoutMs);
 

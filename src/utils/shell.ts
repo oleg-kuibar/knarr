@@ -39,24 +39,64 @@ export function spawnShell(
 }
 
 /**
- * Terminate a child process together with everything it spawned.
+ * Terminate a child process together with everything it spawned. Resolves
+ * once the signals are sent and never rejects.
  *
- * On Windows the child of `spawnShell()` is `cmd.exe`, and terminating it
- * leaves the command it started running, so the tree is killed through
- * `taskkill /t`. On POSIX only the shell gets SIGTERM, so a command the shell
- * forked, which dash does even for a simple command, keeps running.
+ * Terminating only the shell that `spawnShell()` starts leaves the command it
+ * forked running: `cmd.exe` always forks, and dash does even for a simple
+ * command. Windows kills the tree through `taskkill /t`. POSIX reads the
+ * process table with `ps` before signalling, because a descendant whose shell
+ * has exited is reparented and can no longer be found; without `ps` only the
+ * shell is terminated.
  */
-export function killProcessTree(child: ChildProcess): void {
-  if (child.exitCode !== null || child.signalCode !== null) return;
+export async function killProcessTree(child: ChildProcess): Promise<void> {
   const pid = child.pid;
-  if (process.platform === "win32" && pid !== undefined) {
-    const killer = spawn("taskkill", ["/pid", String(pid), "/t", "/f"], {
-      stdio: "ignore",
-    });
-    killer.on("error", () => {});
+  if (pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
+  if (process.platform === "win32") {
+    await readOutput("taskkill", ["/pid", String(pid), "/t", "/f"]);
     return;
   }
-  child.kill("SIGTERM");
+  const processTable = await readOutput("ps", ["-A", "-o", "pid=", "-o", "ppid="]);
+  for (const target of [pid, ...descendantPids(pid, processTable)]) {
+    sendTerminate(target);
+  }
+}
+
+function readOutput(executable: string, args: readonly string[]): Promise<string> {
+  return new Promise((resolve) => {
+    const chunks: Buffer[] = [];
+    const reader = spawn(executable, args, { stdio: ["ignore", "pipe", "ignore"] });
+    reader.stdout?.on("data", (chunk: Buffer) => chunks.push(chunk));
+    reader.on("error", () => resolve(""));
+    reader.on("close", () => resolve(Buffer.concat(chunks).toString("utf8")));
+  });
+}
+
+export function descendantPids(root: number, processTable: string): number[] {
+  const children = new Map<number, number[]>();
+  for (const line of processTable.split("\n")) {
+    const [pid, parent] = line.trim().split(/\s+/).map(Number);
+    if (pid === undefined || parent === undefined || !Number.isInteger(pid) || !Number.isInteger(parent)) continue;
+    children.set(parent, [...(children.get(parent) ?? []), pid]);
+  }
+  const found: number[] = [];
+  const pending = [root];
+  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+    for (const pid of children.get(next) ?? []) {
+      if (pid === root || found.includes(pid)) continue;
+      found.push(pid);
+      pending.push(pid);
+    }
+  }
+  return found;
+}
+
+function sendTerminate(pid: number): boolean {
+  try {
+    return process.kill(pid, "SIGTERM");
+  } catch {
+    return false;
+  }
 }
 
 /** Quote one argument for a cmd.exe command line. */
