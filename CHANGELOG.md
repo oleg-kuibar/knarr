@@ -11,6 +11,11 @@
 - On Windows, commands no longer exit 1 because another program had a file open or had marked one read-only (#82).
   - Writing `.knarr/state.json` now retries for about a second while a reader holds it open. Windows refuses to replace an open file, so a Vite or Webpack dev server watching that file was enough to make `knarr add`, `knarr push` and `knarr remove` exit 1 after they had already injected the package, leaving the link untracked.
   - Injecting now clears the read-only attribute on a file it is replacing. One read-only file in a library's build output used to fail every push after the first and leave the consumer on the old build, and because Windows copies the attribute along with the file, the first push was what put it there.
+- `KNARR_HOOK_TIMEOUT` is validated. A value that is not a whole number of milliseconds, such as `abc`, made every hook time out at once with "timed out after NaNs". Knarr now stops before running the hook and names the variable and the accepted range, 1 to 2147483647 (#88).
+- On Windows, a lifecycle hook that times out is stopped along with everything it started. Only its `cmd.exe` shell was terminated, so the script kept running after the publish had failed. Linux and macOS still stop only the shell (#104).
+- `catalog:` versions resolve when `pnpm-workspace.yaml` indents the named catalogs under `catalogs:` by any amount, such as four spaces. Only two-space indentation was read, so the store copy kept the unresolved `catalog:` specifier (#88).
+- pnpm with `nodeLinker: hoisted` no longer warns that a declared package is not installed in the pnpm virtual store. Knarr reads the linker from `node_modules/.modules.yaml` and treats the install as a plain `node_modules` layout (#88).
+- `knarr add`, `knarr use` and `knarr publish` print an expected refusal, such as a corrupt `.knarr/state.json` or a Windows `EPERM`, as a message and a suggestion instead of a stack trace. `--verbose` still shows the stack (#88).
 
 ## 1.0.0-canary.3
 

@@ -75,70 +75,40 @@ export async function parseCatalogs(workspaceRoot: string): Promise<Catalogs> {
 
   const lines = content.split(/\r?\n/);
 
-  type State = "top" | "default-catalog" | "named-catalogs" | "named-catalog-entries";
-  let state: State = "top";
-  let currentNamedCatalog = "";
+  let state: "top" | "default-catalog" | "named-catalogs" = "top";
+  let headerIndent: number | null = null;
+  let currentNamedCatalog: OwnRecord<string> | undefined;
 
   for (const line of lines) {
-    // Skip empty lines and comments
     if (line.trim() === "" || line.trim().startsWith("#")) continue;
 
     const indent = line.length - line.trimStart().length;
 
-    // Top-level keys (no indent)
     if (indent === 0) {
-      if (line.startsWith("catalog:")) {
-        state = "default-catalog";
-        // Inline value like `catalog: { ... }` is not used in practice
-        continue;
-      }
-      if (line.startsWith("catalogs:")) {
-        state = "named-catalogs";
-        continue;
-      }
-      // Any other top-level key resets state
-      state = "top";
+      state = line.startsWith("catalog:")
+        ? "default-catalog"
+        : line.startsWith("catalogs:") ? "named-catalogs" : "top";
+      headerIndent = null;
+      currentNamedCatalog = undefined;
       continue;
     }
 
-    // Inside `catalog:` — 2-space indented key-value pairs
-    if (state === "default-catalog" && indent >= 2) {
+    if (state === "default-catalog") {
       const kv = parseKeyValue(line);
       if (kv) result.default[kv[0]] = kv[1];
       continue;
     }
 
-    // Inside `catalogs:` — 2-space indent = named catalog header
-    if (state === "named-catalogs" && indent >= 2 && indent < 4) {
-      const trimmed = line.trim();
-      if (trimmed.endsWith(":")) {
-        currentNamedCatalog = trimmed.slice(0, -1);
-        result.named[currentNamedCatalog] = ownRecord();
-        state = "named-catalog-entries";
+    if (state === "named-catalogs") {
+      headerIndent ??= indent;
+      if (indent <= headerIndent) {
+        const trimmed = line.trim();
+        currentNamedCatalog = trimmed.endsWith(":") ? ownRecord() : undefined;
+        if (currentNamedCatalog) result.named[trimmed.slice(0, -1)] = currentNamedCatalog;
+        continue;
       }
-      continue;
-    }
-
-    // Inside a named catalog — 4-space indented key-value pairs
-    if (state === "named-catalog-entries" && indent >= 4) {
       const kv = parseKeyValue(line);
-      const catalog = currentNamedCatalog ? result.named[currentNamedCatalog] : undefined;
-      if (kv && catalog) {
-        catalog[kv[0]] = kv[1];
-      }
-      continue;
-    }
-
-    // 2-space indent but we're in named-catalog-entries → new named catalog or exit
-    if (state === "named-catalog-entries" && indent >= 2 && indent < 4) {
-      const trimmed = line.trim();
-      if (trimmed.endsWith(":")) {
-        currentNamedCatalog = trimmed.slice(0, -1);
-        result.named[currentNamedCatalog] = ownRecord();
-      } else {
-        state = "named-catalogs";
-      }
-      continue;
+      if (kv && currentNamedCatalog) currentNamedCatalog[kv[0]] = kv[1];
     }
   }
 

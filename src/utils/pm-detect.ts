@@ -1,7 +1,7 @@
 import { readFile, stat } from "node:fs/promises";
 import { join, dirname } from "node:path";
 import type { PackageManager } from "../types.js";
-import { parseJsonObject } from "./json.js";
+import { parseJsonObject, stringField } from "./json.js";
 
 /** Valid package manager names */
 const VALID_PMS: ReadonlySet<string> = new Set(["npm", "pnpm", "yarn", "bun"]);
@@ -219,6 +219,46 @@ async function findYarnrcScalar(
 
     const parent = dirname(dir);
     if (parent === dir) return null;
+    dir = parent;
+  }
+}
+
+/**
+ * Read a top-level string field from pnpm's `node_modules/.modules.yaml`.
+ */
+export function pnpmModulesManifestField(content: string, key: string): string | null {
+  try {
+    const value = stringField(parseJsonObject(content), key)?.trim();
+    if (value) return value;
+  } catch {
+    // pnpm has used YAML-compatible metadata; fall back to a top-level scalar scan.
+  }
+
+  const match = content.match(new RegExp(`^${key}:\\s*(.+?)\\s*$`, "m"));
+  if (!match) return null;
+
+  let value = (match[1] ?? "").trim().replace(/\s+#.*$/, "");
+  if (
+    (value.startsWith("\"") && value.endsWith("\"")) ||
+    (value.startsWith("'") && value.endsWith("'"))
+  ) {
+    value = value.slice(1, -1);
+  }
+  return value || null;
+}
+
+/**
+ * Whether the nearest pnpm install at or above projectDir used
+ * `nodeLinker: hoisted`, read from the `node_modules/.modules.yaml` pnpm writes.
+ */
+export async function isPnpmHoistedInstall(projectDir: string): Promise<boolean> {
+  let dir = projectDir;
+  for (;;) {
+    const content = await readFile(join(dir, "node_modules", ".modules.yaml"), "utf-8").catch(() => null);
+    if (content !== null) return pnpmModulesManifestField(content, "nodeLinker") === "hoisted";
+
+    const parent = dirname(dir);
+    if (parent === dir) return false;
     dir = parent;
   }
 }
