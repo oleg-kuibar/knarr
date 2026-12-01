@@ -6,7 +6,7 @@ import { consola } from "../utils/console.js";
 import { findStoreEntry, getStoreEntry } from "../core/store.js";
 import { publish, type PublishResult } from "../core/publisher.js";
 import { inject, backupExisting, checkMissingDeps, isDeclaredConsumerDependency, refreshBackupFromInstall } from "../core/injector.js";
-import { addLink, registerConsumer, getLink, warnOnCorruptRegistry } from "../core/tracker.js";
+import { addLink, registerConsumer, readConsumerState, unreliableStateMessage, warnOnRefusedRegistryWrite } from "../core/tracker.js";
 import { exists } from "../utils/fs.js";
 import { inspectProjectPackageManager } from "../utils/package-manager.js";
 import type { ResolvedPackageManager } from "../utils/package-manager.js";
@@ -17,7 +17,7 @@ import { addToTranspilePackages } from "../utils/nextjs-config.js";
 import { getConsumerStatePath } from "../utils/paths.js";
 import { Timer } from "../utils/timer.js";
 import { output } from "../utils/output.js";
-import { errorWithSuggestion } from "../utils/errors.js";
+import { UserError } from "../utils/user-error.js";
 import { isDryRun, verbose, isJsonOutput } from "../utils/logger.js";
 import { printDryRunReport, recordMutation } from "../utils/dry-run.js";
 import { warnVersionMismatch } from "../utils/validators.js";
@@ -27,14 +27,16 @@ import {
 } from "../utils/validators.js";
 import type { ConfigEdit, LinkEntry } from "../types.js";
 import { parseJson } from "../utils/json.js";
+import { preflightMode } from "../utils/preflight.js";
 
-type InjectCounts = Pick<AddPackageResult, "copied" | "skipped" | "binLinks">;
+type InjectCounts = Pick<AddPackageResult, "copied" | "skipped" | "binLinkCount">;
 
 interface AddPackageOptions {
   packageArg: string;
   from?: string;
   build?: string;
   skipBuild?: boolean;
+  check?: boolean;
   yes?: boolean;
   timer?: Timer;
   emitOutput?: boolean;
@@ -45,7 +47,7 @@ export interface AddPackageResult {
   version: string;
   copied: number;
   skipped: number;
-  binLinks: number;
+  binLinkCount: number;
   elapsed: number;
   buildCmd: string | null;
   buildRan: boolean;
@@ -87,8 +89,7 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
     try {
       validatePackageVersion(pinnedVersion);
     } catch {
-      errorWithSuggestion(`Invalid package version "${pinnedVersion}" in "${options.packageArg}".`);
-      process.exit(1);
+      throw new UserError(`Invalid package version "${pinnedVersion}" in "${options.packageArg}".`);
     }
   }
 
@@ -96,8 +97,15 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
   const resolvedPackageManager = projectPackageManager.resolve();
   const pm = resolvedPackageManager.packageManager;
   if (!resolvedPackageManager.nodeModulesCompatible) {
-    consola.error(resolvedPackageManager.incompatibilityReason);
-    process.exit(1);
+    throw new UserError(resolvedPackageManager.incompatibilityReason);
+  }
+
+  const stateRead = await readConsumerState(consumerPath);
+  if (!stateRead.reliable) {
+    throw new UserError(
+      `${unreliableStateMessage(consumerPath, stateRead.reason)} ` +
+        `Refusing to link, which would overwrite backups and config Knarr cannot see.`
+    );
   }
 
   if (options.from) {
@@ -112,7 +120,9 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
     buildRan = buildResult.ran;
     buildSkipped = buildResult.skipped;
     consola.info(`Publishing from ${fromPath}...`);
-    published = await publish(fromPath);
+    published = await publish(fromPath, {
+      preflight: preflightMode(options.check !== false, false),
+    });
   }
 
   const linkVersion = pinnedVersion ?? (published?.name === packageName ? published.version : undefined);
@@ -125,14 +135,11 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
     consola.info(
       `[dry-run] Would link ${published.name}@${published.version} -> node_modules/${packageName} (consumer changes are not listed until the package is in the store)`
     );
-    return finish(published.version, { copied: 0, skipped: 0, binLinks: 0 }, []);
+    return finish(published.version, { copied: 0, skipped: 0, binLinkCount: 0 }, []);
   }
   if (!entry) {
     const versionHint = pinnedVersion ? `@${pinnedVersion}` : "";
-    errorWithSuggestion(
-      `Package "${packageName}${versionHint}" not found in store. Run 'knarr publish' in the package directory first, or use --from <path>.`
-    );
-    process.exit(1);
+    throw new UserError(`Package "${packageName}${versionHint}" not found in store.`);
   }
 
   const needsInit = !(await exists(getConsumerStatePath(consumerPath)));
@@ -142,7 +149,7 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
   }
   consola.info(`Detected package manager: ${pm}`);
 
-  const existingLink = await getLink(consumerPath, packageName);
+  const existingLink = stateRead.state.links[packageName] ?? null;
   if (existingLink) {
     if (existingLink.version === entry.version) {
       consola.info(`Updating ${packageName}@${entry.version} (already linked)`);
@@ -178,8 +185,8 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
     `Linked ${packageName}@${entry.version} -> node_modules/${packageName} (${result.copied} files copied, ${result.skipped} unchanged)`
   );
 
-  if (result.binLinks > 0) {
-    consola.info(`Created ${result.binLinks} bin link(s)`);
+  if (result.binLinkCount > 0) {
+    consola.info(`Created ${result.binLinkCount} bin link(s)`);
   }
 
   const linkEntry: LinkEntry = {
@@ -194,17 +201,10 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
     configEdits,
   };
   await addLink(consumerPath, packageName, linkEntry);
-  await registerConsumer(packageName, consumerPath).catch(warnOnCorruptRegistry);
+  await registerConsumer(packageName, consumerPath).catch(warnOnRefusedRegistryWrite);
   // Keep installs from silently dropping the link (refreshes the recorded CLI path).
   await ensureRestoreHook(consumerPath);
-  if (!(await isDeclaredConsumerDependency(consumerPath, packageName))) {
-    // Plain installs re-apply links via postinstall, but `npm install <pkg>`
-    // skips the root postinstall and prunes undeclared packages.
-    consola.info(
-      `${packageName} isn't in package.json, so adding or removing other packages can prune it. ` +
-        "Run `knarr restore` afterwards, or add it to dependencies."
-    );
-  }
+  await warnIfUndeclared(consumerPath, packageName);
 
   const nextSteps = sourcePath
     ? [`cd ${sourcePath} && knarr dev`]
@@ -213,36 +213,32 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
     consola.info(`Next: ${devLoopHint(sourcePath, process.cwd(), await workspaceRootFor(sourcePath))}`);
   }
 
-  const { copied, skipped, binLinks } = result;
-  return finish(entry.version, { copied, skipped, binLinks }, nextSteps);
+  const { copied, skipped, binLinkCount } = result;
+  return finish(entry.version, { copied, skipped, binLinkCount }, nextSteps);
 }
 
 export async function readPackageNameFromSource(sourcePath: string): Promise<string> {
   const resolved = resolve(sourcePath);
   if (!(await exists(resolved))) {
-    errorWithSuggestion(`Source path not found: ${resolved}`);
-    process.exit(1);
+    throw new UserError(`Source path not found: ${resolved}`);
   }
 
   const pkgPath = join(resolved, "package.json");
   if (!(await exists(pkgPath))) {
-    errorWithSuggestion(`No package.json found at ${pkgPath}. Pass a package directory to 'knarr use'.`);
-    process.exit(1);
+    throw new UserError(`No package.json found at ${pkgPath}. Pass a package directory to 'knarr use'.`);
   }
 
   let pkg: unknown;
   try {
     pkg = parseJson(await readFile(pkgPath, "utf-8"));
   } catch (err) {
-    errorWithSuggestion(
+    throw new UserError(
       `Could not read package.json at ${pkgPath}: ${err instanceof Error ? err.message : String(err)}`
     );
-    process.exit(1);
   }
 
   if (!pkg || typeof pkg !== "object" || typeof (pkg as { name?: unknown }).name !== "string") {
-    errorWithSuggestion(`package.json at ${pkgPath} must include a package name for 'knarr use'.`);
-    process.exit(1);
+    throw new UserError(`package.json at ${pkgPath} must include a package name for 'knarr use'.`);
   }
 
   const name = (pkg as { name: string }).name.trim();
@@ -273,10 +269,9 @@ function validatePackageNameArg(packageName: string, original: string): void {
   try {
     validatePackageNameStrict(packageName);
   } catch {
-    errorWithSuggestion(
+    throw new UserError(
       `Invalid package name "${original}". Use format: package-name or @scope/package-name.`
     );
-    process.exit(1);
   }
 }
 
@@ -313,9 +308,6 @@ async function maybeBuildSource(
       consola.info("Skipping build before publish");
       return { buildCmd, ran: false, skipped: true };
     }
-  } else if (!explicit && isJsonOutput() && !options.yes) {
-    verbose(`[add] Detected build command but skipping in json mode: ${buildCmd}`);
-    return { buildCmd, ran: false, skipped: true };
   }
 
   consola.info(
@@ -325,9 +317,7 @@ async function maybeBuildSource(
   );
   const ok = await runShellCommand(buildCmd, sourcePath);
   if (!ok) {
-    errorWithSuggestion(`Build command failed: ${buildCmd}`);
-    await explainBuildFailure(sourcePath);
-    process.exit(1);
+    throw new UserError(`Build command failed: ${buildCmd}`, await buildFailureHints(sourcePath));
   }
 
   return { buildCmd, ran: true, skipped: false };
@@ -346,15 +336,14 @@ async function workspaceRootFor(sourcePath: string): Promise<string | null> {
   return members.some((dir) => resolve(dir) === target) ? root : null;
 }
 
-/** Point at the two common, fixable causes of a failed pre-publish build. */
-async function explainBuildFailure(sourcePath: string): Promise<void> {
+async function buildFailureHints(sourcePath: string): Promise<string[]> {
+  const hints: string[] = [];
   if (!(await exists(join(sourcePath, "node_modules")))) {
     const pm = (await inspectProjectPackageManager(sourcePath)).resolve().packageManager;
-    consola.info(
-      `Suggestion: ${sourcePath} has no node_modules. Run \`${pm} install\` there, then retry.`
-    );
+    hints.push(`${sourcePath} has no node_modules. Run \`${pm} install\` there, then retry.`);
   }
-  consola.info("Suggestion: if the package is already built, re-run with --skip-build.");
+  hints.push("if the package is already built, re-run with --skip-build.");
+  return hints;
 }
 
 async function handleMissingDeps(
@@ -490,4 +479,14 @@ function runShellCommand(cmd: string, cwd: string): Promise<boolean> {
     child.on("close", (code) => resolve(code === 0));
     child.on("error", () => resolve(false));
   });
+}
+
+export async function warnIfUndeclared(consumerPath: string, packageName: string): Promise<void> {
+  if (await isDeclaredConsumerDependency(consumerPath, packageName)) return;
+  // Plain installs re-apply links via postinstall, but `npm install <pkg>`
+  // skips the root postinstall and prunes undeclared packages.
+  consola.info(
+    `${packageName} isn't in package.json, so adding or removing other packages can prune it. ` +
+      "Run `knarr restore` afterwards, or add it to dependencies."
+  );
 }

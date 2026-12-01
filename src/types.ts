@@ -55,6 +55,27 @@ export interface ConsumerState {
   links: OwnRecord<LinkEntry>;
 }
 
+/**
+ * Why `.knarr/state.json` cannot be trusted to list a project's links:
+ * `corrupt` is not valid JSON or not a valid state file, `newer-version`
+ * declares a schema version this Knarr does not understand, `dropped-links`
+ * holds entries that are not a resolvable package name and version, and
+ * `unreadable` failed to read for any other reason.
+ */
+export type UnreliableStateReason =
+  | "corrupt"
+  | "newer-version"
+  | "dropped-links"
+  | "unreadable";
+
+/**
+ * A read of `.knarr/state.json`. When `reliable` is false, `state` does not
+ * list every link the project has, so a command must not report success from it.
+ */
+export type ConsumerStateRead =
+  | { state: ConsumerState; reliable: true }
+  | { state: ConsumerState; reliable: false; reason: UnreliableStateReason };
+
 /** Global consumers registry (~/.knarr/consumers.json): package name → consumer project paths */
 export type ConsumersRegistry = OwnRecord<string[]>;
 
@@ -74,7 +95,7 @@ export interface HistoryEntry {
 
 /** Options for the watch mode */
 export interface WatchOptions {
-  /** Glob patterns to watch (default: src, lib, dist) */
+  /** Glob patterns to watch (default: src, lib) */
   patterns?: string[];
   /** Build command to run before publishing */
   buildCmd?: string;
@@ -86,10 +107,6 @@ export interface WatchOptions {
   notify?: boolean;
   /** Prefix for log lines, e.g. the package name when several watchers run (dev --all) */
   label?: string;
-  /** Enable awaitWriteFinish for large/slow writes (auto-enabled when no buildCmd) */
-  awaitWriteFinish?:
-    | boolean
-    | { stabilityThreshold: number; pollInterval: number };
 }
 
 /** Package.json fields we care about */

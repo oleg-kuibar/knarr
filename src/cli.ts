@@ -12,10 +12,10 @@ import {
   type CommandDef,
   type SubCommandsDef,
 } from "citty";
-import { initFlags, isJsonOutput, isVerbose } from "./utils/logger.js";
+import { initFlags, isJsonOutput } from "./utils/logger.js";
 import { showBanner } from "./utils/banner.js";
 import { consola } from "./utils/console.js";
-import { errorWithSuggestion } from "./utils/errors.js";
+import { reportCommandError } from "./utils/errors.js";
 import { findUnknownFlag, GLOBAL_ARGS, type UnknownFlag } from "./utils/flags.js";
 import { output } from "./utils/output.js";
 
@@ -77,9 +77,9 @@ if (!hasSubcommand && !wantsHelpOrVersion && !isJsonOutput() && process.stdin.is
 async function showInteractiveMenu(): Promise<string | null> {
   // Show brief status
   try {
-    const { readConsumerStateSafe } = await import("./core/tracker.js");
+    const { readConsumerState } = await import("./core/tracker.js");
     const { resolve } = await import("node:path");
-    const { state } = await readConsumerStateSafe(resolve("."));
+    const { state } = await readConsumerState(resolve("."));
     const linkCount = Object.keys(state.links).length;
     if (linkCount > 0) {
       consola.info(`${linkCount} package(s) linked in this project`);
@@ -128,10 +128,8 @@ function isUsageError(err: unknown): boolean {
 }
 
 async function reportRunError(err: unknown): Promise<void> {
-  if (isVerbose() && err instanceof Error && err.stack) consola.debug(err.stack);
   if (isUsageError(err) && !isJsonOutput()) await printUsage();
-  errorWithSuggestion(err instanceof Error ? err.message : String(err));
-  process.exit(1);
+  reportCommandError(err);
 }
 
 function reportUnknownFlag(unknown: UnknownFlag): void {
@@ -140,7 +138,7 @@ function reportUnknownFlag(unknown: UnknownFlag): void {
   consola.error(
     `Unknown flag "${unknown.flag}" for '${scope}'.${didYouMean} Run '${scope} --help' for the flags it accepts.`
   );
-  process.exit(1);
+  process.exitCode = 1;
 }
 
 async function commandArgs(def: CommandDef | null): Promise<ArgsDef> {

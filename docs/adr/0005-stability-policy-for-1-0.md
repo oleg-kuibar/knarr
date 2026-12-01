@@ -9,9 +9,9 @@ A breaking change to any of these needs a new major version:
 - **Commands and flags.** The command names, their flags, and what each flag does, as listed in [commands.md](../commands.md) and `knarr <command> --help`. `gc` stays an alias of `clean`. A flag a command does not list is a usage error that exits 1, so removing or renaming a flag is a breaking change. Adding one is not.
 - **Exit codes.** `0` means the command did what was asked. Any other code means it did not.
 - **`--json` output.** The shape documented for each command in [commands.md](../commands.md). Every documented key is present on every path, and its type doesn't change. Adding a key is not a breaking change, so parsers must ignore keys they don't know. A usage error prints nothing on stdout.
-- **The programmatic API.** The exports of `knarr`, `knarr/vite`, and `knarr/webpack`, with the signatures and options documented in [api.md](../api.md) and [bundlers.md](../bundlers.md).
+- **The programmatic API.** The exports of `knarr`, `knarr/vite`, and `knarr/webpack`. For `knarr`, the function signatures and the types listed in [api.md](../api.md). For the two plugins, the plugin options documented in [bundlers.md](../bundlers.md), which is the only place they are specified. A type that `api.md` does not list is internal, even if the bundled declarations reach it.
 - **Configuration.** The `package.json#knarr` fields and the environment variables listed in [commands.md](../commands.md).
-- **On-disk state.** A 1.x release reads the store (`~/.knarr/`), the consumer registry, and each consumer's `.knarr/state.json` written by any earlier 1.x release. `state.json` carries a `version` field. A change to any of these formats must keep reading the old one.
+- **On-disk state.** A 1.x release reads the store (`~/.knarr/`), the consumer registry, and each consumer's `.knarr/state.json` written by any earlier 1.x release. `state.json` and `~/.knarr/consumers.json` each carry a `version` field. A change to any of these formats must keep reading the old one, and must leave a file whose `version` it does not know untouched rather than overwrite it.
 - **Node.js support.** The floor in `package.json#engines`. Raising it is a breaking change, unless the dropped Node.js line has reached end of life.
 
 ## What it does not cover

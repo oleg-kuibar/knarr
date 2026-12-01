@@ -208,7 +208,7 @@ knarr status --json
 knarr push --json --verbose 2>debug.log
 ```
 
-With `--json`, human-readable output is suppressed and structured JSON is printed to stdout. Verbose debug logs still go to stderr via consola, so you can redirect them separately.
+With `--json`, structured JSON is printed to stdout and progress lines are dropped. Warnings, errors, their suggestions and verbose debug logs go to stderr, so you can redirect them separately.
 
 ---
 
@@ -216,7 +216,7 @@ With `--json`, human-readable output is suppressed and structured JSON is printe
 
 | Error | Meaning | Fix |
 |---|---|---|
-| `Package "x" is not linked in this project` | You ran a command for a package that was never added via `knarr add` | Run `knarr add x` first |
+| `Package "x" is not linked in this project` | You ran `knarr update x` for a package that was never added via `knarr add` | Run `knarr add x` first |
 | `No consumers registered` | `knarr push` found no projects with this package linked | Run `knarr add` in a consumer project |
 | `Store entry missing for x@y` | The published version is not in the store | Re-publish with `knarr publish` |
 | `No linked packages in this project` | `.knarr/state.json` has no links | Run `knarr add` to link packages |

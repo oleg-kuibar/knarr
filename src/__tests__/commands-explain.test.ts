@@ -3,7 +3,7 @@ import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import explainCommand from "../commands/explain.js";
 import { publish } from "../core/publisher.js";
-import { createSandbox, destroySandbox, linkLib, readJson, runCli, writeJson, type Sandbox } from "./helpers/cli.js";
+import { createSandbox, destroySandbox, linkLib, readRegistry, runCli, writeJson, writeRegistry, type Sandbox } from "./helpers/cli.js";
 
 let sb: Sandbox;
 
@@ -16,7 +16,8 @@ afterEach(async () => {
 });
 
 const installed = () => join(sb.consumer, "node_modules", "test-lib");
-const registryPath = () => join(sb.home, "consumers.json");
+const registry = () => readRegistry(sb.home);
+const setRegistry = (consumers: Record<string, string[]>) => writeRegistry(sb.home, consumers);
 
 async function explain(pkg?: string) {
   const run = await runCli(explainCommand, pkg ? [pkg] : [], { cwd: sb.consumer });
@@ -160,7 +161,7 @@ describe("knarr explain", () => {
 
   it("suggests re-adding when the project is not registered for pushes", async () => {
     await linkLib(sb);
-    await writeJson(registryPath(), {});
+    await setRegistry({});
     const pkg = await explainLib();
     expect(pkg).toMatchObject({
       status: "warn",
@@ -170,13 +171,23 @@ describe("knarr explain", () => {
     });
   });
 
+  it("reads a registry left in the legacy flat form", async () => {
+    await linkLib(sb);
+    const registered = (await registry())["test-lib"] ?? [];
+    await writeJson(join(sb.home, "consumers.json"), { "test-lib": registered });
+
+    const pkg = await explainLib();
+
+    expect(pkg.issues).not.toContain("current project is not registered for pushes");
+    expect(pkg.consumers).toHaveLength(1);
+  });
+
   it("counts a registration whose path differs only by case as this project on win32", async () => {
     const originalPlatform = process.platform;
     await linkLib(sb);
-    const registry = await readJson(registryPath());
-    const registered: string[] = registry["test-lib"];
+    const registered = (await registry())["test-lib"] ?? [];
     expect(registered).toHaveLength(1);
-    await writeJson(registryPath(), { "test-lib": registered.map((p) => p.toUpperCase()) });
+    await setRegistry({ "test-lib": registered.map((p) => p.toUpperCase()) });
     Object.defineProperty(process, "platform", { value: "win32", configurable: true });
     try {
       const pkg = await explainLib();
@@ -192,9 +203,9 @@ describe("knarr explain", () => {
     const corrupt = join(sb.home, "corrupt-app");
     await mkdir(join(corrupt, ".knarr"), { recursive: true });
     await writeFile(join(corrupt, ".knarr", "state.json"), "{not json");
-    const registry = await readJson(registryPath());
-    registry["test-lib"].push(gone, corrupt);
-    await writeJson(registryPath(), registry);
+    const entries = await registry();
+    entries["test-lib"]?.push(gone, corrupt);
+    await setRegistry(entries);
 
     const pkg = await explainLib();
     expect(pkg.consumers).toEqual([

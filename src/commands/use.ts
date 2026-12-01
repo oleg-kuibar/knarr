@@ -2,7 +2,6 @@ import { defineCommand } from "citty";
 import { resolve } from "node:path";
 import { Timer } from "../utils/timer.js";
 import { suppressHumanOutput } from "../utils/output.js";
-import { exitWithError } from "../utils/errors.js";
 import { addPackageToConsumer, readPackageNameFromSource } from "./add-flow.js";
 
 export default defineCommand({
@@ -25,6 +24,12 @@ export default defineCommand({
       description: "Skip build detection before publishing",
       default: false,
     },
+    check: {
+      type: "boolean",
+      description: "Run pre-flight validation checks before publishing",
+      negativeDescription: "Skip pre-flight validation checks",
+      default: true,
+    },
     yes: {
       type: "boolean",
       alias: "y",
@@ -43,8 +48,9 @@ export default defineCommand({
       from,
       build: args.build,
       skipBuild: args["skip-build"],
+      check: args.check,
       yes: args.yes,
       timer,
-    }).catch(exitWithError);
+    });
   },
 });

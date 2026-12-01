@@ -1,6 +1,6 @@
 import { join, normalize } from "node:path";
 import { readFileSync } from "node:fs";
-import { objectField, parseJsonObject } from "./utils/json.js";
+import { createLinkedPackagesReader, readStateContent } from "./utils/plugin-state.js";
 
 // Loose interfaces to avoid importing webpack or rspack
 interface Compiler {
@@ -10,8 +10,15 @@ interface Compiler {
     };
     context?: string;
   };
+  getInfrastructureLogger(name: string): { warn(message: string): void };
+  webpack?: {
+    NormalModule?: {
+      getCompilationHooks?(compilation: Compilation): NormalModuleCompilationHooks;
+    };
+  };
   hooks: {
     afterEnvironment: { tap(name: string, fn: () => void): void };
+    thisCompilation?: { tap(name: string, fn: (compilation: Compilation) => void): void };
     watchRun: { tapPromise(name: string, fn: (compiler: Compiler) => Promise<void>): void };
     afterCompile: { tapPromise(name: string, fn: (compilation: Compilation) => Promise<void>): void };
     watchClose: { tap(name: string, fn: () => void): void };
@@ -25,14 +32,53 @@ interface Compilation {
   contextDependencies: { add(item: string): unknown };
 }
 
-/** Synchronously read linked package names from state.json */
-function readLinkedPackagesSync(stateFile: string): string[] {
-  try {
-    const content = readFileSync(stateFile, "utf-8");
-    const links = objectField(parseJsonObject(content, stateFile), "links");
-    return links ? Object.keys(links) : [];
-  } catch {
-    return [];
+interface NormalModuleCompilationHooks {
+  needBuild?: {
+    tapAsync(
+      name: string,
+      fn: (
+        module: { resource?: string },
+        context: unknown,
+        callback: (error: null, needBuild?: true) => void,
+      ) => void,
+    ): void;
+  };
+}
+
+function packageAlternation(packages: ReadonlySet<string>): string {
+  return [...packages]
+    .sort((a, b) => b.length - a.length)
+    .map((p) => p.replace(/[\\.*+?^${}()|[\]]/g, "\\$&").replace(/\//g, "[\\\\/]"))
+    .join("|");
+}
+
+function managedNodeModulesPattern(linkedPackages: ReadonlySet<string>): string {
+  return String.raw`^(?<managedDirectory>.+?[\\/]node_modules[\\/])(?!(?:${packageAlternation(linkedPackages)})(?:[\\/]|$))`;
+}
+
+function filesInPackagesPattern(packages: ReadonlySet<string>): RegExp {
+  return new RegExp(String.raw`[\\/]node_modules[\\/](?:${packageAlternation(packages)})(?:[\\/]|$)`);
+}
+
+class LinkedAwareManagedPaths extends RegExp {
+  readonly #linkedPackages: ReadonlySet<string>;
+  #matcher: RegExp;
+  #linkedCount: number;
+
+  constructor(linkedPackages: ReadonlySet<string>) {
+    const pattern = managedNodeModulesPattern(linkedPackages);
+    super(pattern);
+    this.#linkedPackages = linkedPackages;
+    this.#linkedCount = linkedPackages.size;
+    this.#matcher = new RegExp(pattern);
+  }
+
+  override exec(path: string): RegExpExecArray | null {
+    if (this.#linkedCount !== this.#linkedPackages.size) {
+      this.#linkedCount = this.#linkedPackages.size;
+      this.#matcher = new RegExp(managedNodeModulesPattern(this.#linkedPackages));
+    }
+    return this.#matcher.exec(path);
   }
 }
 
@@ -64,9 +110,13 @@ export class KnarrWebpackPlugin {
     let watcher: { close: () => Promise<void> } | null = null;
     let pollTimer: ReturnType<typeof setInterval> | undefined;
     let debounceTimer: ReturnType<typeof setTimeout> | null = null;
-    let lastStateContent = "";
+    let lastStateContent: string | null = null;
 
     const watchedPackages = new Set<string>();
+    const linkedSinceLastCompile = new Set<string>();
+    const readLinkedPackages = createLinkedPackagesReader((message) => {
+      compiler.getInfrastructureLogger("knarr").warn(message);
+    });
 
     const invalidate = () => {
       if (debounceTimer) clearTimeout(debounceTimer);
@@ -80,41 +130,49 @@ export class KnarrWebpackPlugin {
 
     const syncPackages = () => {
       let changed = false;
-      for (const pkg of readLinkedPackagesSync(stateFile)) {
+      for (const pkg of readLinkedPackages(stateFile)) {
         if (!watchedPackages.has(pkg)) {
           watchedPackages.add(pkg);
+          linkedSinceLastCompile.add(pkg);
           changed = true;
         }
       }
       return changed;
     };
 
+    const rebuildLateLinkedModules = (compilation: Compilation) => {
+      const lateLinked = new Set(linkedSinceLastCompile);
+      linkedSinceLastCompile.clear();
+      if (lateLinked.size === 0) return;
+
+      const hooks = compiler.webpack?.NormalModule?.getCompilationHooks?.(compilation);
+      if (!hooks?.needBuild) return;
+
+      const lateLinkedFile = filesInPackagesPattern(lateLinked);
+      hooks.needBuild.tapAsync("KnarrWebpackPlugin", (module, _context, callback) => {
+        const resource = module.resource;
+        callback(null, resource !== undefined && lateLinkedFile.test(resource) ? true : undefined);
+      });
+    };
+
     // Exclude linked packages from webpack's snapshot managedPaths
     // so webpack doesn't cache them as immutable node_modules
     compiler.hooks.afterEnvironment.tap("KnarrWebpackPlugin", () => {
       syncPackages();
-      if (watchedPackages.size === 0) return;
 
       const snapshot = compiler.options.snapshot ??= {};
       const managedPaths = snapshot.managedPaths ??= [];
-
-      const escaped = [...watchedPackages]
-        .sort((a, b) => b.length - a.length)
-        .map((p) => p.replace(/[\\.*+?^${}()|[\]]/g, "\\$&").replace(/\//g, "[\\\\/]"))
-        .join("|");
-
-      const excludeRegex = new RegExp(
-        String.raw`^(?<managedDirectory>.+?[\\/]node_modules[\\/])(?!(?:${escaped})(?:[\\/]|$))`
-      );
 
       // Replace any broad node_modules matcher with our more specific one
       const filtered = managedPaths.filter((p) => {
         if (typeof p === "string") return !p.includes("node_modules");
         return !p.source?.includes("node_modules");
       });
-      filtered.push(excludeRegex);
+      filtered.push(new LinkedAwareManagedPaths(watchedPackages));
       snapshot.managedPaths = filtered;
     });
+
+    compiler.hooks.thisCompilation?.tap("KnarrWebpackPlugin", rebuildLateLinkedModules);
 
     // Start watching state.json and linked package dirs
     compiler.hooks.watchRun.tapPromise(
@@ -126,21 +184,16 @@ export class KnarrWebpackPlugin {
 
         if (usePolling) {
           // WebContainer polling fallback
-          try {
-            lastStateContent = readFileSync(stateFile, "utf-8");
-          } catch {
-            // state.json doesn't exist yet
-          }
+          lastStateContent = readStateContent(stateFile);
 
           pollTimer = setInterval(() => {
             try {
               const content = readFileSync(stateFile, "utf-8");
-              if (lastStateContent && content !== lastStateContent) {
+              if (content !== lastStateContent) {
                 lastStateContent = content;
                 syncPackages();
                 invalidate();
               }
-              if (!lastStateContent) lastStateContent = content;
             } catch {
               // state.json doesn't exist yet
             }
@@ -162,21 +215,17 @@ export class KnarrWebpackPlugin {
         // chokidar 6 throws on add() once close() has started.
         let chokidarClosed = false;
 
-        chokidarWatcher.on("change", (changedPath) => {
-          const normalized = normalize(changedPath);
-          if (normalized === stateFile) {
-            const changed = syncPackages();
-            if (changed && !chokidarClosed) {
-              // New packages linked — add their dirs to the watcher
-              for (const pkg of watchedPackages) {
-                chokidarWatcher.add(join(nodeModulesDir, pkg));
-              }
+        const onStateOrPackageEvent = (changedPath: string) => {
+          if (normalize(changedPath) === stateFile && syncPackages() && !chokidarClosed) {
+            for (const pkg of watchedPackages) {
+              chokidarWatcher.add(join(nodeModulesDir, pkg));
             }
           }
           invalidate();
-        });
+        };
 
-        chokidarWatcher.on("add", () => invalidate());
+        chokidarWatcher.on("change", onStateOrPackageEvent);
+        chokidarWatcher.on("add", onStateOrPackageEvent);
         chokidarWatcher.on("unlink", () => invalidate());
 
         watcher = {

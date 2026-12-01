@@ -37,7 +37,7 @@ Before calling work done: `pnpm lint && pnpm build && pnpm test`. Run `pnpm comp
 - **Publish**: resolve files with npm's own `npm-packlist`, so the list equals `npm pack`'s, hash, and atomically swap into the store. Old builds go to `history/` (default limit 3).
 - **Inject**: incremental copy (size check, then byte comparison; CoW where available) from store into the consumer's real package dir.
 - **Push**: publish, then inject into every registered consumer. `--all` runs in workspace topological order.
-- **Tracker**: per-consumer `.knarr/state.json`, global `~/.knarr/consumers.json`. Change consumer state only through `updateConsumerState()` (lock, corrupt-file refusal, create-if-missing).
+- **Tracker**: per-consumer `.knarr/state.json`, global `~/.knarr/consumers.json`, both `{ version: "1", … }`. Change consumer state only through `updateConsumerState()` (lock, corrupt-file refusal, create-if-missing). Read the registry only through `readConsumersRegistrySafe()`, which also accepts the pre-1.0 flat form and refuses a `version` it doesn't know.
 - Vocabulary: `GLOSSARY.md` is canonical; decisions with their context are in `docs/adr/`.
 
 ## Code map
@@ -151,7 +151,7 @@ These are enforced in CI (zizmor, dependency review, audit, verify-pack). Don't 
 - Injection identity: a target reached through the consumer's own `node_modules/<pkg>` link is checked by name only, because version bumps mid-development are normal. Virtual-store scan candidates must match name and version.
 - Lifecycle order: `preknarr` → `prepack` → publish → `postpack` → `postknarr`. Timeout 30s (`KNARR_HOOK_TIMEOUT`).
 - `workspace:` and `catalog:` versions are rewritten in the store copy only; the source is untouched.
-- The Vite plugin watches `.knarr/state.json`: new package → server restart, update → full reload (not HMR). The Webpack plugin mirrors this.
+- The Vite plugin watches `.knarr/state.json`: new package → server restart, update → full reload (not HMR). The Webpack plugin watches the same file and calls `compiler.watching.invalidate()` instead of restarting. With rspack, a package linked after startup is not rebuilt.
 - `src/vite-plugin.ts` configures Vite's own bundled watcher; its `usePolling` options are Vite's, not chokidar 6's.
 - Watch defaults: 500ms debounce, 500ms cooldown. `dev --all` cascades rebuilds by default (`--no-cascade`), with an idle/building/queued state machine to prevent loops.
 - Config rewriters use a balanced-bracket scanner plus `isComplexConfig()`. When unsure, they print manual instructions rather than rewrite.

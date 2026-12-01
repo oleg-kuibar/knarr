@@ -15,11 +15,14 @@ const originalIsTTY = stdin.isTTY;
 
 async function runCli(argv: string[], beforeImport?: (modules: { consola: typeof import("../utils/console.js").consola }) => void) {
   process.argv = ["node", "knarr", ...argv];
+  process.exitCode = undefined;
   vi.resetModules();
   const { consola } = await import("../utils/console.js");
   beforeImport?.({ consola });
   await import("../cli.js");
-  return { stdout: stdout.join("\n"), stderr: stderr.join("\n"), exitCodes };
+  const exitCode = process.exitCode;
+  process.exitCode = undefined;
+  return { stdout: stdout.join("\n"), stderr: stderr.join("\n"), exitCodes, exitCode };
 }
 
 beforeEach(async () => {
@@ -88,11 +91,23 @@ describe("knarr CLI entry", () => {
     expect(result.exitCodes).toEqual([]);
   });
 
+  it("exits 1 when a pre-flight error stops knarr push", async () => {
+    await writeFile(
+      join(dir, "package.json"),
+      JSON.stringify({ name: "cli-lib", version: "1.0.0", files: ["dist"], main: "dist/missing.js" })
+    );
+    const result = await runCli(["push"]);
+    expect(result.stderr).toContain("[MISSING_PATH]");
+    expect(result.stderr).toContain("--no-check");
+    expect(result.exitCode).toBe(1);
+    expect(await exists(join(dir, "home", "store", "cli-lib@1.0.0"))).toBe(false);
+  });
+
   it("shows the banner and exits 1 for an unknown command without a TTY", async () => {
     const result = await runCli(["bogus"]);
     expect(result.stdout).toContain("Local npm package development without symlinks");
     expect(result.stderr).toMatch(/bogus/);
-    expect(result.exitCodes).toEqual([1]);
+    expect(result.exitCode).toBe(1);
   });
 
   it("runs the subcommand picked from the interactive menu and reports linked packages", async () => {
@@ -125,21 +140,21 @@ describe("knarr CLI entry", () => {
     const result = await runCli(["list", "--bogus"]);
     expect(result.stdout).toBe("");
     expect(result.stderr).toContain('Unknown flag "--bogus"');
-    expect(result.exitCodes).toEqual([1]);
+    expect(result.exitCode).toBe(1);
   });
 
   it("rejects a command flag placed before the command instead of running without it", async () => {
     const result = await runCli(["--no-scripts", "publish"]);
     expect(result.stdout).toBe("");
     expect(result.stderr).toContain('Unknown flag "--no-scripts"');
-    expect(result.exitCodes).toEqual([1]);
+    expect(result.exitCode).toBe(1);
   });
 
   it("names the closest known flag for a mistyped global flag", async () => {
     const result = await runCli(["publish", "--dryrun"]);
     expect(result.stderr).toContain('Unknown flag "--dryrun"');
     expect(result.stderr).toContain("--dry-run");
-    expect(result.exitCodes).toEqual([1]);
+    expect(result.exitCode).toBe(1);
   });
 
   it("accepts the global flags on a command that declares none", async () => {
@@ -173,17 +188,17 @@ describe("knarr CLI entry", () => {
     const result = await runCli(["--json"]);
     expect(result.stdout).toBe("");
     expect(result.stderr).toContain("No command specified");
-    expect(result.exitCodes).toEqual([1]);
+    expect(result.exitCode).toBe(1);
   });
 
   it("rejects an invalid --role value instead of silently choosing consumer", async () => {
     const result = await runCli(["init", "--role", "librry", "--yes"]);
     expect(result.stderr).toContain("librry");
-    expect(result.exitCodes).toEqual([1]);
+    expect(result.exitCode).toBe(1);
     expect(await exists(join(dir, ".knarr", "state.json"))).toBe(false);
   });
 
-  it("drops an invalid link name from state.json instead of crashing", async () => {
+  it("stops on an invalid link name in state.json instead of listing the rest as the whole truth", async () => {
     await mkdir(join(dir, ".knarr"), { recursive: true });
     const entry = {
       version: "1.0.0",
@@ -199,20 +214,17 @@ describe("knarr CLI entry", () => {
     );
 
     const result = await runCli(["list", "--json"]);
-    expect(JSON.parse(result.stdout)).toEqual({
-      packages: [
-        { name: "good-lib", version: "1.0.0", buildId: null, stale: false, sourcePath: entry.sourcePath },
-      ],
-    });
+    expect(JSON.parse(result.stdout)).toEqual({ packages: [] });
     expect(result.stderr).toContain("__proto__");
-    expect(result.exitCodes).toEqual([]);
+    expect(result.stderr).toContain("holds entries Knarr cannot use");
+    expect(result.exitCode).toBe(1);
   });
 
   it("reports an invalid package name argument as an error, not a dumped exception", async () => {
     const result = await runCli(["explain", "React"]);
     expect(result.stderr).toContain('Invalid package name "React"');
     expect(result.stderr).not.toContain("Error:");
-    expect(result.exitCodes).toEqual([1]);
+    expect(result.exitCode).toBe(1);
   });
 
   it("falls back to citty's no-command handling when the menu is dismissed", async () => {
@@ -222,6 +234,6 @@ describe("knarr CLI entry", () => {
     });
     expect(result.stdout).toContain("Local npm package development without symlinks");
     expect(result.stdout).not.toContain("package(s) linked");
-    expect(result.exitCodes).toHaveLength(1);
+    expect(result.exitCode).toBe(1);
   });
 });

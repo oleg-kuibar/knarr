@@ -7,10 +7,11 @@ import { getStoreEntry } from "../core/store.js";
 import {
   backupExisting,
   checkMissingDeps,
+  copyBackupIntoPlace,
+  discardBackup,
   inject,
   removeInjected,
   resolveInjectionTarget,
-  restoreBackup,
 } from "../core/injector.js";
 import type { StoreEntry } from "../types.js";
 import { consola } from "../utils/console.js";
@@ -222,11 +223,12 @@ describe("backup, restore and removal through a pnpm link", () => {
     await inject(entry, consumer, "pnpm");
     expect(await readInjected(directLink())).toBe("linked");
 
-    expect(await restoreBackup(consumer, "lib", "pnpm", "1.0.0")).toBe(true);
+    expect(await copyBackupIntoPlace(consumer, "lib", "pnpm", "1.0.0")).toBe(true);
+    await discardBackup(consumer, "lib");
 
     expect(await readInjected(installed)).toBe("installed");
     expect((await lstat(directLink())).isSymbolicLink()).toBe(true);
-    expect(await restoreBackup(consumer, "lib", "pnpm", "1.0.0")).toBe(false);
+    expect(await copyBackupIntoPlace(consumer, "lib", "pnpm", "1.0.0")).toBe(false);
   });
 
   it("reports no backup when nothing is installed", async () => {
@@ -453,7 +455,7 @@ describe("inject into an npm node_modules link", () => {
 
     const result = await inject(entry, consumer, "npm");
 
-    expect(result.binLinks).toBe(0);
+    expect(result.binLinkCount).toBe(0);
     expect(await readdir(outside)).toEqual([]);
   });
 });

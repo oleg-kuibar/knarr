@@ -30,8 +30,8 @@ export interface InjectResult {
   copied: number;
   removed: number;
   skipped: number;
-  binLinks: number;
-  cacheInvalidations: number;
+  binLinkCount: number;
+  cacheInvalidationCount: number;
 }
 
 export interface InjectOptions {
@@ -74,7 +74,7 @@ export async function inject(
 
   verbose(`[inject] ${copied} copied, ${removed} removed, ${skipped} skipped`);
 
-  const cacheInvalidations =
+  const cacheInvalidationCount =
     copied > 0 || removed > 0 ? await invalidateBundlerCache(consumerPath) : 0;
 
   // Read the published package.json for bin links
@@ -82,13 +82,13 @@ export async function inject(
   if (previousPkg) {
     await removeBinLinks(consumerPath, previousPkg);
   }
-  const binLinks = pkg ? await createBinLinks(consumerPath, storeEntry.name, pkg) : 0;
+  const binLinkCount = pkg ? await createBinLinks(consumerPath, storeEntry.name, pkg) : 0;
 
-  if (binLinks > 0) {
-    verbose(`[inject] Created ${binLinks} bin link(s)`);
+  if (binLinkCount > 0) {
+    verbose(`[inject] Created ${binLinkCount} bin link(s)`);
   }
 
-  return { copied, removed, skipped, binLinks, cacheInvalidations };
+  return { copied, removed, skipped, binLinkCount, cacheInvalidationCount };
 }
 
 async function detachOutsideLink(
@@ -274,20 +274,6 @@ async function writeBackup(installedDir: string, backupDir: string): Promise<voi
   await removeDir(previousDir);
 }
 
-/**
- * Restore a backed-up package to node_modules and delete the backup.
- */
-export async function restoreBackup(
-  consumerPath: string,
-  packageName: string,
-  pm: PackageManager,
-  version?: string
-): Promise<boolean> {
-  if (!(await copyBackupIntoPlace(consumerPath, packageName, pm, version))) return false;
-  await discardBackup(consumerPath, packageName);
-  return true;
-}
-
 export async function copyBackupIntoPlace(
   consumerPath: string,
   packageName: string,
@@ -321,9 +307,9 @@ export async function copyBackupIntoPlace(
   if (restoresDirectory) await removeDir(join(targetDir, INJECTED_MARKER));
   const restoredPkg = await readPackageJson(isDryRun() ? backupDir : targetDir);
   if (restoredPkg) {
-    const binLinks = await createBinLinks(consumerPath, packageName, restoredPkg);
-    if (binLinks > 0) {
-      verbose(`[restore] Restored ${binLinks} original bin link(s) for ${packageName}`);
+    const binLinkCount = await createBinLinks(consumerPath, packageName, restoredPkg);
+    if (binLinkCount > 0) {
+      verbose(`[restore] Restored ${binLinkCount} original bin link(s) for ${packageName}`);
     }
   }
   return true;

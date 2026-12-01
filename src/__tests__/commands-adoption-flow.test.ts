@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { platform } from "node:os";
 import { exists } from "../utils/fs.js";
@@ -13,6 +13,7 @@ import {
 import addCommand from "../commands/add.js";
 import initCommand from "../commands/init.js";
 import migrateCommand, { runMigrate } from "../commands/migrate.js";
+import removeCommand from "../commands/remove.js";
 import {
   makeTempDir,
   runCli,
@@ -103,10 +104,20 @@ describe("add: package argument", () => {
 
     expect(run.exitCode).toBe(1);
     expect(run.stderr).toContain('Package "test-lib@2.0.0" not found in store');
+    expect(run.stderr.split("Suggestion: Run 'knarr publish'")).toHaveLength(2);
+    expect(run.stdout).not.toContain("knarr publish");
     expect(await exists(join(consumer, "node_modules", "test-lib"))).toBe(false);
   });
 
-  it("prints a refusal without a stack trace, and keeps the stack for --verbose", async () => {
+  it("keeps the not-in-store suggestion on stderr under --json", async () => {
+    const run = await add(["--json"], { packageArg: "test-lib@2.0.0" });
+
+    expect(run.exitCode).toBe(1);
+    expect(run.stderr).toContain("Suggestion: Run 'knarr publish'");
+    expect(run.stdout).toBe("");
+  });
+
+  it("prints a refusal without a stack trace, with or without --verbose", async () => {
     await publish(lib);
     await mkdir(join(consumer, ".knarr"), { recursive: true });
     await writeFile(join(consumer, ".knarr", "state.json"), "{not json");
@@ -114,11 +125,12 @@ describe("add: package argument", () => {
     const plain = await runCli(addCommand, ["test-lib"], { cwd: consumer, flags: [] });
     const verbose = await runCli(addCommand, ["test-lib"], { cwd: consumer, flags: ["--verbose"] });
 
-    expect(plain.exitCode).toBe(1);
-    expect(plain.stderr).toContain("is corrupt");
-    expect(plain.stderr).not.toMatch(/\n\s+at /);
-    expect(verbose.exitCode).toBe(1);
-    expect(verbose.stderr).toMatch(/\n\s+at /);
+    for (const run of [plain, verbose]) {
+      expect(run.exitCode).toBe(1);
+      expect(run.stderr).toContain("is corrupt");
+      expect(run.stderr).not.toMatch(/\n\s+at /);
+      expect(run.stderr).not.toContain("process.exit");
+    }
   });
 
   it("exits 1 in a Yarn PnP consumer without touching it", async () => {
@@ -128,6 +140,7 @@ describe("add: package argument", () => {
     const run = await add([], { packageArg: "test-lib" });
 
     expect(run.exitCode).toBe(1);
+    expect(run.stderr).toContain("Yarn PnP mode is not compatible with Knarr");
     expect(await exists(join(consumer, ".knarr"))).toBe(false);
   });
 });
@@ -241,13 +254,19 @@ describe("add --from: building the source", () => {
     expect(await linkedContent()).toContain("one");
   });
 
-  it("skips a detected build without asking in JSON mode", async () => {
-    await withBuildScript();
+  it("runs a detected build without asking in JSON mode, as a non-interactive run does", async () => {
+    await writeLibrary(lib, { content: "one", extra: { scripts: { build: "node build.cjs" } } });
+    await writeFile(join(lib, "package-lock.json"), "{}");
+    await writeFile(
+      join(lib, "build.cjs"),
+      `require("node:fs").writeFileSync("dist/index.js", 'module.exports = "built";');`
+    );
 
     const run = await add(["--json"], { packageArg: "test-lib", from: lib });
 
     expect(run.prompts).toEqual([]);
-    expect(run.value).toMatchObject({ buildRan: false, buildSkipped: true });
+    expect(run.value).toMatchObject({ buildCmd: "npm run build", buildRan: true, buildSkipped: false });
+    expect(await linkedContent()).toContain("built");
   });
 
   it("exits 1 when the build fails and suggests installing or --skip-build", async () => {
@@ -257,8 +276,8 @@ describe("add --from: building the source", () => {
 
     expect(run.exitCode).toBe(1);
     expect(run.stderr).toContain("Build command failed: node fail.cjs");
-    expect(run.stdout).toContain("has no node_modules");
-    expect(run.stdout).toContain("--skip-build");
+    expect(run.stderr).toContain("has no node_modules");
+    expect(run.stderr).toContain("--skip-build");
     expect(await exists(join(consumer, "node_modules", "test-lib"))).toBe(false);
   });
 
@@ -593,6 +612,7 @@ describe("init", () => {
     const run = await runCli(initCommand, ["--yes", "--role", "consumer"], { cwd: consumer, flags: [] });
 
     expect(run.exitCode).toBe(1);
+    expect(run.stderr).toContain("Yarn PnP mode is not compatible with Knarr");
     expect(await exists(join(consumer, ".knarr"))).toBe(false);
   });
 });
@@ -656,6 +676,67 @@ describe("migrate", () => {
     const pkgText = await readFile(join(consumer, "package.json"), "utf-8");
     expect(pkgText).toContain('\n\t"name"');
     expect(JSON.parse(pkgText).dependencies).toEqual({ react: "^18.0.0" });
+  });
+
+  it("drops the backup of a yalc link and warns that the undeclared link can be pruned", async () => {
+    await writeYalc(["test-lib"]);
+    const yalcCopy = join(consumer, ".yalc", "test-lib");
+    await mkdir(yalcCopy, { recursive: true });
+    await writeFile(join(yalcCopy, "package.json"), JSON.stringify({ name: "test-lib", version: "1.0.0" }));
+    await mkdir(join(consumer, "node_modules"), { recursive: true });
+    await symlink(yalcCopy, join(consumer, "node_modules", "test-lib"), "junction");
+
+    const run = await migrate([], { yes: true, from: lib });
+
+    expect(run.stdout + run.stderr).toContain("test-lib isn't in package.json");
+    expect(await linkedContent()).toContain("one");
+    expect(await exists(join(consumer, ".knarr", "backups", "test-lib"))).toBe(false);
+    const state = await readJson(join(consumer, ".knarr", "state.json"));
+    expect(state.links["test-lib"].backupExists).toBe(false);
+  });
+
+  it("keeps the backup of a registry install that package.json still declares", async () => {
+    await writeYalc(["test-lib"]);
+    const pkg = await readJson(join(consumer, "package.json"));
+    pkg.dependencies["test-lib"] = "^1.0.0";
+    await writeFile(join(consumer, "package.json"), JSON.stringify(pkg, null, 2));
+    const installed = join(consumer, "node_modules", "test-lib");
+    await mkdir(join(installed, "dist"), { recursive: true });
+    await writeFile(join(installed, "package.json"), JSON.stringify({ name: "test-lib", version: "1.0.0" }));
+    await writeFile(join(installed, "dist", "index.js"), "REGISTRY");
+
+    const run = await migrate([], { yes: true, from: lib });
+
+    expect(run.stdout + run.stderr).not.toContain("isn't in package.json");
+    expect(await linkedContent()).toContain("one");
+    const removed = await runCli(removeCommand, ["test-lib"], { cwd: consumer, flags: [] });
+    expect(removed.exitCode).toBeUndefined();
+    expect(await linkedContent()).toBe("REGISTRY");
+  });
+
+  it("refuses a pre-flight error before touching yalc, and links it with --no-check", async () => {
+    await writeYalc(["test-lib"]);
+    await writeFile(
+      join(lib, "package.json"),
+      JSON.stringify({ name: "test-lib", version: "1.0.0", files: ["dist"], main: "dist/missing.js" }, null, 2)
+    );
+    const pkgBefore = await readFile(join(consumer, "package.json"), "utf-8");
+
+    const refused = await runCli(migrateCommand, ["--yes", "--from", lib], { cwd: consumer, flags: [] });
+
+    expect(refused.exitCode).toBe(1);
+    expect(refused.stderr).toContain("[MISSING_PATH]");
+    expect(await exists(join(consumer, ".yalc"))).toBe(true);
+    expect(await exists(join(consumer, "yalc.lock"))).toBe(true);
+    expect(await readFile(join(consumer, "package.json"), "utf-8")).toBe(pkgBefore);
+    expect(await exists(join(consumer, "node_modules", "test-lib"))).toBe(false);
+
+    const forced = await runCli(migrateCommand, ["--yes", "--from", lib, "--no-check"], { cwd: consumer, flags: [] });
+
+    expect(forced.exitCode).toBeUndefined();
+    expect(await exists(join(consumer, ".yalc"))).toBe(false);
+    expect(await exists(join(consumer, "yalc.lock"))).toBe(false);
+    expect(await linkedContent()).toContain("one");
   });
 
   it("plans the link under --dry-run without removing anything", async () => {

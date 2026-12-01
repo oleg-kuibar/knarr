@@ -2,7 +2,13 @@ import { defineCommand } from "citty";
 import { resolve } from "node:path";
 import { consola } from "../utils/console.js";
 import { pc } from "../utils/colors.js";
-import { readConsumerState, readConsumersRegistry } from "../core/tracker.js";
+import {
+  readConsumerState,
+  readConsumersRegistry,
+  unreliableStateMessage,
+} from "../core/tracker.js";
+import { errorWithSuggestion } from "../utils/errors.js";
+import { UserError } from "../utils/user-error.js";
 import { listHistory as listBuildHistory } from "../core/history.js";
 import { listStoreEntries, getStoreEntry } from "../core/store.js";
 import pLimit from "../utils/concurrency.js";
@@ -11,6 +17,19 @@ import { formatBytes } from "../utils/format.js";
 import { ownRecord } from "../utils/json.js";
 import type { OwnRecord } from "../types.js";
 import { suppressHumanOutput, output } from "../utils/output.js";
+
+export interface ListStoreOutput {
+  entries: {
+    name: string;
+    version: string;
+    buildId: string | null;
+    publishedAt: string;
+    sourcePath: string;
+    consumerCount: number;
+    size: number;
+  }[];
+  totalSize: number;
+}
 
 export interface ListHistoryOutput {
   history: OwnRecord<
@@ -37,6 +56,11 @@ export default defineCommand({
   },
   async run({ args }) {
     suppressHumanOutput();
+    if (args.store && args.history) {
+      throw new UserError(
+        "--store and --history list different things. Run `knarr list --store` for the global store, or `knarr list --history` for this project's build history."
+      );
+    }
     if (args.store) {
       await listStore();
     } else if (args.history) {
@@ -48,8 +72,15 @@ export default defineCommand({
 });
 
 async function listProject() {
-  const state = await readConsumerState(resolve("."));
-  const links = Object.entries(state.links);
+  const consumerPath = resolve(".");
+  const read = await readConsumerState(consumerPath);
+  if (!read.reliable) {
+    errorWithSuggestion(unreliableStateMessage(consumerPath, read.reason));
+    output({ packages: [] });
+    process.exitCode = 1;
+    return;
+  }
+  const links = Object.entries(read.state.links);
 
   if (links.length === 0) {
     consola.info("No linked packages in this project");
@@ -89,7 +120,7 @@ async function listStore() {
 
   if (entries.length === 0) {
     consola.info("Knarr store is empty");
-    output({ entries: [], totalSize: 0 });
+    output({ entries: [], totalSize: 0 } satisfies ListStoreOutput);
     return;
   }
 
@@ -101,14 +132,14 @@ async function listStore() {
   const totalSize = sizes.reduce((sum, s) => sum + s, 0);
 
   consola.info(`Store entries (${entries.length}, ${formatBytes(totalSize)} total):\n`);
-  const storeEntries = [];
+  const storeEntries: ListStoreOutput["entries"] = [];
   for (const [i, entry] of entries.entries()) {
     const size = sizes[i] ?? 0;
     const age = getRelativeTime(new Date(entry.meta.publishedAt));
     const buildTag = entry.meta.buildId ? `[${entry.meta.buildId}]` : "[--------]";
-    const consumers = registry[entry.name]?.length ?? 0;
-    const consumersTag = consumers > 0
-      ? pc.green(`${consumers} consumer${consumers > 1 ? "s" : ""}`)
+    const consumerCount = registry[entry.name]?.length ?? 0;
+    const consumersTag = consumerCount > 0
+      ? pc.green(`${consumerCount} consumer${consumerCount > 1 ? "s" : ""}`)
       : pc.dim("no consumers");
     consola.log(
       `  ${pc.cyan(entry.name)} ${pc.dim("@" + entry.version)} ${pc.dim(buildTag)}  ${pc.dim(formatBytes(size))}  ${pc.dim(`published ${age}`)}  ${consumersTag}`
@@ -120,17 +151,24 @@ async function listStore() {
       buildId: entry.meta.buildId ?? null,
       publishedAt: entry.meta.publishedAt,
       sourcePath: entry.meta.sourcePath,
-      consumers,
+      consumerCount,
       size,
     });
   }
-  output({ entries: storeEntries, totalSize });
+  output({ entries: storeEntries, totalSize } satisfies ListStoreOutput);
 }
 
 async function listHistory() {
-  const state = await readConsumerState(resolve("."));
-  const links = Object.entries(state.links);
+  const consumerPath = resolve(".");
+  const read = await readConsumerState(consumerPath);
   const result: ListHistoryOutput = { history: ownRecord() };
+  if (!read.reliable) {
+    errorWithSuggestion(unreliableStateMessage(consumerPath, read.reason));
+    output(result);
+    process.exitCode = 1;
+    return;
+  }
+  const links = Object.entries(read.state.links);
 
   if (links.length === 0) {
     consola.info("No linked packages in this project");

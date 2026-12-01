@@ -8,7 +8,7 @@ import { pushStoreEntry } from "../core/push-engine.js";
 import type { PushSummary } from "../core/push-engine.js";
 import { loadKnarrConfig } from "../utils/config.js";
 import { suppressHumanOutput, output } from "../utils/output.js";
-import { errorWithSuggestion } from "../utils/errors.js";
+import { UserError } from "../utils/user-error.js";
 import { isDryRun } from "../utils/logger.js";
 import { printDryRunReport } from "../utils/dry-run.js";
 import type { PackageJson } from "../types.js";
@@ -17,7 +17,7 @@ import { asPackageJson, readJsonObject } from "../utils/json.js";
 interface RollbackOutput {
   rolledBack: boolean;
   buildId: string | null;
-  pushed: boolean;
+  pushSucceeded: boolean;
   pushSummary: PushSummary | null;
   pushError: string | null;
 }
@@ -26,7 +26,7 @@ function outputRollback(result: Partial<RollbackOutput>): void {
   output({
     rolledBack: result.rolledBack ?? false,
     buildId: result.buildId ?? null,
-    pushed: result.pushed ?? false,
+    pushSucceeded: result.pushSucceeded ?? false,
     pushSummary: result.pushSummary ?? null,
     pushError: result.pushError ?? null,
   });
@@ -57,13 +57,11 @@ export default defineCommand({
     try {
       pkg = asPackageJson(await readJsonObject(resolve(packageDir, "package.json")));
     } catch {
-      errorWithSuggestion("No package.json found in current directory");
-      process.exit(1);
+      throw new UserError("No package.json found in current directory");
     }
 
     if (!pkg?.name || !pkg.version) {
-      errorWithSuggestion("package.json missing name or version field");
-      process.exit(1);
+      throw new UserError("package.json missing name or version field");
     }
 
     const entries = await listHistory(pkg.name, pkg.version);
@@ -139,7 +137,7 @@ export default defineCommand({
           force: true,
           emitOutput: false,
         });
-        if (pushSummary.failedConsumers > 0) {
+        if (pushSummary.failedConsumerCount > 0) {
           process.exitCode = 1;
         }
       } else {
@@ -158,7 +156,7 @@ export default defineCommand({
     outputRollback({
       rolledBack: true,
       buildId: targetBuildId,
-      pushed: pushSummary ? pushSummary.failedConsumers === 0 : false,
+      pushSucceeded: pushSummary ? pushSummary.failedConsumerCount === 0 : false,
       pushSummary,
       pushError,
     });

@@ -8,6 +8,7 @@ import { initFlags } from "../../utils/logger.js";
 import { suppressHumanOutput } from "../../utils/output.js";
 import { resetMutations } from "../../utils/dry-run.js";
 import { consola } from "../../utils/console.js";
+import { reportCommandError } from "../../utils/errors.js";
 
 export interface Sandbox {
   home: string;
@@ -121,8 +122,12 @@ export async function runIn<T>(
     value = await fn();
     exitCode = typeof process.exitCode === "number" ? process.exitCode : undefined;
   } catch (err) {
-    if (!(err instanceof ExitSignal)) throw err;
-    exitCode = err.code;
+    if (err instanceof ExitSignal) {
+      exitCode = err.code;
+    } else {
+      reportCommandError(err);
+      exitCode = 1;
+    }
   } finally {
     process.chdir(originalCwd);
     process.argv = originalArgv;
@@ -164,4 +169,20 @@ export async function readJson(path: string): Promise<any> {
 
 export async function writeJson(path: string, value: unknown): Promise<void> {
   await writeFile(path, JSON.stringify(value, null, 2));
+}
+
+export function registryPath(home: string): string {
+  return join(home, "consumers.json");
+}
+
+export async function readRegistry(home: string): Promise<Record<string, string[]>> {
+  const file = await readJson(registryPath(home));
+  return file.consumers;
+}
+
+export async function writeRegistry(
+  home: string,
+  consumers: Record<string, string[]>
+): Promise<void> {
+  await writeJson(registryPath(home), { version: "1", consumers });
 }

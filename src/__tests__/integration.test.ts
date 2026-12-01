@@ -65,7 +65,7 @@ describe("publish", () => {
 
     expect(result.name).toBe("test-lib");
     expect(result.version).toBe("1.0.0");
-    expect(result.skipped).toBe(false);
+    expect(result.unchanged).toBe(false);
     expect(result.fileCount).toBeGreaterThan(0);
 
     // Verify store structure
@@ -346,7 +346,7 @@ describe("publish", () => {
     const { publish } = await import("../core/publisher.js");
     await publish(testLib);
     const result = await publish(testLib);
-    expect(result.skipped).toBe(true);
+    expect(result.unchanged).toBe(true);
   });
 
   it("re-publishes when content changes", async () => {
@@ -354,7 +354,7 @@ describe("publish", () => {
     const first = await publish(testLib);
     await writeFile(join(testLib, "dist", "index.js"), 'module.exports = "updated";');
     const result = await publish(testLib);
-    expect(result.skipped).toBe(false);
+    expect(result.unchanged).toBe(false);
     expect(result.buildId).toMatch(/^[a-f0-9]{8}$/);
     expect(result.buildId).not.toBe(first.buildId);
   });
@@ -377,7 +377,7 @@ describe("publish", () => {
     );
 
     const result = await publish(testLib);
-    expect(result.skipped).toBe(false);
+    expect(result.unchanged).toBe(false);
 
     const storePkg = JSON.parse(
       await readFile(
@@ -410,7 +410,7 @@ describe("publish", () => {
     );
 
     const result = await publish(testLib);
-    expect(result.skipped).toBe(false);
+    expect(result.unchanged).toBe(false);
 
     // Files should come from dist/
     const storeIndex = join(
@@ -466,7 +466,7 @@ describe("publish", () => {
 
     const result = await publish(testLib);
 
-    expect(result.skipped).toBe(false);
+    expect(result.unchanged).toBe(false);
     expect(
       await exists(join(testKNARRHome, "store", "test-lib@1.0.0", "package", "index.js"))
     ).toBe(true);
@@ -628,7 +628,7 @@ describe("inject", () => {
 
 describe("tracker", () => {
   it("records and reads link state", async () => {
-    const { addLink, getLink, readConsumerState, removeLink } = await import(
+    const { addLink, readConsumerState, removeLink } = await import(
       "../core/tracker.js"
     );
 
@@ -642,16 +642,13 @@ describe("tracker", () => {
       buildId: "deadbeef",
     });
 
-    const link = await getLink(testConsumer, "test-lib");
-    expect(link).not.toBeNull();
-    expect(link!.version).toBe("1.0.0");
-
-    const state = await readConsumerState(testConsumer);
+    const { state } = await readConsumerState(testConsumer);
+    expect(state.links["test-lib"]?.version).toBe("1.0.0");
     expect(Object.keys(state.links)).toHaveLength(1);
 
     await removeLink(testConsumer, "test-lib");
-    const removed = await getLink(testConsumer, "test-lib");
-    expect(removed).toBeNull();
+    const { state: afterRemove } = await readConsumerState(testConsumer);
+    expect(afterRemove.links["test-lib"]).toBeUndefined();
   });
 
   it("manages global consumers registry", async () => {
@@ -696,7 +693,7 @@ describe("package manager state migrations", () => {
       process.chdir(originalCwd);
     }
 
-    const state = await readConsumerState(testConsumer);
+    const { state } = await readConsumerState(testConsumer);
     expect(state.links["test-lib"]?.packageManager).toBe("npm");
     expect(state.links["test-lib"]?.contentHash).toBe(entry!.meta.contentHash);
     expect(await exists(join(testConsumer, "node_modules", "test-lib", "dist", "index.js"))).toBe(true);
@@ -728,7 +725,7 @@ describe("package manager state migrations", () => {
       process.chdir(originalCwd);
     }
 
-    const state = await readConsumerState(testConsumer);
+    const { state } = await readConsumerState(testConsumer);
     expect(state.links["test-lib"]?.packageManager).toBe("npm");
     expect(state.links["test-lib"]?.contentHash).toBe(entry!.meta.contentHash);
     expect(await exists(join(testConsumer, "node_modules", "test-lib", "dist", "index.js"))).toBe(true);
@@ -754,17 +751,13 @@ describe("package manager state migrations", () => {
     });
 
     const originalCwd = process.cwd();
-    const exitSpy = vi.spyOn(process, "exit").mockImplementation(((code?: number) => {
-      throw new Error(`process.exit:${code}`);
-    }) as typeof process.exit);
     process.chdir(testConsumer);
     try {
       await expect(updateCommand.default.run?.({ args: {} } as any)).rejects.toThrow(
-        "process.exit:1"
+        /Yarn PnP mode is not compatible/
       );
     } finally {
       process.chdir(originalCwd);
-      exitSpy.mockRestore();
     }
 
     expect(await exists(join(testConsumer, "node_modules", "test-lib"))).toBe(false);
@@ -797,7 +790,7 @@ describe("backup and restore", () => {
   it("backs up and restores existing package", async () => {
     const { publish } = await import("../core/publisher.js");
     const { getStoreEntry } = await import("../core/store.js");
-    const { inject, backupExisting, restoreBackup } = await import(
+    const { inject, backupExisting, copyBackupIntoPlace } = await import(
       "../core/injector.js"
     );
 
@@ -820,7 +813,7 @@ describe("backup and restore", () => {
     ).toBe('module.exports = "hello";');
 
     // Restore original
-    const restored = await restoreBackup(testConsumer, "test-lib", "npm");
+    const restored = await copyBackupIntoPlace(testConsumer, "test-lib", "npm");
     expect(restored).toBe(true);
     expect(await readFile(join(nmDir, "index.js"), "utf-8")).toBe("original");
   });
@@ -828,7 +821,7 @@ describe("backup and restore", () => {
   it("restores original bin links when restoring a backup", async () => {
     const { publish } = await import("../core/publisher.js");
     const { getStoreEntry } = await import("../core/store.js");
-    const { inject, backupExisting, restoreBackup } = await import(
+    const { inject, backupExisting, copyBackupIntoPlace } = await import(
       "../core/injector.js"
     );
     const { createBinLinks } = await import("../utils/bin-linker.js");
@@ -872,7 +865,7 @@ describe("backup and restore", () => {
     expect(await exists(join(testConsumer, "node_modules", ".bin", "orig-cli"))).toBe(false);
     expect(await exists(join(testConsumer, "node_modules", ".bin", "knarr-cli"))).toBe(true);
 
-    const restored = await restoreBackup(testConsumer, "test-lib", "npm");
+    const restored = await copyBackupIntoPlace(testConsumer, "test-lib", "npm");
     expect(restored).toBe(true);
     expect(await exists(join(testConsumer, "node_modules", ".bin", "orig-cli"))).toBe(true);
     expect(await exists(join(testConsumer, "node_modules", ".bin", "knarr-cli"))).toBe(false);
@@ -989,12 +982,12 @@ describe("rollback", () => {
     expect(logs).toHaveLength(1);
     const result = JSON.parse(logs[0] ?? "null") as {
       rolledBack: boolean;
-      pushed: boolean;
-      pushSummary: { failedConsumers: number };
+      pushSucceeded: boolean;
+      pushSummary: { failedConsumerCount: number };
     };
     expect(result.rolledBack).toBe(true);
-    expect(result.pushed).toBe(false);
-    expect(result.pushSummary.failedConsumers).toBe(1);
+    expect(result.pushSucceeded).toBe(false);
+    expect(result.pushSummary.failedConsumerCount).toBe(1);
     expect(observedExitCode).toBe(1);
   });
 });
@@ -1047,7 +1040,7 @@ describe("use command flow", () => {
         await exists(join(testConsumer, "node_modules", "test-lib", "dist", "index.js"))
       ).toBe(true);
 
-      const state = await readConsumerState(testConsumer);
+      const { state } = await readConsumerState(testConsumer);
       expect(state.links["test-lib"]).toMatchObject({
         version: "1.0.0",
         sourcePath: testLib,
@@ -1636,7 +1629,7 @@ describe("pnpm injection", () => {
     const { publish } = await import("../core/publisher.js");
     const { getStoreEntry } = await import("../core/store.js");
     const { inject } = await import("../core/injector.js");
-    const { addLink, getLink, registerConsumer } = await import("../core/tracker.js");
+    const { addLink, readConsumerState, registerConsumer } = await import("../core/tracker.js");
     const { pushStoreEntry } = await import("../core/push-engine.js");
 
     // pnpm installed test-lib@1.0.0; node_modules/test-lib links into .pnpm
@@ -1680,9 +1673,9 @@ describe("pnpm injection", () => {
     const v2 = await getStoreEntry("test-lib", "1.1.0");
     const summary = await pushStoreEntry(v2!, { emitOutput: false });
 
-    expect(summary.failedConsumers).toBe(0);
+    expect(summary.failedConsumerCount).toBe(0);
     expect(await readFile(join(pnpmPkgDir, "dist", "index.js"), "utf-8")).toBe('module.exports = "v1.1";');
-    expect((await getLink(testConsumer, "test-lib"))?.version).toBe("1.1.0");
+    expect((await readConsumerState(testConsumer)).state.links["test-lib"]?.version).toBe("1.1.0");
   });
 
   it("links a not-yet-installed, undeclared package without a fallback warning", async () => {

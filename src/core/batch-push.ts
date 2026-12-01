@@ -19,39 +19,56 @@ export interface PushAllOptions extends PushOptions {
   skipPackages?: Iterable<string>;
 }
 
-export interface PushAllOutput {
-  packages: number;
+export interface PushAllSummary {
+  packageCount: number;
   pushed: number;
-  failed: string[];
-  skipped: string[];
+  failedPackages: string[];
+  skippedPackages: string[];
   elapsed: number;
   summaries: PushSummary[];
+}
+
+/** Thrown by `doPushAll()` after the run when any package failed to push. */
+export class PushAllError extends Error {
+  readonly summary: PushAllSummary;
+
+  constructor(message: string, summary: PushAllSummary) {
+    super(message);
+    this.name = "PushAllError";
+    this.summary = summary;
+  }
 }
 
 /**
  * Push all workspace packages in topological (dependency-first) order.
  * Each package is published and injected sequentially to ensure
  * dependencies are available before dependents.
+ *
+ * Resolves with the same aggregate that `knarr push --all --json` prints.
+ * Throws a `CycleError` for a dependency cycle, and a `PushAllError` carrying
+ * the same aggregate after the run when any package failed to push.
  */
 export async function doPushAll(
   startDir: string,
   options: PushAllOptions = {}
-): Promise<void> {
+): Promise<PushAllSummary> {
   const timer = new Timer();
+  const streamEachPush = isNdjsonOutput();
 
   const discovered = await buildWorkspaceGraph(startDir);
   const graph = filterPublishableWorkspaceGraph(discovered);
   if (graph.packages.length === 0) {
     consola.warn("No publishable workspace packages found");
-    output({
-      packages: 0,
+    const empty: PushAllSummary = {
+      packageCount: 0,
       pushed: 0,
-      failed: [],
-      skipped: [],
+      failedPackages: [],
+      skippedPackages: [],
       elapsed: timer.elapsedMs(),
       summaries: [],
-    } satisfies PushAllOutput);
-    return;
+    };
+    if (!streamEachPush) output(empty);
+    return empty;
   }
   const privateCount = discovered.packages.length - graph.packages.length;
   if (privateCount > 0) {
@@ -85,7 +102,6 @@ export async function doPushAll(
   const failed: string[] = [];
   const skipped: string[] = [];
   const summaries: PushSummary[] = [];
-  const streamEachPush = isNdjsonOutput();
 
   for (const name of ordered) {
     const dir = nameToDir.get(name);
@@ -100,7 +116,7 @@ export async function doPushAll(
     try {
       const summary = await doPush(dir, { ...options, emitOutput: streamEachPush });
       summaries.push(summary);
-      if (summary.failedConsumers > 0) {
+      if (summary.failedConsumerCount > 0) {
         failed.push(name);
         markTransitiveDependentsBlocked(name, reverseAdjacency, blocked);
       } else {
@@ -115,16 +131,15 @@ export async function doPushAll(
     }
   }
 
-  if (!streamEachPush) {
-    output({
-      packages: ordered.length,
-      pushed: success,
-      failed,
-      skipped,
-      elapsed: timer.elapsedMs(),
-      summaries,
-    } satisfies PushAllOutput);
-  }
+  const result: PushAllSummary = {
+    packageCount: ordered.length,
+    pushed: success,
+    failedPackages: failed,
+    skippedPackages: skipped,
+    elapsed: timer.elapsedMs(),
+    summaries,
+  };
+  if (!streamEachPush) output(result);
 
   const details = [
     failed.length > 0 ? `${failed.length} failed` : null,
@@ -135,13 +150,14 @@ export async function doPushAll(
     (details.length > 0 ? ` (${details.join(", ")})` : "");
   if (failed.length > 0) {
     consola.warn(summaryMessage);
-    throw new Error(`Failed to push ${failed.length} workspace package(s)`);
+    throw new PushAllError(`Failed to push ${failed.length} workspace package(s)`, result);
   }
   if (skipped.length > 0) {
     consola.warn(summaryMessage);
-    return;
+    return result;
   }
   consola.success(summaryMessage);
+  return result;
 }
 
 function markTransitiveDependentsBlocked(

@@ -80,7 +80,7 @@ describe("publish with real example packages", () => {
 
     expect(result.name).toBe("@example/api-client");
     expect(result.version).toBe("1.0.0");
-    expect(result.skipped).toBe(false);
+    expect(result.unchanged).toBe(false);
     expect(result.fileCount).toBeGreaterThanOrEqual(2); // at least package.json + dist/index.js
     expect(result.buildId).toMatch(/^[a-f0-9]{8}$/);
 
@@ -98,14 +98,14 @@ describe("publish with real example packages", () => {
 
     expect(result.name).toBe("@example/ui-kit");
     expect(result.version).toBe("1.0.0");
-    expect(result.skipped).toBe(false);
+    expect(result.unchanged).toBe(false);
   });
 
   it("skips re-publish when content is unchanged", async () => {
     const { publish } = await import("../core/publisher.js");
     await publish(API_CLIENT_DIR);
     const second = await publish(API_CLIENT_DIR);
-    expect(second.skipped).toBe(true);
+    expect(second.unchanged).toBe(true);
     expect(second.contentHash).toMatch(/^sha256(v2)?:[a-f0-9]{64}$/);
   });
 
@@ -372,7 +372,7 @@ describe("backup, restore, and remove flow", () => {
   });
 
   it("restores backup after remove", async () => {
-    const { backupExisting, restoreBackup } = await import("../core/injector.js");
+    const { backupExisting, copyBackupIntoPlace, discardBackup } = await import("../core/injector.js");
 
     // Create original installation
     const nmDir = join(consumer1, "node_modules", "@example", "api-client");
@@ -386,8 +386,9 @@ describe("backup, restore, and remove flow", () => {
     await writeFile(join(nmDir, "index.js"), "// Knarr version");
 
     // Restore
-    const restored = await restoreBackup(consumer1, "@example/api-client", "npm");
+    const restored = await copyBackupIntoPlace(consumer1, "@example/api-client", "npm");
     expect(restored).toBe(true);
+    await discardBackup(consumer1, "@example/api-client");
 
     const content = await readFile(join(nmDir, "index.js"), "utf-8");
     expect(content).toBe("// npm-installed v0.9.0");
@@ -398,8 +399,8 @@ describe("backup, restore, and remove flow", () => {
   });
 
   it("returns false when no backup exists", async () => {
-    const { restoreBackup } = await import("../core/injector.js");
-    const result = await restoreBackup(consumer1, "@example/api-client", "npm");
+    const { copyBackupIntoPlace } = await import("../core/injector.js");
+    const result = await copyBackupIntoPlace(consumer1, "@example/api-client", "npm");
     expect(result).toBe(false);
   });
 
@@ -446,7 +447,7 @@ describe("tracker state management", () => {
     await addLink(consumer1, "@example/api-client", { ...base, version: "1.0.0" });
     await addLink(consumer1, "@example/ui-kit", { ...base, version: "1.0.0" });
 
-    const state = await readConsumerState(consumer1);
+    const { state } = await readConsumerState(consumer1);
     expect(Object.keys(state.links)).toHaveLength(2);
     expect(state.links["@example/api-client"]).toBeDefined();
     expect(state.links["@example/ui-kit"]).toBeDefined();
@@ -454,7 +455,7 @@ describe("tracker state management", () => {
   });
 
   it("overwrites link entry when re-adding same package", async () => {
-    const { addLink, getLink } = await import("../core/tracker.js");
+    const { addLink, readConsumerState } = await import("../core/tracker.js");
 
     const base = {
       contentHash: "sha256:old",
@@ -468,30 +469,30 @@ describe("tracker state management", () => {
     await addLink(consumer1, "my-lib", { ...base, version: "1.0.0" });
     await addLink(consumer1, "my-lib", { ...base, version: "2.0.0", contentHash: "sha256:new" });
 
-    const link = await getLink(consumer1, "my-lib");
-    expect(link!.version).toBe("2.0.0");
-    expect(link!.contentHash).toBe("sha256:new");
+    const { state } = await readConsumerState(consumer1);
+    const link = state.links["my-lib"];
+    expect(link?.version).toBe("2.0.0");
+    expect(link?.contentHash).toBe("sha256:new");
   });
 
-  it("handles empty/missing state file gracefully", async () => {
+  it("reads a missing state file as an empty, reliable state", async () => {
     const { readConsumerState } = await import("../core/tracker.js");
 
-    // Non-existent directory
-    const state = await readConsumerState("/nonexistent/path");
-    expect(state.version).toBe("1");
-    expect(state.links).toEqual({});
+    const read = await readConsumerState("/nonexistent/path");
+    expect(read.reliable).toBe(true);
+    expect(read.state.version).toBe("1");
+    expect(read.state.links).toEqual({});
   });
 
-  it("handles corrupted state file gracefully", async () => {
+  it("reports a corrupted state file as unreliable instead of empty", async () => {
     const { readConsumerState } = await import("../core/tracker.js");
 
-    // Write invalid JSON
     await mkdir(join(consumer1, ".knarr"), { recursive: true });
     await writeFile(join(consumer1, ".knarr", "state.json"), "NOT JSON {{{");
 
-    const state = await readConsumerState(consumer1);
-    expect(state.version).toBe("1");
-    expect(state.links).toEqual({});
+    const read = await readConsumerState(consumer1);
+    expect(read).toMatchObject({ reliable: false, reason: "corrupt" });
+    expect(read.state.links).toEqual({});
   });
 
   it("unregisters consumer and cleans up empty entries", async () => {
@@ -755,7 +756,7 @@ describe("workspace protocol rewriting on publish", () => {
       )
     );
 
-    expect(second.skipped).toBe(false);
+    expect(second.unchanged).toBe(false);
     expect(storePkg.dependencies["dep-a"]).toBe("^1.1.0");
 
     await rm(root, { recursive: true, force: true });
@@ -901,8 +902,8 @@ describe("full workflow: publish → add → push → restore → remove", () =>
     // ── Step 1: Publish both packages ──
     const apiResult = await publish(API_CLIENT_DIR);
     const uiResult = await publish(UI_KIT_DIR);
-    expect(apiResult.skipped).toBe(false);
-    expect(uiResult.skipped).toBe(false);
+    expect(apiResult.unchanged).toBe(false);
+    expect(uiResult.unchanged).toBe(false);
 
     const storeEntries = await listStoreEntries();
     expect(storeEntries).toHaveLength(2);
@@ -939,7 +940,7 @@ describe("full workflow: publish → add → push → restore → remove", () =>
     await registerConsumer("@example/ui-kit", consumer1);
 
     // Verify state
-    const state = await readConsumerState(consumer1);
+    const { state } = await readConsumerState(consumer1);
     expect(Object.keys(state.links)).toHaveLength(2);
 
     // Verify files exist
@@ -975,7 +976,7 @@ describe("full workflow: publish → add → push → restore → remove", () =>
 
     // ── Step 5: Restore ──
     // Re-inject all linked packages for consumer1
-    const restoreState = await readConsumerState(consumer1);
+    const { state: restoreState } = await readConsumerState(consumer1);
     for (const [name, link] of Object.entries(restoreState.links)) {
       const entry = await getStoreEntry(name, link.version);
       expect(entry).not.toBeNull();
@@ -995,7 +996,7 @@ describe("full workflow: publish → add → push → restore → remove", () =>
     await removeLink(consumer1, "@example/api-client");
     await unregisterConsumer("@example/api-client", consumer1);
 
-    const finalState = await readConsumerState(consumer1);
+    const { state: finalState } = await readConsumerState(consumer1);
     expect(Object.keys(finalState.links)).toHaveLength(1);
     expect(finalState.links["@example/ui-kit"]).toBeDefined();
     expect(finalState.links["@example/api-client"]).toBeUndefined();
