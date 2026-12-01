@@ -21,7 +21,7 @@ interface MigrateOptions {
   check?: boolean;
 }
 
-const REGISTRY_SPEC_RE = /^[A-Za-z0-9.^~<>=*|+-][A-Za-z0-9.^~<>=*|+\- ]{0,127}$/;
+const REGISTRY_SPEC_RE = /^[A-Za-z0-9^~<>=*|+-][A-Za-z0-9.^~<>=*|+\- ]{0,127}$/;
 
 interface YalcLock {
   packages: string[];
@@ -150,7 +150,7 @@ export async function runMigrate(options: MigrateOptions = {}): Promise<MigrateR
     await removeDir(yalcDir);
     consola.success("Removed .yalc/ directory");
   }
-  await forgetYalcBackups(projectDir, linkedPackages);
+  await forgetYalcBackups(projectDir, linkedPackages, restored);
   if (hasYalcLock) {
     if (isDryRun()) {
       recordMutation({ type: "remove", path: yalcLockPath });
@@ -199,10 +199,16 @@ export async function runMigrate(options: MigrateOptions = {}): Promise<MigrateR
   return result;
 }
 
-async function forgetYalcBackups(projectDir: string, linkedPackages: string[]): Promise<void> {
+async function forgetYalcBackups(
+  projectDir: string,
+  linkedPackages: string[],
+  restored: ReadonlySet<string>
+): Promise<void> {
   const yalcBackups: string[] = [];
   for (const packageName of linkedPackages) {
-    if (!(await isDeclaredConsumerDependency(projectDir, packageName))) yalcBackups.push(packageName);
+    if (restored.has(packageName) || !(await isDeclaredConsumerDependency(projectDir, packageName))) {
+      yalcBackups.push(packageName);
+    }
   }
   if (yalcBackups.length === 0) return;
   for (const packageName of yalcBackups) {

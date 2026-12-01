@@ -717,6 +717,8 @@ describe("migrate", () => {
     "npm:other-lib@1.0.0",
     "github:someone/evil",
     "../../evil",
+    "..",
+    ".",
     "^1.0.0\n",
     "",
     "x".repeat(300),
@@ -783,6 +785,21 @@ describe("migrate", () => {
 
     expect(run.stdout + run.stderr).toContain("test-lib isn't in package.json");
     expect(await linkedContent()).toContain("one");
+    expect(await exists(join(consumer, ".knarr", "backups", "test-lib"))).toBe(false);
+    const state = await readJson(join(consumer, ".knarr", "state.json"));
+    expect(state.links["test-lib"].backupExists).toBe(false);
+  });
+
+  it("drops the backup of a yalc copy whose replaced range migrate restores", async () => {
+    await writeYalc(["test-lib"], 2, { "test-lib": "^1.0.0" });
+    const installed = join(consumer, "node_modules", "test-lib");
+    await mkdir(join(installed, "dist"), { recursive: true });
+    await writeFile(join(installed, "package.json"), JSON.stringify({ name: "test-lib", version: "1.0.0" }));
+    await writeFile(join(installed, "dist", "index.js"), "YALC");
+
+    await migrate([], { yes: true, from: lib });
+
+    expect((await readJson(join(consumer, "package.json"))).dependencies["test-lib"]).toBe("^1.0.0");
     expect(await exists(join(consumer, ".knarr", "backups", "test-lib"))).toBe(false);
     const state = await readJson(join(consumer, ".knarr", "state.json"));
     expect(state.links["test-lib"].backupExists).toBe(false);
