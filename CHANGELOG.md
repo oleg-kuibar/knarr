@@ -5,6 +5,10 @@
 ### Fixes
 
 - `knarr add` and `knarr init` install the Vite plugin's `knarr` devDependency at the version that is running, as `knarr@<version>`. They installed plain `knarr`, which resolves to npm's `latest` tag, so a project set up by a 1.0 canary got the 0.3.2 Vite plugin instead of the one that matches its CLI.
+- `knarr add` installs a linked package's missing dependencies at the range the package declares, as `left-pad@^1.0.0`. It installed them by bare name, so they resolved to `latest` even when the package needed an older major.
+- `knarr add` no longer fetches a missing dependency from the registry when it is a local package in the Knarr store or a member of the library's workspace. It prints the `knarr add` command that links it instead. A dependency whose range uses a protocol such as `workspace:`, `file:`, `npm:` or a git URL is reported for you to install yourself, and is never passed to the package manager.
+- `knarr add --json` reports each missing dependency in a new `missingDependencies` list with its range and what happened to it. It skipped them without a word before, and with `--yes` it installs them while stdout stays one JSON document.
+- `knarr add` no longer destroys the project's other links when it installs a missing dependency. `npm install` removes every package that is not in `package.json`, Knarr's injected copies included, and skips the `postinstall` that would put them back. Knarr now re-applies the other links after the install.
 
 ## 1.0.0-canary.7
 

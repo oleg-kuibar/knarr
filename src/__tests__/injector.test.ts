@@ -7,6 +7,7 @@ import { getStoreEntry } from "../core/store.js";
 import {
   backupExisting,
   checkMissingDeps,
+  findMissingDependencies,
   copyBackupIntoPlace,
   discardBackup,
   inject,
@@ -274,6 +275,18 @@ describe("checkMissingDeps", () => {
     });
 
     expect(await checkMissingDeps(entry, consumer)).toEqual(["absent"]);
+  });
+
+  it("reports each missing dependency with the range the package declares", async () => {
+    const entry = await publishLib({
+      dependencies: { absent: "^1.2.0" },
+      peerDependencies: { requiredPeer: ">=18 <20" },
+    });
+
+    expect(await findMissingDependencies(entry, consumer)).toEqual([
+      { name: "absent", range: "^1.2.0" },
+      { name: "requiredPeer", range: ">=18 <20" },
+    ]);
   });
 
   it("reports nothing for a package without dependencies", async () => {

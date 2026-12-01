@@ -12,7 +12,7 @@ import {
   isYarnPnpProject,
 } from "./pm-detect.js";
 import type { YarnNodeLinker } from "./pm-detect.js";
-import { validatePackageName as validatePackageNameStrict, validatePackageVersion } from "./validators.js";
+import { isRegistryRange, validatePackageName as validatePackageNameStrict } from "./validators.js";
 
 export type PackageInstallLayout =
   | "node-modules"
@@ -251,7 +251,10 @@ function validateInstallSpec(spec: string): void {
     return;
   }
   validatePackageNameStrict(spec.slice(0, versionAt));
-  validatePackageVersion(spec.slice(versionAt + 1));
+  const range = spec.slice(versionAt + 1);
+  if (!isRegistryRange(range)) {
+    throw new Error(`Invalid dependency range "${range}"`);
+  }
 }
 
 export function formatCommand(command: PackageManagerCommand): string {

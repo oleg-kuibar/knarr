@@ -6,11 +6,12 @@ import { consola } from "../utils/console.js";
 import { installKnarrDevDependency } from "../utils/knarr-install.js";
 import { findStoreEntry, getStoreEntry } from "../core/store.js";
 import { publish, type PublishResult } from "../core/publisher.js";
-import { inject, backupExisting, checkMissingDeps, isDeclaredConsumerDependency, refreshBackupFromInstall } from "../core/injector.js";
+import { inject, backupExisting, findMissingDependencies, isDeclaredConsumerDependency, refreshBackupFromInstall } from "../core/injector.js";
+import { restoreLinks } from "../core/restore-links.js";
 import { addLink, registerConsumer, readConsumerState, unreliableStateMessage, warnOnRefusedRegistryWrite } from "../core/tracker.js";
 import { exists } from "../utils/fs.js";
 import { inspectProjectPackageManager } from "../utils/package-manager.js";
-import type { ResolvedPackageManager } from "../utils/package-manager.js";
+import type { ProjectPackageManager, ResolvedPackageManager } from "../utils/package-manager.js";
 import { detectBuildCommand } from "../utils/build-detect.js";
 import { detectBundler } from "../utils/bundler-detect.js";
 import { ensureConsumerInit, ensureRestoreHook } from "../utils/init-helpers.js";
@@ -23,10 +24,11 @@ import { isDryRun, verbose, isJsonOutput } from "../utils/logger.js";
 import { printDryRunReport, recordMutation } from "../utils/dry-run.js";
 import { warnVersionMismatch } from "../utils/validators.js";
 import {
+  isRegistryRange,
   validatePackageName as validatePackageNameStrict,
   validatePackageVersion,
 } from "../utils/validators.js";
-import type { ConfigEdit, LinkEntry } from "../types.js";
+import type { ConfigEdit, LinkEntry, StoreEntry } from "../types.js";
 import { parseJson } from "../utils/json.js";
 import { preflightMode } from "../utils/preflight.js";
 
@@ -54,6 +56,13 @@ export interface AddPackageResult {
   buildRan: boolean;
   buildSkipped: boolean;
   nextSteps: string[];
+  missingDependencies: MissingDependencyResult[];
+}
+
+export interface MissingDependencyResult {
+  name: string;
+  range: string;
+  status: "installed" | "failed" | "skipped" | "local" | "manual";
 }
 
 export async function addPackageToConsumer(options: AddPackageOptions): Promise<AddPackageResult> {
@@ -65,6 +74,7 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
   let buildRan = false;
   let buildSkipped = false;
   let published: PublishResult | undefined;
+  let missingDependencies: MissingDependencyResult[] = [];
 
   function finish(version: string, linked: InjectCounts, nextSteps: string[]): AddPackageResult {
     consola.info(`Done in ${timer.elapsed()}`);
@@ -77,6 +87,7 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
       buildRan,
       buildSkipped,
       nextSteps,
+      missingDependencies,
     };
     if (options.emitOutput !== false) {
       output(addResult);
@@ -95,11 +106,19 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
   }
 
   const projectPackageManager = await inspectProjectPackageManager(consumerPath);
-  const resolvedPackageManager = projectPackageManager.resolve();
-  const pm = resolvedPackageManager.packageManager;
-  if (!resolvedPackageManager.nodeModulesCompatible) {
-    throw new UserError(resolvedPackageManager.incompatibilityReason);
+  const detectedPackageManager = projectPackageManager.resolve();
+  const pm = detectedPackageManager.packageManager;
+  if (!detectedPackageManager.nodeModulesCompatible) {
+    throw new UserError(detectedPackageManager.incompatibilityReason);
   }
+  let installRan = false;
+  const resolvedPackageManager: ResolvedPackageManager = {
+    ...detectedPackageManager,
+    run(command) {
+      installRan = true;
+      return detectedPackageManager.run(command);
+    },
+  };
 
   const stateRead = await readConsumerState(consumerPath);
   if (!stateRead.reliable) {
@@ -174,7 +193,7 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
     predatesConfigEdits && madeEdits.length === 0
       ? undefined
       : [...new Set([...(existingLink?.configEdits ?? []), ...madeEdits])];
-  await handleMissingDeps(
+  missingDependencies = await handleMissingDeps(
     entry,
     consumerPath,
     resolvedPackageManager,
@@ -203,6 +222,9 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
   };
   await addLink(consumerPath, packageName, linkEntry);
   await registerConsumer(packageName, consumerPath).catch(warnOnRefusedRegistryWrite);
+  if (installRan && !isDryRun()) {
+    await relinkAfterInstall(consumerPath, projectPackageManager, packageName);
+  }
   // Keep installs from silently dropping the link (refreshes the recorded CLI path).
   await ensureRestoreHook(consumerPath);
   await warnIfUndeclared(consumerPath, packageName);
@@ -348,56 +370,107 @@ async function buildFailureHints(sourcePath: string): Promise<string[]> {
 }
 
 async function handleMissingDeps(
-  entry: NonNullable<Awaited<ReturnType<typeof findStoreEntry>>>,
+  entry: StoreEntry,
   consumerPath: string,
   packageManager: ResolvedPackageManager,
   yes: boolean,
-): Promise<void> {
-  const pm = packageManager.packageManager;
-  const missing = await checkMissingDeps(entry, consumerPath, pm);
-  if (missing.length === 0) return;
+): Promise<MissingDependencyResult[]> {
+  const missing = await findMissingDependencies(entry, consumerPath, packageManager.packageManager);
+  if (missing.length === 0) return [];
 
-  if (isJsonOutput()) {
-    verbose(`[add] Missing transitive deps (json mode): ${missing.join(", ")}`);
-    return;
-  }
-
-  if (yes) {
-    const cmd = packageManager.installCommand(missing);
-    const display = packageManager.formatCommand(cmd);
-    consola.info(
-      isDryRun()
-        ? `[dry-run] Would install missing dependencies: ${missing.join(", ")}`
-        : `Installing missing dependencies: ${missing.join(", ")}`
-    );
-    const ok = await packageManager.run(cmd);
-    if (ok && !isDryRun()) {
-      consola.success("Installed missing dependencies");
-    } else if (!ok) {
-      consola.warn(`Install failed. Run manually: ${display}`);
+  const localCommands = await localLinkCommands(entry, missing.map((dep) => dep.name));
+  const results: MissingDependencyResult[] = [];
+  const installable: { name: string; range: string; spec: string }[] = [];
+  for (const dep of missing) {
+    const linkCommand = localCommands.get(dep.name);
+    if (linkCommand) {
+      consola.warn(`${dep.name} is a local package, so Knarr won't fetch it from the registry. Link it: ${linkCommand}`);
+      results.push({ ...dep, status: "local" });
+    } else if (isInstallable(dep)) {
+      installable.push({ ...dep, spec: dep.range.trim() === "" ? dep.name : `${dep.name}@${dep.range}` });
+    } else {
+      consola.warn(
+        `${dep.name} declares ${JSON.stringify(dep.range)}, which is not a registry range Knarr installs. Install it yourself.`
+      );
+      results.push({ ...dep, status: "manual" });
     }
-    return;
+  }
+  if (installable.length === 0) return results;
+
+  const specs = installable.map((dep) => dep.spec);
+  const command = packageManager.installCommand(specs);
+  const display = packageManager.formatCommand(command);
+  const confirmed =
+    yes ||
+    (!isJsonOutput() &&
+      (await consola.prompt(
+        `Install ${specs.length} missing dependencies? (${specs.join(", ")})`,
+        { type: "confirm", initial: true },
+      )) === true);
+  const settle = (status: MissingDependencyResult["status"]): MissingDependencyResult[] => [
+    ...results,
+    ...installable.map(({ name, range }) => ({ name, range, status })),
+  ];
+  if (!confirmed) {
+    consola.warn(`Missing transitive dependencies: ${specs.join(", ")}\n  Run: ${display}`);
+    return settle("skipped");
   }
 
-  const confirm = await consola.prompt(
-    `Install ${missing.length} missing dependencies? (${missing.join(", ")})`,
-    { type: "confirm", initial: true },
+  consola.info(
+    isDryRun()
+      ? `[dry-run] Would install missing dependencies: ${specs.join(", ")}`
+      : `Installing missing dependencies: ${specs.join(", ")}`
   );
-  if (confirm) {
-    const cmd = packageManager.installCommand(missing);
-    const display = packageManager.formatCommand(cmd);
-    const ok = await packageManager.run(cmd);
-    if (ok && !isDryRun()) {
-      consola.success("Installed missing dependencies");
-    } else if (!ok) {
-      consola.warn(`Install failed. Run manually: ${display}`);
-    }
+  const ok = await packageManager.run(command);
+  if (ok && !isDryRun()) {
+    consola.success("Installed missing dependencies");
+  } else if (!ok) {
+    consola.warn(`Install failed. Run manually: ${display}`);
+  }
+  return settle(ok ? "installed" : "failed");
+}
+
+function isInstallable(dep: { name: string; range: string }): boolean {
+  try {
+    validatePackageNameStrict(dep.name);
+  } catch {
+    return false;
+  }
+  return dep.range.trim() === "" || isRegistryRange(dep.range);
+}
+
+async function localLinkCommands(entry: StoreEntry, names: string[]): Promise<Map<string, string>> {
+  const commands = new Map<string, string>();
+  for (const name of names) {
+    if (await findStoreEntry(name)) commands.set(name, `knarr add ${name}`);
+  }
+  const sourcePath = entry.meta.sourcePath;
+  if (!sourcePath || !(await workspaceRootFor(sourcePath))) return commands;
+  const { buildWorkspaceGraph } = await import("../utils/workspace.js");
+  for (const member of (await buildWorkspaceGraph(sourcePath)).packages) {
+    if (names.includes(member.name)) commands.set(member.name, `knarr add ${member.name} --from ${member.dir}`);
+  }
+  return commands;
+}
+
+async function relinkAfterInstall(
+  consumerPath: string,
+  projectPackageManager: ProjectPackageManager,
+  packageName: string,
+): Promise<void> {
+  const current = await readConsumerState(consumerPath);
+  if (!current.reliable) {
+    consola.warn(`${unreliableStateMessage(consumerPath, current.reason)} If the install removed other links, run \`knarr restore\`.`);
+    return;
+  }
+  const others = Object.entries(current.state.links).filter(([name]) => name !== packageName);
+  if (others.length === 0) return;
+  const results = await restoreLinks(consumerPath, projectPackageManager, others);
+  const failed = results.filter((r) => !r.success).map((r) => r.packageName);
+  if (failed.length > 0) {
+    consola.warn(`The install may have removed ${failed.join(", ")}. Run \`knarr restore\` to put them back.`);
   } else {
-    const command = packageManager.installCommand(missing);
-    consola.warn(
-      `Missing transitive dependencies: ${missing.join(", ")}\n` +
-        `  Run: ${packageManager.formatCommand(command)}`,
-    );
+    verbose(`[add] Re-applied ${others.length} other link(s) after the install`);
   }
 }
 
