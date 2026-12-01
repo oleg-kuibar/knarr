@@ -21,6 +21,11 @@ export type { KnarrConfig } from "./utils/config.js";
 export { topoSort, CycleError } from "./utils/topo-sort.js";
 export { buildWorkspaceGraph, buildReverseAdjacency } from "./utils/workspace.js";
 export type { WorkspacePackage, WorkspaceGraph } from "./utils/workspace.js";
-export { runPreflightChecks } from "./utils/preflight.js";
-export type { PreflightIssue, PreflightSeverity } from "./utils/preflight.js";
+export { runPreflightChecks, PREFLIGHT_CODES, PreflightError } from "./utils/preflight.js";
+export type {
+  PreflightCode,
+  PreflightIssue,
+  PreflightMode,
+  PreflightSeverity,
+} from "./utils/preflight.js";
 export type * from "./types.js";

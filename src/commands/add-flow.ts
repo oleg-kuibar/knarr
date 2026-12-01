@@ -27,6 +27,7 @@ import {
 } from "../utils/validators.js";
 import type { ConfigEdit, LinkEntry } from "../types.js";
 import { parseJson } from "../utils/json.js";
+import { preflightMode } from "../utils/preflight.js";
 
 type InjectCounts = Pick<AddPackageResult, "copied" | "skipped" | "binLinks">;
 
@@ -35,6 +36,7 @@ interface AddPackageOptions {
   from?: string;
   build?: string;
   skipBuild?: boolean;
+  check?: boolean;
   yes?: boolean;
   timer?: Timer;
   emitOutput?: boolean;
@@ -112,7 +114,9 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
     buildRan = buildResult.ran;
     buildSkipped = buildResult.skipped;
     consola.info(`Publishing from ${fromPath}...`);
-    published = await publish(fromPath);
+    published = await publish(fromPath, {
+      preflight: preflightMode(options.check !== false, false),
+    });
   }
 
   const linkVersion = pinnedVersion ?? (published?.name === packageName ? published.version : undefined);

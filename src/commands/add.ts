@@ -28,6 +28,12 @@ export default defineCommand({
       description: "Skip build detection before publishing --from",
       default: false,
     },
+    check: {
+      type: "boolean",
+      description: "Run pre-flight validation checks before publishing --from",
+      negativeDescription: "Skip pre-flight validation checks",
+      default: true,
+    },
     yes: {
       type: "boolean",
       alias: "y",
@@ -42,6 +48,7 @@ export default defineCommand({
       from: args.from,
       build: args.build,
       skipBuild: args["skip-build"],
+      check: args.check,
       yes: args.yes,
       timer: new Timer(),
     }).catch(exitWithError);
