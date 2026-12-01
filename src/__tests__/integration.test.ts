@@ -794,7 +794,7 @@ describe("backup and restore", () => {
   it("backs up and restores existing package", async () => {
     const { publish } = await import("../core/publisher.js");
     const { getStoreEntry } = await import("../core/store.js");
-    const { inject, backupExisting, restoreBackup } = await import(
+    const { inject, backupExisting, copyBackupIntoPlace } = await import(
       "../core/injector.js"
     );
 
@@ -817,7 +817,7 @@ describe("backup and restore", () => {
     ).toBe('module.exports = "hello";');
 
     // Restore original
-    const restored = await restoreBackup(testConsumer, "test-lib", "npm");
+    const restored = await copyBackupIntoPlace(testConsumer, "test-lib", "npm");
     expect(restored).toBe(true);
     expect(await readFile(join(nmDir, "index.js"), "utf-8")).toBe("original");
   });
@@ -825,7 +825,7 @@ describe("backup and restore", () => {
   it("restores original bin links when restoring a backup", async () => {
     const { publish } = await import("../core/publisher.js");
     const { getStoreEntry } = await import("../core/store.js");
-    const { inject, backupExisting, restoreBackup } = await import(
+    const { inject, backupExisting, copyBackupIntoPlace } = await import(
       "../core/injector.js"
     );
     const { createBinLinks } = await import("../utils/bin-linker.js");
@@ -869,7 +869,7 @@ describe("backup and restore", () => {
     expect(await exists(join(testConsumer, "node_modules", ".bin", "orig-cli"))).toBe(false);
     expect(await exists(join(testConsumer, "node_modules", ".bin", "knarr-cli"))).toBe(true);
 
-    const restored = await restoreBackup(testConsumer, "test-lib", "npm");
+    const restored = await copyBackupIntoPlace(testConsumer, "test-lib", "npm");
     expect(restored).toBe(true);
     expect(await exists(join(testConsumer, "node_modules", ".bin", "orig-cli"))).toBe(true);
     expect(await exists(join(testConsumer, "node_modules", ".bin", "knarr-cli"))).toBe(false);

@@ -31,7 +31,7 @@ Vite pre-bundles dependencies with esbuild and caches the result. Changes to fil
 
 ### Vite plugin (auto-configured)
 
-Knarr provides a Vite plugin that handles cache invalidation and dev server reloads automatically:
+Knarr provides a Vite plugin that handles cache invalidation and dev server reloads automatically. It needs Vite 5.1 or newer, which is where `server.hot` arrived:
 
 ```ts
 // vite.config.ts
@@ -124,7 +124,7 @@ Webpack's `watchpack` detects mtime changes on every file it resolves, so basic 
 
 ### Webpack plugin (optional)
 
-Knarr provides a webpack plugin that handles cache invalidation and rebuild triggering for webpack 5 and rspack:
+Knarr provides a webpack plugin that handles cache invalidation and rebuild triggering for webpack and rspack. It needs webpack 5.59 or newer, which is where `snapshot.managedPaths` started accepting a `RegExp`, or rspack 0.5 or newer:
 
 ```js
 // webpack.config.js

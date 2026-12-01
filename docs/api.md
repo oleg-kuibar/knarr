@@ -93,25 +93,14 @@ What is installed decides what happens. A directory carrying the `.knarr-injecte
 
 A backup left aside by a replacement that was interrupted partway is moved back into place first, so a failed call never costs you the backup.
 
+Putting the backup back is not part of this API. Run `knarr remove`, which restores it and then drops it.
+
 ```typescript
 async function backupExisting(
   consumerPath: string,
   packageName: string,
   pm: PackageManager
 ): Promise<boolean>  // true if a backup exists afterwards
-```
-
-### `restoreBackup(consumerPath, packageName, pm, version?)`
-
-Restore the backed-up version to `node_modules/`, then delete the backup.
-
-```typescript
-async function restoreBackup(
-  consumerPath: string,
-  packageName: string,
-  pm: PackageManager,
-  version?: string     // linked version, to find a pnpm virtual-store target
-): Promise<boolean>  // true if backup was restored
 ```
 
 ### `removeInjected(consumerPath, packageName, pm, version?)`
@@ -175,6 +164,46 @@ async function doPush(
 ```typescript
 const summary = await doPush("/path/to/my-lib");
 if (summary.failedConsumerCount > 0) process.exitCode = 1;
+```
+
+### `PushSummary`
+
+```typescript
+interface PushSummary {
+  event: "push";
+  name: string;
+  version: string;
+  buildId: string;
+  noChange: boolean;              // the store already held this content
+  skippedReason: string | null;
+  consumerCount: number;
+  updatedConsumerCount: number;
+  failedConsumerCount: number;
+  skippedConsumerCount: number;
+  copied: number;                 // files, summed over consumers
+  removed: number;
+  skipped: number;
+  binLinkCount: number;
+  cacheInvalidationCount: number;
+  elapsed: number;                // milliseconds
+  consumerResults: PushConsumerResult[];
+}
+```
+
+### `PushConsumerResult`
+
+```typescript
+interface PushConsumerResult {
+  consumerPath: string;
+  status: "updated" | "failed" | "skipped";
+  copied: number;
+  removed: number;
+  skipped: number;
+  binLinkCount: number;
+  cacheInvalidationCount: number;
+  reason: string | null;          // why a consumer was skipped
+  error: string | null;           // why a consumer failed
+}
 ```
 
 ### `PushOptions`
@@ -392,19 +421,6 @@ await doPushAll("/path/to/monorepo");
 
 ## Build History
 
-### `captureHistory(name, version, oldEntryDir, historyLimit?)`
-
-Capture the current store entry as a history entry before it gets replaced.
-
-```typescript
-async function captureHistory(
-  name: string,
-  version: string,
-  oldEntryDir: string,
-  historyLimit?: number
-): Promise<void>
-```
-
 ### `listHistory(name, version)`
 
 List all history entries for a package, sorted by `replacedAt` (newest first), so the first entry is the build that was live most recently.
@@ -439,29 +455,6 @@ async function restoreHistoryEntry(
   buildId: string,
   historyLimit?: number
 ): Promise<HistoryEntry | null>
-```
-
-### `pruneHistory(name, version, limit)`
-
-Prune history entries to keep only the most recent `limit` entries.
-
-```typescript
-async function pruneHistory(
-  name: string,
-  version: string,
-  limit: number
-): Promise<number>  // number of entries removed
-```
-
-### `clearHistory(name, version)`
-
-Remove all history for a package.
-
-```typescript
-async function clearHistory(
-  name: string,
-  version: string
-): Promise<void>
 ```
 
 ### `resolveHistoryLimit(configValue?)`
@@ -608,11 +601,13 @@ interface PackageManagerDetection {
 
 ## Types
 
-All types from `src/types.ts` are re-exported:
+`knarr` exports the types documented in this file: the option and result types beside the functions above, and the shared types below. `src/types.ts` is not re-exported wholesale, so a type added there stays internal until it is listed in `src/index.ts`.
+
+Four of these are internal details, outside the stability promise in [ADR 0005](adr/0005-stability-policy-for-1-0.md): `OwnRecord` (reachable through `ConsumerState.links`, read-only to callers), `PackageJson` (the subset Knarr parses, not the full manifest), `ConsumerState.version`, and `KnarrMeta.schemaVersion`. They can change in a minor release.
 
 ```typescript
 interface KnarrMeta {
-  schemaVersion?: number;
+  schemaVersion?: number;    // internal: store format version
   contentHash: string;
   publishedAt: string;
   sourcePath: string;
@@ -641,11 +636,12 @@ interface LinkEntry {
 
 type ConfigEdit = "transpilePackages" | "tailwindSource";
 
-// Null-prototype map: keys like "constructor" or "__proto__" are plain data.
+// Internal. Null-prototype map: keys like "constructor" or "__proto__" are plain data.
 type OwnRecord<V> = { [key: string]: V } & { readonly [nullPrototype]: true };
 
 interface ConsumerState {
-  version: "1";
+  version: "1";              // internal: state.json format version
+
   packageManager?: PackageManager;
   role?: "consumer" | "library";
   links: OwnRecord<LinkEntry>;
@@ -660,7 +656,6 @@ interface WatchOptions {
   cooldown?: number;         // minimum time between builds in ms (default: 500)
   notify?: boolean;          // ring the terminal bell on push success/failure
   label?: string;            // log-line prefix, e.g. the package name in dev --all
-  awaitWriteFinish?: boolean | { stabilityThreshold: number; pollInterval: number };
 }
 
 interface HistoryEntry {
@@ -712,9 +707,7 @@ interface WorkspaceGraph {
   adjacency: Map<string, Set<string>>;  // package name → dependency names
 }
 
-type ConsumersRegistry = OwnRecord<string[]>;  // package name → consumer project paths
-                                               // stored as { version: "1", consumers: … }
-
+// Internal: the subset of a manifest Knarr parses, not the full package.json schema.
 interface PackageJson {
   name: string;
   version: string;

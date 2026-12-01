@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
   captureHistory,
-  clearHistory,
   getHistoryEntry,
   listHistory,
   pruneHistory,
@@ -142,7 +141,7 @@ describe("captureHistory", () => {
   });
 });
 
-describe("pruneHistory and clearHistory", () => {
+describe("pruneHistory", () => {
   it("returns the number of removed builds and ignores negative limits", async () => {
     for (let i = 1; i <= 3; i++) {
       await captureBuild(
@@ -155,10 +154,6 @@ describe("pruneHistory and clearHistory", () => {
     expect(await pruneHistory("lib", "1.0.0", 5)).toBe(0);
     expect(await pruneHistory("lib", "1.0.0", 1)).toBe(2);
     expect((await listHistory("lib", "1.0.0")).map((e) => e.buildId)).toEqual(["cccc0003"]);
-
-    await clearHistory("lib", "1.0.0");
-    expect(await exists(getStoreHistoryPath("lib", "1.0.0"))).toBe(false);
-    await clearHistory("lib", "1.0.0");
   });
 
   it("lists nothing for a package without history and skips unreadable entries", async () => {
