@@ -87,7 +87,7 @@ describe("knarr list", () => {
           buildId: expect.stringMatching(/^[a-f0-9]{8}$/),
           publishedAt: expect.any(String),
           sourcePath: sb.lib,
-          consumers: 2,
+          consumerCount: 2,
           size: expect.any(Number),
         },
       ]);
@@ -122,6 +122,15 @@ describe("knarr list", () => {
       expect(human.stdout).toMatch(new RegExp(`${name}.*published ${label}.*no consumers`));
     }
     expect(human.stdout).toMatch(/test-lib.*1 consumer(?!s)/);
+  });
+
+  it("refuses --store together with --history", async () => {
+    await linkLib(sb);
+    const run = await runCli(listCommand, ["--store", "--history"], { cwd: sb.consumer });
+
+    expect(run.exitCode).toBe(1);
+    expect(run.stdout).toBe("");
+    expect(run.stderr).toContain("--store and --history list different things");
   });
 
   it("reports no history in an unlinked project", async () => {

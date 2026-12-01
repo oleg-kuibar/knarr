@@ -260,22 +260,23 @@ describe("WatchOrchestrator", () => {
   });
 });
 
-function pushSummary(name: string, failedConsumers = 0): PushSummary {
+function pushSummary(name: string, failedConsumerCount = 0): PushSummary {
   return {
+    event: "push",
     name,
     version: "1.0.0",
     buildId: "build",
     noChange: false,
     skippedReason: null,
-    consumers: 1,
-    updatedConsumers: 1 - failedConsumers,
-    failedConsumers,
-    skippedConsumers: 0,
+    consumerCount: 1,
+    updatedConsumerCount: 1 - failedConsumerCount,
+    failedConsumerCount,
+    skippedConsumerCount: 0,
     copied: 0,
     removed: 0,
     skipped: 0,
-    binLinks: 0,
-    cacheInvalidations: 0,
+    binLinkCount: 0,
+    cacheInvalidationCount: 0,
     elapsed: 0,
     consumerResults: [],
   };

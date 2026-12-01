@@ -87,12 +87,12 @@ const COMMANDS: [
   [
     "remove",
     (cwd) => runCli(removeCommand, ["test-lib"], { cwd }),
-    { removed: [], failed: [] },
+    { removedPackages: [], failedPackages: [] },
   ],
   [
     "remove --all",
     (cwd) => runCli(removeCommand, ["--all", "--yes"], { cwd }),
-    { removed: [], failed: [] },
+    { removedPackages: [], failedPackages: [] },
   ],
   ["add", (cwd) => runCli(addCommand, ["test-lib"], { cwd }), null],
   ["use", (cwd) => runCli(useCommand, [sb.lib, "--skip-build", "--yes"], { cwd }), null],
@@ -156,7 +156,7 @@ describe("knarr push to a consumer whose state.json it cannot read", () => {
       const result = await runCli(pushCommand, [], { cwd: sb.lib });
 
       expect(result.exitCode).toBe(1);
-      expect(result.json).toMatchObject({ failedConsumers: 1, updatedConsumers: 1 });
+      expect(result.json).toMatchObject({ failedConsumerCount: 1, updatedConsumerCount: 1 });
       const failed = result.json.consumerResults.filter(
         (r: { status: string }) => r.status === "failed"
       );
@@ -173,12 +173,12 @@ describe("knarr push to a consumer whose state.json it cannot read", () => {
 });
 
 describe("knarr remove with state.json it cannot read", () => {
-  it("leaves the file and the injected package alone, even with --force", async () => {
+  it("leaves the file and the injected package alone", async () => {
     await linkLib(sb);
     const corrupt = "{not json";
     await writeState(corrupt);
 
-    const result = await runCli(removeCommand, ["test-lib", "--force"], { cwd: sb.consumer });
+    const result = await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer });
 
     expect(result.exitCode).toBe(1);
     expect(await readFile(statePath(), "utf-8")).toBe(corrupt);

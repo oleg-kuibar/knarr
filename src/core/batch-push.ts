@@ -20,10 +20,10 @@ export interface PushAllOptions extends PushOptions {
 }
 
 export interface PushAllOutput {
-  packages: number;
+  packageCount: number;
   pushed: number;
-  failed: string[];
-  skipped: string[];
+  failedPackages: string[];
+  skippedPackages: string[];
   elapsed: number;
   summaries: PushSummary[];
 }
@@ -44,10 +44,10 @@ export async function doPushAll(
   if (graph.packages.length === 0) {
     consola.warn("No publishable workspace packages found");
     output({
-      packages: 0,
+      packageCount: 0,
       pushed: 0,
-      failed: [],
-      skipped: [],
+      failedPackages: [],
+      skippedPackages: [],
       elapsed: timer.elapsedMs(),
       summaries: [],
     } satisfies PushAllOutput);
@@ -100,7 +100,7 @@ export async function doPushAll(
     try {
       const summary = await doPush(dir, { ...options, emitOutput: streamEachPush });
       summaries.push(summary);
-      if (summary.failedConsumers > 0) {
+      if (summary.failedConsumerCount > 0) {
         failed.push(name);
         markTransitiveDependentsBlocked(name, reverseAdjacency, blocked);
       } else {
@@ -117,10 +117,10 @@ export async function doPushAll(
 
   if (!streamEachPush) {
     output({
-      packages: ordered.length,
+      packageCount: ordered.length,
       pushed: success,
-      failed,
-      skipped,
+      failedPackages: failed,
+      skippedPackages: skipped,
       elapsed: timer.elapsedMs(),
       summaries,
     } satisfies PushAllOutput);

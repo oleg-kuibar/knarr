@@ -39,8 +39,8 @@ export interface PublishResult {
   name: string;
   version: string;
   fileCount: number;
-  /** True if content was unchanged and publish was skipped */
-  skipped: boolean;
+  /** True when the content hash matched the store, so nothing was written */
+  unchanged: boolean;
   contentHash: string;
   /** 8-char hex identifier generated on each successful publish */
   buildId: string;
@@ -111,7 +111,7 @@ async function publishLocked(
   }
   await runPostHooks(packageDir, pkg, options);
 
-  if (!result.skipped) {
+  if (!result.unchanged) {
     consola.success(
       `Published ${result.name}@${result.version} (${result.fileCount} files) [${result.buildId}]`
     );
@@ -205,7 +205,7 @@ async function storePackedFiles(
       name: filePkg.name,
       version: filePkg.version,
       fileCount: files.length,
-      skipped: true,
+      unchanged: true,
       contentHash,
       buildId: meta.buildId ?? "",
     };
@@ -328,7 +328,7 @@ async function storePackedFiles(
         name: filePkg.name,
         version: filePkg.version,
         fileCount: files.length,
-        skipped: false,
+        unchanged: false,
         contentHash,
         buildId,
       } satisfies PublishResult;

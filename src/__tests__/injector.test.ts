@@ -453,7 +453,7 @@ describe("inject into an npm node_modules link", () => {
 
     const result = await inject(entry, consumer, "npm");
 
-    expect(result.binLinks).toBe(0);
+    expect(result.binLinkCount).toBe(0);
     expect(await readdir(outside)).toEqual([]);
   });
 });

@@ -99,10 +99,10 @@ describe("clean", () => {
     expect(run.exitCode).toBeUndefined();
     const result = run.json;
     expect(result).toMatchObject({
-      removedConsumers: 1,
-      removedPackages: 1,
-      removedEntries: 1,
-      removedOrphans: 1,
+      removedConsumerCount: 1,
+      removedPackageCount: 1,
+      removedEntryCount: 1,
+      removedOrphanCount: 1,
     });
     expect(result.reclaimedBytes).toBeGreaterThanOrEqual(100);
     expect(await exists(storeDir("old-lib"))).toBe(false);
@@ -163,7 +163,7 @@ describe("clean", () => {
     const run = await runCli(cleanCommand, ["--yes"], { cwd: consumer, flags: ["--json", "--dry-run"] });
 
     const result = run.json;
-    expect(result.removedEntries).toBe(1);
+    expect(result.removedEntryCount).toBe(1);
     expect(result.dryRun).toBe(true);
     expect(result.mutations.length).toBeGreaterThan(0);
     expect(await exists(storeDir("old-lib"))).toBe(true);
@@ -191,7 +191,7 @@ describe("rollback", () => {
     expect(run.json).toMatchObject({
       rolledBack: true,
       buildId: firstBuildId,
-      pushed: true,
+      pushSucceeded: true,
       pushError: null,
     });
     expect(await storeContent()).toContain("one");
@@ -223,7 +223,7 @@ describe("rollback", () => {
     const run = await runCli(rollbackCommand, [], { cwd: lib, flags: ["--json"], answers: [false] });
 
     expect(run.prompts[0]).toContain(`Restore build ${firstBuildId}`);
-    expect(run.json).toMatchObject({ rolledBack: false, buildId: firstBuildId, pushed: false });
+    expect(run.json).toMatchObject({ rolledBack: false, buildId: firstBuildId, pushSucceeded: false });
     expect(await storeContent()).toContain("two");
     expect(await linkedContent()).toContain("two");
   });
@@ -246,7 +246,7 @@ describe("rollback", () => {
     expect(run.json).toEqual({
       rolledBack: false,
       buildId: null,
-      pushed: false,
+      pushSucceeded: false,
       pushSummary: null,
       pushError: null,
     });

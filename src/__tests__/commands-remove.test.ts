@@ -136,16 +136,27 @@ describe("knarr remove", () => {
     expect(run.stderr).toContain("--all");
   });
 
-  it("fails for a package that is not linked", async () => {
+  it("says there is nothing to remove for a package that is not linked", async () => {
     const run = await runCli(removeCommand, ["nope"], { cwd: sb.consumer, flags: [] });
-    expect(run.exitCode).toBe(1);
-    expect(run.stderr).toContain('"nope" is not linked');
+    expect(run.exitCode).toBeUndefined();
+    expect(run.stdout).toContain("nothing to remove");
   });
 
-  it("skips a package that is not linked with --force", async () => {
-    const run = await runCli(removeCommand, ["nope", "--force"], { cwd: sb.consumer });
+  it("removes a linked package twice with the same result", async () => {
+    await linkLib(sb);
+    const first = await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer });
+    const second = await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer });
+
+    expect(first.json).toMatchObject({ removedPackages: ["test-lib"], failedPackages: [] });
+    expect(second.exitCode).toBeUndefined();
+    expect(second.json).toMatchObject({ removedPackages: [], failedPackages: [] });
+    expect(Object.keys(second.json)).toEqual(Object.keys(first.json));
+  });
+
+  it("reports nothing to remove for a package that is not linked", async () => {
+    const run = await runCli(removeCommand, ["nope"], { cwd: sb.consumer });
     expect(run.exitCode).toBeUndefined();
-    expect(run.json).toEqual({ removed: [], failed: [], elapsed: expect.any(Number) });
+    expect(run.json).toEqual({ removedPackages: [], failedPackages: [], elapsed: expect.any(Number) });
   });
 
   it("removes the injected copy, the link, and the push registration", async () => {
@@ -153,7 +164,7 @@ describe("knarr remove", () => {
     expect((await registry())["test-lib"]).toHaveLength(1);
 
     const run = await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer });
-    expect(run.json).toMatchObject({ removed: ["test-lib"], failed: [] });
+    expect(run.json).toMatchObject({ removedPackages: ["test-lib"], failedPackages: [] });
     expect(await exists(installed())).toBe(false);
     expect((await readJson(statePath())).links).toEqual({});
     expect((await registry())["test-lib"]).toBeUndefined();
@@ -175,14 +186,14 @@ describe("knarr remove", () => {
     await rm(join(sb.consumer, ".knarr", "backups"), { recursive: true, force: true });
 
     const run = await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer });
-    expect(run.json.removed).toEqual(["test-lib"]);
+    expect(run.json.removedPackages).toEqual(["test-lib"]);
     expect(await exists(installed())).toBe(false);
   });
 
   it("changes nothing under --dry-run", async () => {
     await linkLib(sb);
     const run = await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer, flags: ["--json", "--dry-run"] });
-    expect(run.json).toMatchObject({ removed: ["test-lib"], dryRun: true });
+    expect(run.json).toMatchObject({ removedPackages: ["test-lib"], dryRun: true });
     expect(run.json.mutations.length).toBeGreaterThan(0);
     expect(await exists(join(installed(), "dist", "index.js"))).toBe(true);
     expect((await readJson(statePath())).links["test-lib"]).toBeDefined();
@@ -194,7 +205,7 @@ describe("knarr remove", () => {
 
   it("reports nothing to remove with --all in an unlinked project", async () => {
     const run = await runCli(removeCommand, ["--all"], { cwd: sb.consumer });
-    expect(run.json).toEqual({ removed: [], failed: [], elapsed: expect.any(Number) });
+    expect(run.json).toEqual({ removedPackages: [], failedPackages: [], elapsed: expect.any(Number) });
   });
 
   it("removes every linked package with --all --yes", async () => {
@@ -202,7 +213,7 @@ describe("knarr remove", () => {
     await linkSecondLib();
 
     const run = await runCli(removeCommand, ["--all", "--yes"], { cwd: sb.consumer });
-    expect(run.json).toMatchObject({ removed: ["test-lib", "other-lib"], failed: [] });
+    expect(run.json).toMatchObject({ removedPackages: ["test-lib", "other-lib"], failedPackages: [] });
     expect(await exists(installed())).toBe(false);
     expect(await exists(join(sb.consumer, "node_modules", "other-lib"))).toBe(false);
     expect((await readJson(statePath())).links).toEqual({});
@@ -366,7 +377,7 @@ describe("backup lifecycle", () => {
 
     const run = await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer });
 
-    expect(run.json).toMatchObject({ removed: ["test-lib"], failed: [] });
+    expect(run.json).toMatchObject({ removedPackages: ["test-lib"], failedPackages: [] });
     expect(await installedVersion()).toBe("1.0.0");
     expect(await exists(join(installed(), "dist", "index.js"))).toBe(true);
     expect(await exists(backupDir())).toBe(false);
@@ -391,7 +402,7 @@ describe("backup lifecycle", () => {
 
     const run = await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer });
 
-    expect(run.json).toMatchObject({ removed: ["test-lib"], failed: [] });
+    expect(run.json).toMatchObject({ removedPackages: ["test-lib"], failedPackages: [] });
     expect(await installedVersion()).toBe("0.6.0");
     expect(await exists(backupDir())).toBe(false);
   });
@@ -414,7 +425,7 @@ describe("backup lifecycle", () => {
 
     const run = await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer });
 
-    expect(run.json).toMatchObject({ removed: ["test-lib"], failed: [] });
+    expect(run.json).toMatchObject({ removedPackages: ["test-lib"], failedPackages: [] });
     expect(await installedVersion()).toBe("0.5.0");
     expect(await exists(marker())).toBe(false);
     expect(await exists(backupDir())).toBe(false);
@@ -537,7 +548,7 @@ describe("backup lifecycle", () => {
     await writeFile(statePath(), state);
     const run = await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer });
 
-    expect(run.json).toMatchObject({ removed: ["test-lib"], failed: [] });
+    expect(run.json).toMatchObject({ removedPackages: ["test-lib"], failedPackages: [] });
     expect(await installedVersion()).toBe("0.5.0");
     expect(await exists(join(sb.consumer, ".knarr", "backups", "test-lib"))).toBe(false);
   });
