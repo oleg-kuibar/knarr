@@ -313,9 +313,6 @@ async function maybeBuildSource(
       consola.info("Skipping build before publish");
       return { buildCmd, ran: false, skipped: true };
     }
-  } else if (!explicit && isJsonOutput() && !options.yes) {
-    verbose(`[add] Detected build command but skipping in json mode: ${buildCmd}`);
-    return { buildCmd, ran: false, skipped: true };
   }
 
   consola.info(

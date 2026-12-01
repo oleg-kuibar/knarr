@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- `knarr add --from <path> --json` runs the source package's detected build, as a run without a terminal does. It used to skip the build under `--json`, so a script linked stale output while the same command without `--json` built first.
+
 ## 1.0.0-canary.6
 
 Seventh 1.0 release candidate, published under the `canary` dist-tag. In an npm or Yarn workspace, publishing now leaves out the files the workspace root ignores, as `npm pack` does.

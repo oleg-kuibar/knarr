@@ -241,13 +241,19 @@ describe("add --from: building the source", () => {
     expect(await linkedContent()).toContain("one");
   });
 
-  it("skips a detected build without asking in JSON mode", async () => {
-    await withBuildScript();
+  it("runs a detected build without asking in JSON mode, as a non-interactive run does", async () => {
+    await writeLibrary(lib, { content: "one", extra: { scripts: { build: "node build.cjs" } } });
+    await writeFile(join(lib, "package-lock.json"), "{}");
+    await writeFile(
+      join(lib, "build.cjs"),
+      `require("node:fs").writeFileSync("dist/index.js", 'module.exports = "built";');`
+    );
 
     const run = await add(["--json"], { packageArg: "test-lib", from: lib });
 
     expect(run.prompts).toEqual([]);
-    expect(run.value).toMatchObject({ buildRan: false, buildSkipped: true });
+    expect(run.value).toMatchObject({ buildCmd: "npm run build", buildRan: true, buildSkipped: false });
+    expect(await linkedContent()).toContain("built");
   });
 
   it("exits 1 when the build fails and suggests installing or --skip-build", async () => {
