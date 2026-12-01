@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { platform, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { consola } from "../utils/console.js";
 import { getMutations, resetMutations } from "../utils/dry-run.js";
 import { initFlags } from "../utils/logger.js";
@@ -230,7 +230,7 @@ describe("publish lifecycle hooks", () => {
       await new Promise((r) => setTimeout(r, 1500));
     }, 15_000);
 
-    it.skipIf(platform() !== "win32")("leaves no hook process running after a timeout", async () => {
+    it("leaves no hook process running after a timeout", async () => {
       process.env.KNARR_HOOK_TIMEOUT = "1500";
       await writeFile(
         join(lib, "slow-hook.cjs"),

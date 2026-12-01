@@ -2,7 +2,7 @@
 
 ## 1.0.0
 
-First stable release. It is 1.0.0-canary.4 promoted to the `latest` dist-tag with no code changes. From here on, the [stability policy](docs/adr/0005-stability-policy-for-1-0.md) applies, so breaking changes need a major release. Upgrading from 0.3.x, read the Breaking list below.
+First stable release. It is 1.0.0-canary.5 promoted to the `latest` dist-tag with no code changes. From here on, the [stability policy](docs/adr/0005-stability-policy-for-1-0.md) applies, so breaking changes need a major release. Upgrading from 0.3.x, read the Breaking list below.
 
 ### Breaking
 
@@ -78,7 +78,7 @@ These change `--json` output, so scripts that parse it need updating. Each comma
 - Linking a package whose `bin` name is already taken in `node_modules/.bin` leaves the existing command alone and warns, naming the bin. A library declaring `bin: { vite: ... }` used to replace the consumer's real `vite` command, and `knarr remove` then deleted it, so `vite` was gone from `node_modules/.bin` entirely. Knarr now writes and deletes only a `.bin` entry that points into the package it is linking (#80).
 - Watch mode survives a failed first push. `knarr dev`, `knarr dev --all` and `knarr push --all --watch` exited 1 before watching anything when the initial publish or push failed, so a broken `prepack` or one unreachable consumer ended the session instead of starting it. They now report the failure, start watching, and retry on the next save. `knarr push` without `--watch` still exits 1, and a dependency cycle still exits 1 in every mode (#85).
 - A `files` entry with a glob, such as `"dist/**/*.js"`, is watched again. Without a build command Knarr watches the directories in `package.json#files`, and chokidar 6 has no glob support, so such an entry matched nothing and only the initial push ever ran. Knarr now watches the directory above the first glob segment, `dist` here, and the package directory for a root-level glob such as `"*.js"` (#85).
-- On Windows, stopping watch mode stops the build it started. The build ran under `cmd.exe`, and closing the watcher terminated only that shell, leaving the build writing into your package seconds after Knarr had gone. The whole process tree is now terminated. Linux and macOS still stop only the shell (#104).
+- Stopping watch mode stops the build it started. The build ran under a shell, `cmd.exe` on Windows and `/bin/sh` elsewhere, and closing the watcher terminated only that shell, leaving the build writing into your package seconds after Knarr had gone. Dash, Ubuntu's `/bin/sh`, forks even a simple command such as `node build.cjs`. Knarr now terminates the whole process tree, through `taskkill /t` on Windows and by reading the process table with `ps` on Linux and macOS. Without `ps`, as in some slim container images, only the shell is stopped (#104).
 - Two publishes of the same package directory at once, such as a watch-mode rebuild and a manual `knarr push`, now run one after the other. Only the store swap was locked, so their `preknarr`, `prepack`, `postpack` and `postknarr` hooks interleaved: a `prepack` that edits `package.json` and a `postpack` that restores it could fail with EBUSY or ENOENT and leave `package.json` without its `scripts`. The second publish now waits until the first has run its last hook (#91).
 - A publish that has to wait for another one now waits up to four hook timeouts plus a minute, 3 minutes by default, instead of failing after about 2.5 seconds. A Knarr process holding a lock keeps it fresh, so a lock left behind by a crashed process is still taken over after its stale timeout (#88).
 - `pnpm-workspace.yaml` with a flow-style list, `packages: ['packages/*']`, finds its packages. The parser only read block-style `- packages/*` entries, so `--all` and workspace version rewriting saw an empty workspace (#85).
@@ -100,10 +100,14 @@ These change `--json` output, so scripts that parse it need updating. Each comma
   - Tailwind: `@source` goes after the last top-level `@import`, `@source` or `@plugin`, never inside an `@theme { }` block. A package whose name prefixes one already registered, such as `@acme/ui` next to `@acme/ui-kit`, is no longer treated as already present, and a commented-out `@source` no longer counts as one.
 - `knarr remove` takes back only the `transpilePackages` and `@source` entries that `knarr add` wrote. It used to delete any entry for the package, including one you had written yourself before linking it. Each link records what it added in `.knarr/state.json` under `configEdits`. A link made by 1.0.0-canary.3 or earlier has no such record, so `remove` leaves both entries in place and says so (#86).
 - `KNARR_HOOK_TIMEOUT` is validated. A value that is not a whole number of milliseconds, such as `abc`, made every hook time out at once with "timed out after NaNs". Knarr now stops before publishing and names the variable and the accepted range, 1 to 2147483647 (#88).
-- On Windows, a lifecycle hook that times out is stopped along with everything it started. Only its `cmd.exe` shell was terminated, so the script kept running after the publish had failed. Linux and macOS still stop only the shell (#104).
+- A lifecycle hook that times out is stopped along with everything it started. Only its shell was terminated, so the script kept running after the publish had failed (#104).
 - `catalog:` versions resolve when `pnpm-workspace.yaml` indents the named catalogs under `catalogs:` by any amount, such as four spaces. Only two-space indentation was read, so the store copy kept the unresolved `catalog:` specifier (#88).
 - pnpm with `nodeLinker: hoisted` no longer warns that a declared package is not installed in the pnpm virtual store. Knarr reads the linker from `node_modules/.modules.yaml` and treats the install as a plain `node_modules` layout (#88).
 - `knarr add`, `knarr use` and `knarr publish` print an expected refusal, such as a corrupt `.knarr/state.json` or a Windows `EPERM`, as a message and a suggestion instead of a stack trace. `--verbose` still shows the stack (#88).
+
+## 1.0.0-canary.5
+
+Release candidate for 1.0.0, published under the `canary` dist-tag. Its changes are listed under 1.0.0.
 
 ## 1.0.0-canary.4
 

@@ -17,11 +17,10 @@ interface PollingEnvironment {
 }
 
 /** Kill the active build process, and everything it spawned, if one is running */
-export function killActiveBuild(): void {
-  for (const child of activeChildren) {
-    killProcessTree(child);
-  }
+export async function killActiveBuild(): Promise<void> {
+  const children = [...activeChildren];
   activeChildren.clear();
+  await Promise.all(children.map(killProcessTree));
 }
 
 const IGNORED_DIRS = new Set(["node_modules", ".git", ".knarr"]);
@@ -159,6 +158,7 @@ export async function startWatcher(
       consola.info(`${prefix}Change cycle #${cycle} started`);
       if (options.buildCmd) {
         const success = await runBuildCommand(options.buildCmd, watchDir, options.label);
+        if (closed) return;
         if (!success) {
           // The initial push happens before the watcher starts, so only
           // pushes made by this watcher are known here.
@@ -301,7 +301,7 @@ export async function startWatcher(
       closed = true;
       if (pollInterval) clearInterval(pollInterval);
       if (debounceTimer) clearTimeout(debounceTimer);
-      killActiveBuild();
+      await killActiveBuild();
       await watcher.close();
     },
   };
