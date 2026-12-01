@@ -165,3 +165,19 @@ export async function readJson(path: string): Promise<any> {
 export async function writeJson(path: string, value: unknown): Promise<void> {
   await writeFile(path, JSON.stringify(value, null, 2));
 }
+
+export function registryPath(home: string): string {
+  return join(home, "consumers.json");
+}
+
+export async function readRegistry(home: string): Promise<Record<string, string[]>> {
+  const file = await readJson(registryPath(home));
+  return file.consumers;
+}
+
+export async function writeRegistry(
+  home: string,
+  consumers: Record<string, string[]>
+): Promise<void> {
+  await writeJson(registryPath(home), { version: "1", consumers });
+}

@@ -37,7 +37,7 @@ Before calling work done: `pnpm lint && pnpm build && pnpm test`. Run `pnpm comp
 - **Publish**: resolve files with npm's own `npm-packlist`, so the list equals `npm pack`'s, hash, and atomically swap into the store. Old builds go to `history/` (default limit 3).
 - **Inject**: incremental copy (size check, then byte comparison; CoW where available) from store into the consumer's real package dir.
 - **Push**: publish, then inject into every registered consumer. `--all` runs in workspace topological order.
-- **Tracker**: per-consumer `.knarr/state.json`, global `~/.knarr/consumers.json`. Change consumer state only through `updateConsumerState()` (lock, corrupt-file refusal, create-if-missing).
+- **Tracker**: per-consumer `.knarr/state.json`, global `~/.knarr/consumers.json`, both `{ version: "1", … }`. Change consumer state only through `updateConsumerState()` (lock, corrupt-file refusal, create-if-missing). Read the registry only through `readConsumersRegistrySafe()`, which also accepts the pre-1.0 flat form and refuses a `version` it doesn't know.
 - Vocabulary: `GLOSSARY.md` is canonical; decisions with their context are in `docs/adr/`.
 
 ## Code map

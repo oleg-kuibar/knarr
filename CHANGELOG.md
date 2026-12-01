@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changes
+
+- `~/.knarr/consumers.json` now carries a format version: `{ "version": "1", "consumers": { "<package>": ["<project>"] } }`. The registry used to be a bare map of package name to project paths, which left no room to mark a later format change. Knarr still reads the old flat form and rewrites it in the new form on the next registry write, so no action is needed. A registry whose `version` is not `"1"` was written by a newer Knarr: `add`, `remove` and `clean` refuse to touch it and `doctor` fails its "Global registry" check, rather than treating it as empty. Knarr 1.0.0-canary.6 and earlier cannot read a registry this version has written. Downgrading means deleting `~/.knarr/consumers.json` and re-running `knarr add` in each consumer project.
+
 ### Fixes
 
 - `knarr status`, `knarr list`, `knarr list --history`, `knarr update`, `knarr restore`, `knarr remove` and `knarr remove --all` exit 1 when they cannot read every link in `.knarr/state.json`. They printed a warning, then an empty list or zero counts, and exited 0, so a script read a successful run off a project whose links Knarr could not see. The error now says which of the four cases it is, and a file a newer Knarr wrote asks you to upgrade Knarr instead of telling you to delete it. `--force` does not override this, because a removal that cannot see a link cannot restore its backup either. Under `--json` the commands still print their one document, with every count at `0`, and the exit code is what reports the failure. `doctor` and `explain` still diagnose such a file, `clean` still keeps the store entries of a project it cannot read, and `reset` is unchanged.

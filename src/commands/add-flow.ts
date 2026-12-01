@@ -6,7 +6,7 @@ import { consola } from "../utils/console.js";
 import { findStoreEntry, getStoreEntry } from "../core/store.js";
 import { publish, type PublishResult } from "../core/publisher.js";
 import { inject, backupExisting, checkMissingDeps, isDeclaredConsumerDependency, refreshBackupFromInstall } from "../core/injector.js";
-import { addLink, registerConsumer, getLink, warnOnCorruptRegistry } from "../core/tracker.js";
+import { addLink, registerConsumer, getLink, warnOnRefusedRegistryWrite } from "../core/tracker.js";
 import { exists } from "../utils/fs.js";
 import { inspectProjectPackageManager } from "../utils/package-manager.js";
 import type { ResolvedPackageManager } from "../utils/package-manager.js";
@@ -194,7 +194,7 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
     configEdits,
   };
   await addLink(consumerPath, packageName, linkEntry);
-  await registerConsumer(packageName, consumerPath).catch(warnOnCorruptRegistry);
+  await registerConsumer(packageName, consumerPath).catch(warnOnRefusedRegistryWrite);
   // Keep installs from silently dropping the link (refreshes the recorded CLI path).
   await ensureRestoreHook(consumerPath);
   if (!(await isDeclaredConsumerDependency(consumerPath, packageName))) {

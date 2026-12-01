@@ -1,7 +1,14 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { consola } from "./console.js";
-import { ownRecord, parseJsonObject, stringRecordField } from "./json.js";
+import {
+  isJsonObject,
+  objectField,
+  ownRecord,
+  parseJsonObject,
+  stringRecordField,
+  type JsonObject,
+} from "./json.js";
 import type {
   ConfigEdit,
   ConsumerState,
@@ -172,12 +179,33 @@ export async function warnVersionMismatch(
   }
 }
 
-export function parseConsumersRegistry(value: unknown): ConsumersRegistry | null {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+export const CONSUMERS_REGISTRY_VERSION = "1";
+
+export type ParsedConsumersRegistry =
+  | { status: "ok"; registry: ConsumersRegistry }
+  | { status: "corrupt" }
+  | { status: "unsupported-version"; version: string };
+
+function parsePackageNameToPaths(value: JsonObject): ParsedConsumersRegistry {
   const registry = ownRecord<string[]>();
   for (const [name, consumers] of Object.entries(value)) {
-    if (!Array.isArray(consumers) || !consumers.every((item) => typeof item === "string")) return null;
+    if (!Array.isArray(consumers) || !consumers.every((item) => typeof item === "string")) {
+      return { status: "corrupt" };
+    }
     registry[name] = consumers;
   }
-  return registry;
+  return { status: "ok", registry };
+}
+
+export function parseConsumersRegistry(value: unknown): ParsedConsumersRegistry {
+  if (!isJsonObject(value)) return { status: "corrupt" };
+  const declaredVersion = value["version"];
+  const isLegacyFlatForm = typeof declaredVersion !== "string";
+  if (isLegacyFlatForm) return parsePackageNameToPaths(value);
+  if (declaredVersion !== CONSUMERS_REGISTRY_VERSION) {
+    return { status: "unsupported-version", version: declaredVersion };
+  }
+  const consumers = objectField(value, "consumers");
+  if (!consumers) return { status: "corrupt" };
+  return parsePackageNameToPaths(consumers);
 }

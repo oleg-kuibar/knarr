@@ -109,7 +109,7 @@ describe("clean", () => {
     expect(await exists(orphan)).toBe(false);
     expect(await exists(storeDir("test-lib"))).toBe(true);
     expect(await exists(storeDir("fresh-lib"))).toBe(true);
-    const registry = JSON.parse(await readFile(join(knarrHome, "consumers.json"), "utf-8"));
+    const { consumers: registry } = JSON.parse(await readFile(join(knarrHome, "consumers.json"), "utf-8"));
     expect(registry["ghost-lib"]).toBeUndefined();
     expect(registry["test-lib"]).toHaveLength(1);
   });
