@@ -9,6 +9,7 @@
 - `knarr add` no longer fetches a missing dependency from the registry when it is a local package in the Knarr store or a member of the library's workspace. It prints the `knarr add` command that links it instead. A dependency whose range uses a protocol such as `workspace:`, `file:`, `npm:` or a git URL is reported for you to install yourself, and is never passed to the package manager.
 - `knarr add --json` reports each missing dependency in a new `missingDependencies` list with its range and what happened to it. It skipped them without a word before, and with `--yes` it installs them while stdout stays one JSON document.
 - `knarr add` no longer destroys the project's other links when it installs a missing dependency. `npm install` removes every package that is not in `package.json`, Knarr's injected copies included, and skips the `postinstall` that would put them back. Knarr now re-applies the other links after the install.
+- `knarr add` and `knarr use` print the manual step for a bundler or Tailwind config they can't rewrite as a warning, so `--json` keeps it on stderr, and list it in `nextSteps`. Under `--json` the hint was dropped, and nothing said the config was left unchanged.
 
 ## 1.0.0-canary.7
 

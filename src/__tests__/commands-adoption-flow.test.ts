@@ -599,8 +599,18 @@ describe("add: bundler and Tailwind config", () => {
 
     const run = await add([], { packageArg: "test-lib" });
 
-    expect(run.stdout).toContain("Add to next.config manually: transpilePackages: ['test-lib']");
+    expect(run.stderr).toContain("Add to next.config manually: transpilePackages: ['test-lib']");
     expect(await readFile(config, "utf-8")).toBe(content);
+  });
+
+  it("keeps the manual config hint on stderr and in nextSteps under --json", async () => {
+    await writeFile(join(consumer, "next.config.js"), "module.exports = withPlugins({ reactStrictMode: true });\n");
+
+    const run = await add(["--json"], { packageArg: "test-lib", emitOutput: true });
+
+    const hint = "Add to next.config manually: transpilePackages: ['test-lib']";
+    expect(run.stderr).toContain(hint);
+    expect(run.json.nextSteps).toContain(hint);
   });
 
   it("adds the Vite plugin and installs knarr", async () => {
@@ -631,7 +641,7 @@ describe("add: bundler and Tailwind config", () => {
 
     const run = await add([], { packageArg: "test-lib" });
 
-    expect(run.stdout).toContain('import knarr from "knarr/vite"');
+    expect(run.stderr).toContain('import knarr from "knarr/vite"');
     expect(await readFile(config, "utf-8")).toBe(content);
   });
 
