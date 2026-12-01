@@ -91,6 +91,18 @@ describe("knarr CLI entry", () => {
     expect(result.exitCodes).toEqual([]);
   });
 
+  it("exits 1 when a pre-flight error stops knarr push", async () => {
+    await writeFile(
+      join(dir, "package.json"),
+      JSON.stringify({ name: "cli-lib", version: "1.0.0", files: ["dist"], main: "dist/missing.js" })
+    );
+    const result = await runCli(["push"]);
+    expect(result.stderr).toContain("[MISSING_PATH]");
+    expect(result.stderr).toContain("--no-check");
+    expect(result.exitCodes).toEqual([1]);
+    expect(await exists(join(dir, "home", "store", "cli-lib@1.0.0"))).toBe(false);
+  });
+
   it("shows the banner and exits 1 for an unknown command without a TTY", async () => {
     const result = await runCli(["bogus"]);
     expect(result.stdout).toContain("Local npm package development without symlinks");

@@ -27,6 +27,7 @@ import {
 } from "../utils/validators.js";
 import type { ConfigEdit, LinkEntry } from "../types.js";
 import { parseJson } from "../utils/json.js";
+import { preflightMode } from "../utils/preflight.js";
 
 type InjectCounts = Pick<AddPackageResult, "copied" | "skipped" | "binLinks">;
 
@@ -35,6 +36,7 @@ interface AddPackageOptions {
   from?: string;
   build?: string;
   skipBuild?: boolean;
+  check?: boolean;
   yes?: boolean;
   timer?: Timer;
   emitOutput?: boolean;
@@ -112,7 +114,9 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
     buildRan = buildResult.ran;
     buildSkipped = buildResult.skipped;
     consola.info(`Publishing from ${fromPath}...`);
-    published = await publish(fromPath);
+    published = await publish(fromPath, {
+      preflight: preflightMode(options.check !== false, false),
+    });
   }
 
   const linkVersion = pinnedVersion ?? (published?.name === packageName ? published.version : undefined);
@@ -197,14 +201,7 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
   await registerConsumer(packageName, consumerPath).catch(warnOnRefusedRegistryWrite);
   // Keep installs from silently dropping the link (refreshes the recorded CLI path).
   await ensureRestoreHook(consumerPath);
-  if (!(await isDeclaredConsumerDependency(consumerPath, packageName))) {
-    // Plain installs re-apply links via postinstall, but `npm install <pkg>`
-    // skips the root postinstall and prunes undeclared packages.
-    consola.info(
-      `${packageName} isn't in package.json, so adding or removing other packages can prune it. ` +
-        "Run `knarr restore` afterwards, or add it to dependencies."
-    );
-  }
+  await warnIfUndeclared(consumerPath, packageName);
 
   const nextSteps = sourcePath
     ? [`cd ${sourcePath} && knarr dev`]
@@ -487,4 +484,14 @@ function runShellCommand(cmd: string, cwd: string): Promise<boolean> {
     child.on("close", (code) => resolve(code === 0));
     child.on("error", () => resolve(false));
   });
+}
+
+export async function warnIfUndeclared(consumerPath: string, packageName: string): Promise<void> {
+  if (await isDeclaredConsumerDependency(consumerPath, packageName)) return;
+  // Plain installs re-apply links via postinstall, but `npm install <pkg>`
+  // skips the root postinstall and prunes undeclared packages.
+  consola.info(
+    `${packageName} isn't in package.json, so adding or removing other packages can prune it. ` +
+      "Run `knarr restore` afterwards, or add it to dependencies."
+  );
 }

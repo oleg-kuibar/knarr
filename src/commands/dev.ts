@@ -13,6 +13,7 @@ import { doPushAll } from "../core/batch-push.js";
 import { loadKnarrConfig } from "../utils/config.js";
 import { isDryRun, setNdjsonOutput } from "../utils/logger.js";
 import { printDryRunReport } from "../utils/dry-run.js";
+import { preflightMode } from "../utils/preflight.js";
 
 export default defineCommand({
   meta: {
@@ -65,6 +66,12 @@ export default defineCommand({
       negativeDescription: "Disable cascading rebuilds in --all mode",
       default: true,
     },
+    check: {
+      type: "boolean",
+      description: "Report pre-flight validation issues on each push",
+      negativeDescription: "Skip pre-flight validation checks",
+      default: true,
+    },
   },
   async run({ args }) {
     suppressHumanOutput();
@@ -74,6 +81,7 @@ export default defineCommand({
     const pushOptions = {
       runScripts: args.scripts,
       force: args.force,
+      preflight: preflightMode(args.check, true),
     };
 
     if (args.all) {
