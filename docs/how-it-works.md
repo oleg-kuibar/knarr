@@ -219,13 +219,14 @@ Each consumer project gets a `.knarr/state.json` (gitignored):
       "sourcePath": "/home/user/my-lib",
       "backupExists": true,
       "packageManager": "npm",
-      "buildId": "abc12345"
+      "buildId": "abc12345",
+      "marked": true
     }
   }
 }
 ```
 
-Backups live in `.knarr/backups/<pkg>/`. That's the original npm-installed version, which gets restored when you run `knarr remove`.
+Backups live in `.knarr/backups/<pkg>/`. That's the version your package manager installed, which `knarr remove` puts back. Knarr writes a `.knarr-injected` file into every package directory it injects, so it can tell its own copy from a reinstall. If your package manager reinstalled the package since the link, the marker is gone, and `remove` keeps that install and deletes the older backup. A `.knarr/backups/.previous-<pkg>` directory can appear after an interrupted backup replacement, and the next `restore`, `push` or `remove` cleans it up.
 
 The global registry at `~/.knarr/consumers.json` maps packages to projects:
 
@@ -302,6 +303,8 @@ A file lock (`withFileLock()`, using `mkdir` as an atomic lock primitive) preven
 ## Bin links
 
 If a package has a `bin` field in `package.json`, Knarr creates executables in `node_modules/.bin/`: symlinks on Unix, `.cmd` wrappers on Windows. Cleaned up on `knarr remove`.
+
+An entry is Knarr's to touch only when it points into the package being linked, which is how your package manager's own entry for that package looks. When the name is already taken by another package, Knarr warns and leaves that entry alone, and `knarr remove` leaves it in place too.
 
 ## Why not symlinks?
 

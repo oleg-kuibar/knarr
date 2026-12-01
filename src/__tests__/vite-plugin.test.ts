@@ -4,7 +4,18 @@ import { join, normalize } from "node:path";
 import { EventEmitter } from "node:events";
 import { tmpdir } from "node:os";
 import type { UserConfig } from "vite";
+import picomatch from "picomatch";
 import knarrPlugin from "../vite-plugin.js";
+
+type Ignored = string | RegExp | ((path: string) => boolean);
+
+const VITE_DEFAULT_IGNORED = [
+  "**/.git/**",
+  "**/node_modules/**",
+  "**/test-results/**",
+  "/app/node_modules/.vite/**",
+];
+const USER_IGNORED = "**/fixtures/**";
 
 let root: string;
 
@@ -88,7 +99,7 @@ function createFakeServer(restart: () => Promise<void> = () => Promise.resolve()
   const reloads: unknown[] = [];
   const invalidated: FakeModule[] = [];
   const modules: FakeModule[] = [];
-  const options: { ignored?: RegExp[] } = {};
+  const options: { ignored?: Ignored[] } = { ignored: [...VITE_DEFAULT_IGNORED, USER_IGNORED] };
   const watcher = Object.assign(new EventEmitter(), {
     options,
     add: (path: string) => {
@@ -131,7 +142,9 @@ async function linkPackages(...names: string[]): Promise<void> {
 }
 
 function isIgnored(fake: FakeServer, path: string): boolean {
-  return (fake.watcher.options.ignored ?? []).some((re) => re.test(path));
+  return (fake.watcher.options.ignored ?? []).some((entry) =>
+    typeof entry === "string" ? picomatch(entry, { dot: true })(path) : typeof entry === "function" ? entry(path) : entry.test(path),
+  );
 }
 
 describe("knarr vite plugin config hook", () => {
@@ -207,6 +220,17 @@ describe("knarr vite plugin dev server", () => {
     expect(isIgnored(fake, "/app/node_modules/other-linked-fork/index.js")).toBe(true);
     expect(isIgnored(fake, "/app/.git/HEAD")).toBe(true);
     expect(isIgnored(fake, "/app/test-results/out.json")).toBe(true);
+  });
+
+  it("keeps the ignore entries vite and the user already configured", () => {
+    const fake = createFakeServer();
+    startDevServer(fake);
+
+    expect(fake.watcher.options.ignored).toContain(USER_IGNORED);
+    expect(fake.watcher.options.ignored).toContain("**/.git/**");
+    expect(fake.watcher.options.ignored).not.toContain("**/node_modules/**");
+    expect(isIgnored(fake, "/app/src/fixtures/big.json")).toBe(true);
+    expect(isIgnored(fake, "/app/node_modules/.vite/deps/react.js")).toBe(true);
   });
 
   it("invalidates a changed linked file and sends one debounced full reload", async () => {

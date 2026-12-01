@@ -159,20 +159,38 @@ export async function createBinLinks(
   if (validEntries.length === 0) return 0;
   if (!(await binDirStaysInNodeModules(consumerPath, binDir))) return 0;
 
+  const isWindows = platform() === "win32";
+  const ownEntries: typeof validEntries = [];
+  for (const entry of validEntries) {
+    const written = isWindows
+      ? [entry.linkPath, entry.cmdPath, entry.ps1Path]
+      : [entry.linkPath];
+    const owners = await Promise.all(
+      written.map((path) => binEntryOwner(binDir, path, packageRoot))
+    );
+    if (owners.includes("other")) {
+      consola.warn(
+        `bin "${entry.binName}" in node_modules/.bin belongs to another package, so Knarr is not linking it for ${packageName}`
+      );
+      continue;
+    }
+    ownEntries.push(entry);
+  }
+  if (ownEntries.length === 0) return 0;
+
   if (isDryRun()) {
-    for (const { linkPath } of validEntries) {
+    for (const { linkPath } of ownEntries) {
       recordMutation({ type: "bin-link", path: linkPath, detail: packageName });
     }
-    verbose(`[dry-run] would create ${validEntries.length} bin link(s) for ${packageName}`);
-    return validEntries.length;
+    verbose(`[dry-run] would create ${ownEntries.length} bin link(s) for ${packageName}`);
+    return ownEntries.length;
   }
 
   await mkdir(binDir, { recursive: true });
 
-  const isWindows = platform() === "win32";
   let count = 0;
 
-  for (const { binName, binPath, linkPath, cmdPath, ps1Path } of validEntries) {
+  for (const { binName, binPath, linkPath, cmdPath, ps1Path } of ownEntries) {
     const targetAbsolute = join(packageRoot, binPath);
     const targetRelative = normalizePath(relative(binDir, targetAbsolute));
     const interpreter = await readBinInterpreter(targetAbsolute);
@@ -247,67 +265,62 @@ export async function removeBinLinks(
 
   if (!(await binDirStaysInNodeModules(consumerPath, binDir))) return;
 
-  if (isDryRun()) {
-    for (const { linkPath } of safeEntries) {
-      recordMutation({ type: "bin-unlink", path: linkPath });
-    }
-    verbose(`[dry-run] would remove ${safeEntries.length} bin link(s)`);
-    return;
-  }
   const isWindows = platform() === "win32";
   const packageRoot = join(consumerPath, "node_modules", pkg.name);
 
   for (const { linkPath, cmdPath, ps1Path } of safeEntries) {
-    try {
-      if (await binFileBelongsToPackage(binDir, linkPath, packageRoot)) {
-        await rm(linkPath, { force: true });
+    for (const path of isWindows ? [linkPath, cmdPath, ps1Path] : [linkPath]) {
+      const owner = await binEntryOwner(binDir, path, packageRoot).catch(() => "other");
+      if (owner !== "ours") continue;
+      if (isDryRun()) {
+        recordMutation({ type: "bin-unlink", path });
+      } else {
+        await rm(path, { force: true }).catch(() => undefined);
       }
-      if (isWindows) {
-        if (await binFileBelongsToPackage(binDir, cmdPath, packageRoot)) {
-          await rm(cmdPath, { force: true });
-        }
-        if (await binFileBelongsToPackage(binDir, ps1Path, packageRoot)) {
-          await rm(ps1Path, { force: true });
-        }
-      }
-    } catch {
-      // ignore
     }
   }
 }
 
-async function binFileBelongsToPackage(
+type BinEntryOwner = "absent" | "ours" | "other";
+
+async function binEntryOwner(
   binDir: string,
   linkPath: string,
   packageRoot: string
-): Promise<boolean> {
+): Promise<BinEntryOwner> {
   let target: string | undefined;
   try {
     target = await readlink(linkPath);
   } catch (err) {
-    if (isNodeError(err) && err.code === "ENOENT") return false;
+    if (isNodeError(err) && err.code === "ENOENT") return "absent";
     if (!(isNodeError(err) && err.code === "EINVAL")) throw err;
   }
 
   if (target !== undefined) {
     const resolvedPackageRoot = resolve(packageRoot);
     const resolvedTarget = resolve(binDir, target);
-    return (
-      resolvedTarget === resolvedPackageRoot ||
+    return resolvedTarget === resolvedPackageRoot ||
       resolvedTarget.startsWith(resolvedPackageRoot + sep)
-    );
+      ? "ours"
+      : "other";
   }
 
   let handle;
   try {
     handle = await open(linkPath, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
   } catch (err) {
-    if (isNodeError(err) && (err.code === "ENOENT" || err.code === "EISDIR")) return false;
+    if (isNodeError(err) && err.code === "ENOENT") return "absent";
+    if (
+      isNodeError(err) &&
+      (err.code === "EISDIR" || err.code === "EACCES" || err.code === "EPERM")
+    ) {
+      return "other";
+    }
     throw err;
   }
   let content: string;
   try {
-    if (!(await handle.stat()).isFile()) return false;
+    if (!(await handle.stat()).isFile()) return "other";
     content = await handle.readFile("utf-8");
   } finally {
     await handle.close();
@@ -315,10 +328,10 @@ async function binFileBelongsToPackage(
 
   const relPackageRoot = normalizePath(relative(binDir, packageRoot));
   const relWindowsPackageRoot = relPackageRoot.replace(/\//g, "\\");
-  return (
-    content.includes(`${relPackageRoot}/`) ||
+  return content.includes(`${relPackageRoot}/`) ||
     content.includes(`${relPackageRoot}"`) ||
     content.includes(`${relWindowsPackageRoot}\\`) ||
     content.includes(`${relWindowsPackageRoot}"`)
-  );
+    ? "ours"
+    : "other";
 }
