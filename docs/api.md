@@ -230,7 +230,7 @@ async function listStoreEntries(): Promise<StoreEntry[]>
 
 ### `readConsumerState(consumerPath)`
 
-Read the consumer state file (`.knarr/state.json`). Returns empty state if the file doesn't exist.
+Read the consumer state file (`.knarr/state.json`). Returns empty state if the file doesn't exist. It drops the reason a file could not be trusted, so prefer `readConsumerStateSafe` whenever a missing link would change what your code does. Knarr's own commands all use the safe form.
 
 ```typescript
 async function readConsumerState(
@@ -240,12 +240,29 @@ async function readConsumerState(
 
 ### `readConsumerStateSafe(consumerPath)`
 
-Like `readConsumerState`, but also says whether the state can be trusted. `reliable` is `false` when the file exists but is corrupt or unreadable, so the consumer may have links the empty `state` doesn't show; don't write that state back. A missing file gives empty state with `reliable: true`.
+Like `readConsumerState`, but also says whether the state lists every link the project has. A valid file or a missing one gives `reliable: true`. Anything else gives `reliable: false` with the `reason`, and the returned `state` then hides links: don't report success from it, and don't write it back.
+
+| `reason` | Meaning |
+| --- | --- |
+| `"corrupt"` | Not valid JSON, or not a valid state file. |
+| `"newer-version"` | `version` is not `"1"`, so a newer Knarr wrote the file. |
+| `"dropped-links"` | Entries whose name and version Knarr cannot resolve were left out of `state.links`. |
+| `"unreadable"` | The file exists but reading it failed, for example on permissions. |
 
 ```typescript
+type UnreliableStateReason =
+  | "corrupt"
+  | "newer-version"
+  | "dropped-links"
+  | "unreadable";
+
+type ConsumerStateRead =
+  | { state: ConsumerState; reliable: true }
+  | { state: ConsumerState; reliable: false; reason: UnreliableStateReason };
+
 async function readConsumerStateSafe(
   consumerPath: string
-): Promise<{ state: ConsumerState; reliable: boolean }>
+): Promise<ConsumerStateRead>
 ```
 
 ### `getLink(consumerPath, packageName)`
