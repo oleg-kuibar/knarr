@@ -61,6 +61,7 @@ After 1.0 the `--json` output of every command is a stability contract (`docs/ad
 - The Vite plugin keeps polling and reloading across a `server.restart()`. Vite configures the new server before it closes the old one, and both shared the plugin's timers, so closing the old server cancelled the new one's pending reload and its WebContainer `state.json` poll, which never came back. Each dev server now owns its timers.
 - The Vite plugin clears its pending reload and restart timers when the dev server closes in middleware mode. It only cleaned up on an HTTP server close, so an embedded Vite server (SSR frameworks, tests) left timers behind that could reload or restart a server that was already gone.
 - The Vite and Webpack/rspack plugins name a link in `.knarr/state.json` whose package name or version Knarr cannot use, as the CLI does. They skipped it without a word and watched the rest.
+- A suggestion that follows an error now prints on stderr with the error, so `--json` no longer drops it. It printed on stdout at a level `--json` silences, so a script got the error without the step that fixes it. `knarr add` of a package missing from the store also prints its suggestion once instead of twice.
 
 ## 1.0.0-canary.6
 

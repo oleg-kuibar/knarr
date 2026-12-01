@@ -1,5 +1,4 @@
 import { consola } from "./console.js";
-import { pc } from "./colors.js";
 import { isVerbose } from "./logger.js";
 import { UserError } from "./user-error.js";
 
@@ -111,7 +110,7 @@ export function errorWithSuggestion(message: string): void {
   consola.error(message);
   for (const { pattern, message: suggestion } of SUGGESTIONS) {
     if (pattern.test(message)) {
-      consola.info(`${pc.dim("Suggestion:")} ${suggestion}`);
+      consola.warn(`Suggestion: ${suggestion}`);
       break;
     }
   }
