@@ -65,19 +65,8 @@ export default defineCommand({
     const publishOpts = {
       allowPrivate: args.private,
       runScripts: args.scripts,
+      preflight: args.check ? ("enforce" as const) : undefined,
     };
-
-    if (args.check && !args.recursive) {
-      const { runPreflightChecks } = await import("../utils/preflight.js");
-      const issues = await runPreflightChecks(dir);
-      for (const issue of issues) {
-        if (issue.severity === "error") {
-          consola.error(`[${issue.code}] ${issue.message}`);
-        } else {
-          consola.warn(`[${issue.code}] ${issue.message}`);
-        }
-      }
-    }
 
     if (args.recursive) {
       verbose(`[publish] Discovering workspace packages from ${dir}`);

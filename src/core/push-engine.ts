@@ -17,6 +17,7 @@ import { consola } from "../utils/console.js";
 import type { StoreEntry } from "../types.js";
 import { isJsonObject, readJsonObject, stringField } from "../utils/json.js";
 import type { JsonObject } from "../utils/json.js";
+import type { PreflightMode } from "../utils/preflight.js";
 
 const consumerLimit = pLimit(4);
 
@@ -27,6 +28,8 @@ export interface PushOptions {
   /** Max historical builds to keep per package */
   historyLimit?: number;
   emitOutput?: boolean;
+  /** Pre-flight checks before anything is written: "enforce" rejects on an error, "report" logs. Omitted runs none. */
+  preflight?: PreflightMode;
 }
 
 export interface PushConsumerResult {
@@ -81,6 +84,7 @@ export async function doPush(
     runScripts: options.runScripts,
     force: options.force,
     historyLimit: options.historyLimit,
+    preflight: options.preflight,
   });
   if (result.unchanged) {
     const entry = await getStoreEntry(result.name, result.version);

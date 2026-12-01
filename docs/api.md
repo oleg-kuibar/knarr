@@ -40,8 +40,11 @@ interface PublishOptions {
   runScripts?: boolean;     // run prepack/postpack hooks (default: true)
   force?: boolean;          // bypass hash comparison
   historyLimit?: number;    // builds to keep in history (default: package.json#knarr.historyLimit, else 3; 0 disables)
+  preflight?: PreflightMode; // run pre-flight checks before writing (default: no checks)
 }
 ```
+
+`preflight: "enforce"` runs the checks after the `prepack` hook and before anything is written, then throws a `PreflightError` when an issue has severity `"error"`, so the store keeps the previous build. `preflight: "report"` logs the same issues and publishes anyway, which is what the CLI's watch modes use. Omitting it runs no checks, so existing callers are unaffected.
 
 ### `PublishResult`
 
@@ -182,6 +185,7 @@ interface PushOptions {
   force?: boolean;        // force copy all files, bypassing hash comparison
   historyLimit?: number;  // historical builds to keep per package
   emitOutput?: boolean;   // print the push summary under --json (default: true)
+  preflight?: PreflightMode; // passed through to publish() (default: no checks)
 }
 ```
 
@@ -491,10 +495,30 @@ async function runPreflightChecks(
 ): Promise<PreflightIssue[]>
 ```
 
+A missing `main`, `module`, `types`, `typings`, `exports` or `bin` target is severity `"error"`. A missing `files` field and a misordered `types` condition are severity `"warn"`. `PREFLIGHT_CODES` lists every code the function can emit, and `docs/commands.md` documents the same set.
+
+Paths are resolved against the tree that will be published: `publishConfig` path overrides win over the top-level fields, and a `publishConfig.directory` is checked from that directory, using its own `package.json` when it has one.
+
 ```typescript
 const issues = await runPreflightChecks("/path/to/my-lib");
 for (const issue of issues) {
   console.log(`[${issue.severity}] ${issue.code}: ${issue.message}`);
+}
+```
+
+### `PREFLIGHT_CODES`
+
+```typescript
+const PREFLIGHT_CODES: readonly PreflightCode[]
+```
+
+### `PreflightError`
+
+Thrown by `publish()` with `preflight: "enforce"` when a check fails. `issues` holds the blocking issues, and `message` lists them.
+
+```typescript
+class PreflightError extends Error {
+  readonly issues: PreflightIssue[];
 }
 ```
 
@@ -661,8 +685,19 @@ interface HistoryEntry {
 
 type PreflightSeverity = "warn" | "error";
 
+type PreflightMode = "report" | "enforce";
+
+type PreflightCode =
+  | "NO_PACKAGE_JSON"
+  | "INVALID_PACKAGE_JSON"
+  | "EMPTY_FILES"
+  | "MISSING_PATH"
+  | "EXPORTS_PATH_MISSING"
+  | "BIN_PATH_MISSING"
+  | "TYPES_CONDITION_ORDER";
+
 interface PreflightIssue {
-  code: string;
+  code: PreflightCode;
   severity: PreflightSeverity;
   message: string;
 }

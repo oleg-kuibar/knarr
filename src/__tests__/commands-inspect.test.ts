@@ -239,16 +239,49 @@ describe("knarr check", () => {
     expect(human.stdout).toContain("All pre-flight checks passed");
   });
 
-  it("passes with warnings when only warnings are found", async () => {
-    await writeJson(join(sb.lib, "package.json"), { name: "test-lib", version: "1.0.0", main: "dist/missing.js" });
+  it("exits 0 with warnings when only warnings are found", async () => {
+    await writeJson(join(sb.lib, "package.json"), { name: "test-lib", version: "1.0.0", main: "dist/index.js" });
 
     const run = await runCli(checkCommand, [sb.lib], { cwd: sb.consumer });
+    expect(run.exitCode).toBeUndefined();
     expect(run.json.passed).toBe(true);
-    expect(run.json.issues.map((i: { code: string }) => i.code).sort()).toEqual(["EMPTY_FILES", "MISSING_PATH"]);
+    expect(run.json.issues.map((i: { code: string }) => i.code)).toEqual(["EMPTY_FILES"]);
 
     const human = await runCli(checkCommand, [sb.lib], { cwd: sb.consumer, flags: [] });
-    expect(human.stdout).toMatch(/WARN.*\[MISSING_PATH\].*dist\/missing\.js/);
-    expect(human.stderr).toContain("2 warning(s)");
+    expect(human.stdout).toMatch(/WARN.*\[EMPTY_FILES\]/);
+    expect(human.stderr).toContain("1 warning(s)");
+  });
+
+  it("exits 1 when main points at a file that does not exist", async () => {
+    await writeJson(join(sb.lib, "package.json"), { name: "test-lib", version: "1.0.0", files: ["dist"], main: "dist/missing.js" });
+
+    const run = await runCli(checkCommand, [sb.lib], { cwd: sb.consumer });
+    expect(run.exitCode).toBe(1);
+    expect(run.json.passed).toBe(false);
+    expect(run.json.issues).toEqual([
+      {
+        code: "MISSING_PATH",
+        severity: "error",
+        message: '"main" points to "dist/missing.js" which does not exist',
+      },
+    ]);
+  });
+
+  it("exits 1 with BIN_PATH_MISSING when a bin target does not exist", async () => {
+    await writeJson(join(sb.lib, "package.json"), {
+      name: "test-lib",
+      version: "1.0.0",
+      files: ["dist"],
+      main: "dist/index.js",
+      bin: { "test-lib": "dist/cli.js" },
+    });
+
+    const run = await runCli(checkCommand, [sb.lib], { cwd: sb.consumer });
+    expect(run.exitCode).toBe(1);
+    expect(run.json.issues.map((i: { code: string }) => i.code)).toEqual(["BIN_PATH_MISSING"]);
+
+    const human = await runCli(checkCommand, [sb.lib], { cwd: sb.consumer, flags: [] });
+    expect(human.stdout).toMatch(/ERROR.*\[BIN_PATH_MISSING\].*dist\/cli\.js/);
   });
 
   it("fails a directory without a package.json", async () => {
