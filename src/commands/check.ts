@@ -2,7 +2,7 @@ import { defineCommand } from "citty";
 import { resolve } from "node:path";
 import { consola } from "../utils/console.js";
 import { pc } from "../utils/colors.js";
-import { runPreflightChecks } from "../utils/preflight.js";
+import { blockingPreflightIssues, runPreflightChecks } from "../utils/preflight.js";
 import { suppressHumanOutput, output } from "../utils/output.js";
 
 export default defineCommand({
@@ -30,7 +30,7 @@ export default defineCommand({
       return;
     }
 
-    const errors = issues.filter((i) => i.severity === "error");
+    const errors = blockingPreflightIssues(issues);
     const warnings = issues.filter((i) => i.severity === "warn");
 
     consola.info(`Found ${issues.length} issue(s):\n`);

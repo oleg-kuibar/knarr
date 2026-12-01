@@ -8,13 +8,17 @@ import { Timer } from "../utils/timer.js";
 import { suppressHumanOutput, output } from "../utils/output.js";
 import { isDryRun, isJsonOutput } from "../utils/logger.js";
 import { printDryRunReport, recordMutation } from "../utils/dry-run.js";
-import { addPackageToConsumer, readPackageNameFromSource } from "./add-flow.js";
+import { addPackageToConsumer, readPackageNameFromSource, warnIfUndeclared } from "./add-flow.js";
+import { discardBackup, isDeclaredConsumerDependency } from "../core/injector.js";
+import { updateConsumerState } from "../core/tracker.js";
 import { devLoopHint } from "../utils/hints.js";
+import { exitWithError } from "../utils/errors.js";
 import { objectField, parseJsonObject } from "../utils/json.js";
 
 interface MigrateOptions {
   yes?: boolean;
   from?: string;
+  check?: boolean;
 }
 
 export interface MigrateResult {
@@ -41,13 +45,20 @@ export default defineCommand({
       description: "Skip confirmation prompts",
       default: false,
     },
+    check: {
+      type: "boolean",
+      description: "Run pre-flight validation checks before publishing --from",
+      negativeDescription: "Skip pre-flight validation checks",
+      default: true,
+    },
   },
   async run({ args }) {
     suppressHumanOutput();
     await runMigrate({
       yes: args.yes,
       from: args.from,
-    });
+      check: args.check,
+    }).catch(exitWithError);
   },
 });
 
@@ -104,11 +115,34 @@ export async function runMigrate(options: MigrateOptions = {}): Promise<MigrateR
     );
   }
 
-  await cleanupPackageJson(pkgPath);
+  const sources = await resolveMigrationSources(packages, options);
+  const linkedPackages: string[] = [];
+  const plannedLinks: string[] = [];
+
+  for (const source of sources) {
+    const command = `knarr add ${source.packageName} --from ${source.sourcePath}`;
+    if (isDryRun()) {
+      recordMutation({ type: "command-skip", path: projectDir, detail: command });
+      plannedLinks.push(command);
+      continue;
+    }
+
+    await addPackageToConsumer({
+      packageArg: source.packageName,
+      from: source.sourcePath,
+      yes: options.yes ?? false,
+      check: options.check,
+      emitOutput: false,
+    });
+    linkedPackages.push(source.packageName);
+  }
+
+  const undeclaredByMigrate = await cleanupPackageJson(pkgPath);
   if (hasYalcDir) {
     await removeDir(yalcDir);
     consola.success("Removed .yalc/ directory");
   }
+  await forgetYalcBackups(projectDir, linkedPackages);
   if (hasYalcLock) {
     if (isDryRun()) {
       recordMutation({ type: "remove", path: yalcLockPath });
@@ -119,27 +153,8 @@ export async function runMigrate(options: MigrateOptions = {}): Promise<MigrateR
     consola.success("Removed yalc.lock");
   }
 
-  const sources = await resolveMigrationSources(packages, options);
-  const linkedPackages: string[] = [];
-  const plannedLinks: string[] = [];
-
-  if (sources.length > 0) {
-    for (const source of sources) {
-      const command = `knarr add ${source.packageName} --from ${source.sourcePath}`;
-      if (isDryRun()) {
-        recordMutation({ type: "command-skip", path: projectDir, detail: command });
-        plannedLinks.push(command);
-        continue;
-      }
-
-      await addPackageToConsumer({
-        packageArg: source.packageName,
-        from: source.sourcePath,
-        yes: options.yes ?? false,
-        emitOutput: false,
-      });
-      linkedPackages.push(source.packageName);
-    }
+  for (const packageName of linkedPackages) {
+    if (undeclaredByMigrate.has(packageName)) await warnIfUndeclared(projectDir, packageName);
   }
 
   consola.log("");
@@ -176,6 +191,23 @@ export async function runMigrate(options: MigrateOptions = {}): Promise<MigrateR
   return result;
 }
 
+async function forgetYalcBackups(projectDir: string, linkedPackages: string[]): Promise<void> {
+  const yalcBackups: string[] = [];
+  for (const packageName of linkedPackages) {
+    if (!(await isDeclaredConsumerDependency(projectDir, packageName))) yalcBackups.push(packageName);
+  }
+  if (yalcBackups.length === 0) return;
+  for (const packageName of yalcBackups) {
+    await discardBackup(projectDir, packageName);
+  }
+  await updateConsumerState(projectDir, (state) => {
+    for (const packageName of yalcBackups) {
+      const link = state.links[packageName];
+      if (link) link.backupExists = false;
+    }
+  });
+}
+
 async function readYalcPackages(
   yalcLockPath: string,
   hasYalcLock: boolean
@@ -192,13 +224,13 @@ async function readYalcPackages(
   }
 }
 
-async function cleanupPackageJson(pkgPath: string): Promise<void> {
-  if (!(await exists(pkgPath))) return;
+async function cleanupPackageJson(pkgPath: string): Promise<Set<string>> {
+  const removed = new Set<string>();
+  if (!(await exists(pkgPath))) return removed;
 
   try {
     const pkgContent = await readFile(pkgPath, "utf-8");
     const pkg = parseJsonObject(pkgContent, pkgPath);
-    let changed = false;
 
     for (const depField of ["dependencies", "devDependencies", "peerDependencies"]) {
       const deps = objectField(pkg, depField);
@@ -207,13 +239,13 @@ async function cleanupPackageJson(pkgPath: string): Promise<void> {
       for (const [name, version] of Object.entries(deps)) {
         if (typeof version === "string" && version.includes(".yalc/")) {
           delete deps[name];
-          changed = true;
+          removed.add(name);
           consola.info(`Removed file:.yalc/ reference for ${pc.cyan(name)}`);
         }
       }
     }
 
-    if (changed) {
+    if (removed.size > 0) {
       const indent = pkgContent.match(/^([ \t]+)"/m)?.[1] || "  ";
       await atomicWriteFile(pkgPath, JSON.stringify(pkg, null, indent) + "\n");
       consola.success("Cleaned up package.json");
@@ -221,6 +253,7 @@ async function cleanupPackageJson(pkgPath: string): Promise<void> {
   } catch (err) {
     consola.warn(`Could not clean package.json: ${err instanceof Error ? err.message : String(err)}. You may need to manually remove file:.yalc/ references.`);
   }
+  return removed;
 }
 
 async function resolveMigrationSources(

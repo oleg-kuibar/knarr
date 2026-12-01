@@ -6,6 +6,14 @@ Every command prints exactly one JSON document on stdout under `--json`, includi
 
 Usage errors are the second case. With `--json`, an unknown flag, an invalid flag value, an unknown command and a missing command all print nothing on stdout and report on stderr, so the banner and the usage text never land in a pipe. `--version --json` prints `{ version }` and `--help --json` prints `{ usage }`, each the one document for that run.
 
+## When `.knarr/state.json` cannot be read
+
+`.knarr/state.json` is the only record of which packages a project has linked. When Knarr cannot read every link in it, `status`, `list`, `list --history`, `update`, `restore`, `remove` and `remove --all` print no results, report the reason on stderr with the step that fixes it, and exit 1. They do not report zero linked packages, which a script could not tell from a project that has none. `--force` does not change this, because a removal that cannot see a link cannot restore its backup either.
+
+A file is unreadable in four ways: it is not valid JSON or not a valid state file, its `version` is not `"1"` and so a newer Knarr wrote it, it holds entries whose package name and version Knarr cannot resolve, or reading it failed outright, for example on permissions. The error names which one, and Knarr never rewrites such a file, so `add`, `use`, `push` and `reset` stop as well rather than erase links they cannot see. `push` reports that consumer as failed and still pushes the others. Because the package's push then counts as failed, `push --all` skips its workspace dependents and `dev --all` does not cascade to them until the file is fixed.
+
+Under `--json` these commands still print their one document on stdout, with every count at `0` and every list empty, and the exit code is what says the run failed. `doctor` and `explain` are the exceptions: they are the diagnostic commands, so they keep running and report the state of the file itself. `clean` keeps the store entries of every project whose state it cannot read.
+
 ## `knarr init`
 
 Set up Knarr in the current project. Interactive — detects your package manager and bundler, and auto-configures where possible. Idempotent, safe to run repeatedly.
@@ -64,6 +72,7 @@ Flags:
 | `-y, --yes` | Auto-accept prompts (install missing deps, etc.) |
 | `--build <cmd>` | Build command to run before publishing |
 | `--skip-build` | Skip build auto-detection before publishing |
+| `--no-check` | Skip pre-flight validation checks |
 
 When a local source path is used, Knarr detects the source package's build command and asks before running it. With `--yes` or `--json`, or without a terminal to ask in, the detected build runs without asking. Use `--skip-build` when the package output is already built.
 
@@ -106,6 +115,8 @@ Lifecycle hooks run in this order: `preknarr` → `prepack` → [publish] → `p
 
 JSON output: `{ name, version, fileCount, skipped, contentHash, buildId, elapsed }`. With `--recursive`: `{ recursive: true, packages, published, skipped, failed, elapsed }`, where each value after `recursive` is a count. `skipped` counts packages that were up to date and private packages skipped without `--private` (those with `publishConfig.directory` go to the publisher, which checks the published manifest). A package that fails to publish makes the command exit 1 after printing the document.
 
+A pre-flight error stops the publish before anything is written to the store, and the command exits 1. See [`knarr check`](#knarr-check) for the checks and their severities. `--no-check` skips them.
+
 ---
 
 ## `knarr add <package>`
@@ -124,6 +135,7 @@ Flags:
 | `--from <path>` | Path to package source — publishes first, then links |
 | `--build <cmd>` | Build command to run before publishing `--from` |
 | `--skip-build` | Skip build auto-detection before publishing `--from` |
+| `--no-check` | Skip pre-flight validation checks before publishing `--from` |
 | `-y, --yes` | Auto-accept prompts (install missing deps without asking) |
 
 Under the hood:
@@ -171,12 +183,13 @@ Flags:
 | `-f, --force` | Force copy all files, bypassing hash comparison |
 | `--notify` | Ring terminal bell on push completion (watch mode) |
 | `--no-cascade` | Disable cascading rebuilds in `--all` mode (default: cascade enabled) |
+| `--no-check` | Skip pre-flight validation checks |
 
 Without `--watch`, it runs once: publish, then copy changed files to all consumers. The summary includes the package version and build ID, consumers updated, failed or skipped consumers, copied/removed/unchanged file counts, bin links, cache invalidations, and elapsed time. With `--json`, the same summary includes per-consumer results:
 
 `{ name, version, buildId, noChange, skippedReason, consumers, updatedConsumers, failedConsumers, skippedConsumers, copied, removed, skipped, binLinks, cacheInvalidations, elapsed, consumerResults: [{ consumerPath, status, copied, removed, skipped, binLinks, cacheInvalidations, reason, error }] }`
 
-`skippedReason`, `reason`, and `error` are `null` when they don't apply. Without `--watch`, a consumer that fails makes the command exit 1 after printing the summary.
+`skippedReason`, `reason`, and `error` are `null` when they don't apply. Without `--watch`, a consumer that fails makes the command exit 1 after printing the summary. A pre-flight error stops the push before the store is written, and the command exits 1. With `--watch`, pre-flight errors are printed and the push runs anyway, so the watcher keeps running. `--no-check` skips the checks. See [`knarr check`](#knarr-check).
 
 With `--all`, `--json` prints one aggregate document instead of a summary per package:
 
@@ -245,6 +258,7 @@ Flags:
 | `-f, --force` | Force copy all files, bypassing hash comparison |
 | `--notify` | Ring terminal bell on push completion |
 | `--no-cascade` | Disable cascading rebuilds in `--all` mode (default: cascade enabled) |
+| `--no-check` | Skip pre-flight validation checks |
 
 **Cascading rebuilds:** When using `--all` in a workspace, cascading rebuilds are enabled by default. When package A changes and is pushed, any workspace packages that depend on A are automatically rebuilt and pushed too. A state machine (idle/building/queued) per package prevents infinite loops. Use `--no-cascade` to disable this and watch packages independently.
 
@@ -305,7 +319,7 @@ Consumer-config entries go back only when `knarr add` wrote them: the package's 
 
 If your package manager reinstalled the package after you linked it, such as through `npm install my-lib@1.2.3`, the `.knarr-injected` marker is gone with the directory Knarr wrote, so that install is newer than the backup. `remove` then leaves the installed copy alone and deletes the stale backup instead of restoring it. A link made by an earlier 1.0.0 canary has no marker to go by, so `remove` restores its backup as those versions did.
 
-JSON output: `{ removed, failed, elapsed }`. `removed` and `failed` are arrays of package names, the same for one package, `--all`, nothing to remove, and a declined confirmation. A removal that fails reports the package in `failed` and exits 1, with or without `--all`.
+JSON output: `{ removed, failed, elapsed }`. `removed` and `failed` are arrays of package names, the same for one package, `--all`, nothing to remove, and a declined confirmation. A removal that fails reports the package in `failed` and exits 1, with or without `--all`. An unreadable `.knarr/state.json` makes it exit 1 without results, as described under [When `.knarr/state.json` cannot be read](#when-knarrstatejson-cannot-be-read).
 
 ---
 
@@ -326,7 +340,7 @@ Flags:
 
 Reads `.knarr/state.json` and re-copies each linked package from the store. Missing store entries get a warning but don't stop the rest.
 
-JSON output: `{ restored, failed, failedPackages, elapsed }`. `restored` and `failed` are counts; `failedPackages` lists the names that failed. Any failed package makes the command exit 1. The postinstall hook still lets the install succeed and prints a warning that the links were not restored.
+JSON output: `{ restored, failed, failedPackages, elapsed }`. `restored` and `failed` are counts; `failedPackages` lists the names that failed. Any failed package makes the command exit 1. An unreadable `.knarr/state.json` makes it exit 1 without results, as described under [When `.knarr/state.json` cannot be read](#when-knarrstatejson-cannot-be-read). The postinstall hook still lets the install succeed and prints a warning that the links were not restored.
 
 ---
 
@@ -355,6 +369,8 @@ JSON output:
 - `knarr list --store`: `{ entries: [{ name, version, buildId, publishedAt, sourcePath, consumers, size }], totalSize }`
 - `knarr list --history`: `{ history: { "<package>": [{ buildId, publishedAt, replacedAt, contentHash }] } }`, with `history: {}` when nothing is linked. `replacedAt` is when the build stopped being the live one, and entries are ordered by it, newest first
 
+Project mode and history mode exit 1 without results when `.knarr/state.json` cannot be read, as described under [When `.knarr/state.json` cannot be read](#when-knarrstatejson-cannot-be-read). Store mode does not read it.
+
 ---
 
 ## `knarr status`
@@ -367,7 +383,7 @@ knarr status
 
 For each linked package, checks that the store entry exists, the content hash still matches, and the files are present in `node_modules/`. Use this when you want a fast health check.
 
-JSON output: `{ packages: [{ name, version, buildId, healthy, issues }] }`.
+JSON output: `{ packages: [{ name, version, buildId, healthy, issues }] }`. An unreadable `.knarr/state.json` makes it exit 1 without results, as described under [When `.knarr/state.json` cannot be read](#when-knarrstatejson-cannot-be-read).
 
 ---
 
@@ -402,7 +418,7 @@ For each linked package, checks if the store has a newer content hash. If so, re
 
 Useful when another tool or teammate has published to the store, and you want to pull the changes without re-running `knarr add`.
 
-JSON output: `{ updated, skipped, missing, failed, elapsed }`, all counts. Naming a package that is not linked prints every count as 0 and exits 1, whether or not other packages are linked. A package missing from the store or failing to update also makes the command exit 1.
+JSON output: `{ updated, skipped, missing, failed, elapsed }`, all counts. Naming a package that is not linked prints every count as 0 and exits 1, whether or not other packages are linked. A package missing from the store or failing to update also makes the command exit 1. An unreadable `.knarr/state.json` makes it exit 1 without results, as described under [When `.knarr/state.json` cannot be read](#when-knarrstatejson-cannot-be-read).
 
 With `--dry-run`, nothing is written: each package it would pull is reported as `[dry-run] Would update ...`, `updated` counts the packages that would change, and the mutation report follows.
 
@@ -429,7 +445,7 @@ Performs three cleanup passes:
 2. **Unreferenced store entries** — removes packages from `~/.knarr/store/` that are not linked by any active consumer.
 3. **Orphaned temp directories** — removes the `<entry>.tmp-<pid>-<ms>` and `<entry>.old-<ms>` directories an interrupted publish leaves in `~/.knarr/store/`, and the `<build-id>.tmp-<pid>-<ms>` directories it leaves in an entry's `history/`. The age comes from the timestamp in the name, and directories younger than 5 minutes are kept because their publish may still be running.
 
-Safe to run at any time. Does not affect packages that are actively linked. Reports reclaimed disk space after cleanup. If `~/.knarr/consumers.json` is corrupt, `clean` exits with an error and deletes nothing.
+Safe to run at any time. Does not affect packages that are actively linked. Reports reclaimed disk space after cleanup. If `~/.knarr/consumers.json` is corrupt, or a newer Knarr wrote its format, `clean` exits with an error and deletes nothing.
 
 JSON output: `{ removedConsumers, removedPackages, removedEntries, removedOrphans, reclaimedBytes, elapsed }`, all numbers. A declined confirmation prints the same shape, reporting the stale consumer registrations already cleaned and zero for the rest.
 
@@ -455,7 +471,7 @@ Checks performed:
 | Check | What it verifies |
 |---|---|
 | Store directory | Exists and reports entry count |
-| Global registry | `consumers.json` exists and reports registration count; fails when the file is corrupt |
+| Global registry | `consumers.json` exists and reports registration count; fails when the file is corrupt or a newer Knarr wrote its format |
 | Consumer state | `.knarr/state.json` has linked packages |
 | Store entries | Each linked package has a matching store entry |
 | Content hash | Store and consumer hashes are in sync |
@@ -484,19 +500,20 @@ Flags:
 
 | Flag | Description |
 |---|---|
-| `--from <path>` | Publish and link a local package after cleanup (best for one-package yalc migrations) |
+| `--from <path>` | Publish and link a local package before cleanup (best for one-package yalc migrations) |
 | `-y, --yes` | Skip confirmation prompts |
+| `--no-check` | Skip pre-flight validation checks before publishing `--from` |
 
 Detects yalc usage in the current project and cleans it up:
 
 1. Reads `yalc.lock` to identify previously linked packages
-2. Removes `file:.yalc/` references from `package.json`
-3. Deletes the `.yalc/` directory
-4. Deletes `yalc.lock`
-5. Optionally publishes and links a local source path when `--from` is provided
+2. Publishes and links a local source path when `--from` is provided
+3. Removes `file:.yalc/` references from `package.json`
+4. Deletes the `.yalc/` directory
+5. Deletes `yalc.lock`
 6. Prints next steps (`knarr init`, `knarr add`, or `knarr dev`)
 
-If no yalc usage is detected, it exits without changes. See [Migrating from yalc](migrating-from-yalc.md) for a full guide.
+Linking comes first so that a refused publish, such as a pre-flight error, leaves the yalc setup in place to retry with. If no yalc usage is detected, it exits without changes. See [Migrating from yalc](migrating-from-yalc.md) for a full guide.
 
 JSON output: `{ migrated, packages, linkedPackages, plannedLinks, elapsed }`. `packages` and `linkedPackages` list package names; `plannedLinks` lists the `knarr add` commands a dry run would run.
 
@@ -563,15 +580,26 @@ knarr check ../my-lib      # check a specific directory
 
 Checks performed:
 
-| Check | What it verifies |
-|---|---|
-| `EMPTY_FILES` | `files` field is present in package.json |
-| `MISSING_PATH` | `main`, `module`, `types`, `typings` entry points exist |
-| `EXPORTS_PATH_MISSING` | All paths in `exports` map exist on disk |
-| `TYPES_CONDITION_ORDER` | `types` condition comes before `import`/`require`/`default` |
-| `BIN_PATH_MISSING` | `bin` entry points exist on disk |
+| Check | Severity | What it verifies |
+|---|---|---|
+| `NO_PACKAGE_JSON` | error | The directory has a package.json |
+| `INVALID_PACKAGE_JSON` | error | The package.json parses as JSON |
+| `MISSING_PATH` | error | `main`, `module`, `types`, `typings` and a string `exports` resolve to a file |
+| `EXPORTS_PATH_MISSING` | error | Every target in the `exports` map resolves on disk |
+| `BIN_PATH_MISSING` | error | `bin` entry points exist on disk |
+| `EMPTY_FILES` | warn | `files` field is present in package.json |
+| `TYPES_CONDITION_ORDER` | warn | `types` condition comes before `import`/`require`/`default` |
 
-Pre-flight checks also run automatically during `knarr publish` (suppress with `--no-check`).
+Paths are checked against the tree that will be published. `publishConfig.main`, `publishConfig.exports` and the other path overrides win over the top-level fields, and a `publishConfig.directory` is checked from that directory, using its own package.json when it has one.
+
+A path counts as resolved the way the runtime resolves it, not as a literal file name:
+
+- `main` and `module` resolve as the path itself, with a `.js`, `.json` or `.node` extension added, or as a directory holding `index` with one of those extensions. So `main: "lib/index"` and `module: "lib"` are fine.
+- `types` and `typings` resolve the same way with `.d.ts`, so `typings: "types/index"` is fine.
+- An `exports` target containing `*` is checked only as far as the directory in front of the `*`, because the rest is substituted per subpath. A target ending in `/` is checked as a directory.
+- An `exports` target that is an array is an error only when none of its entries resolve, because the runtime needs one. A `null` target is not exported and is never an error.
+
+Pre-flight checks also run before `knarr publish`, `knarr push`, `knarr add --from` and `knarr use`. An error stops those commands before anything reaches the store, and the message lists the issues. Pass `--no-check` to publish anyway. Watch modes (`knarr push --watch`, `knarr dev`) print the same errors and push anyway, because a save during a build often leaves an entry point missing for a moment and the watcher has to survive it.
 
 JSON output: `{ issues: [{ code, severity, message }], passed }`. When any issue is an error, `passed` is `false` and the command exits 1. Warnings alone exit 0.
 

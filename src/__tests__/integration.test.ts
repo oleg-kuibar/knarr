@@ -628,7 +628,7 @@ describe("inject", () => {
 
 describe("tracker", () => {
   it("records and reads link state", async () => {
-    const { addLink, getLink, readConsumerState, removeLink } = await import(
+    const { addLink, readConsumerState, removeLink } = await import(
       "../core/tracker.js"
     );
 
@@ -642,16 +642,13 @@ describe("tracker", () => {
       buildId: "deadbeef",
     });
 
-    const link = await getLink(testConsumer, "test-lib");
-    expect(link).not.toBeNull();
-    expect(link!.version).toBe("1.0.0");
-
-    const state = await readConsumerState(testConsumer);
+    const { state } = await readConsumerState(testConsumer);
+    expect(state.links["test-lib"]?.version).toBe("1.0.0");
     expect(Object.keys(state.links)).toHaveLength(1);
 
     await removeLink(testConsumer, "test-lib");
-    const removed = await getLink(testConsumer, "test-lib");
-    expect(removed).toBeNull();
+    const { state: afterRemove } = await readConsumerState(testConsumer);
+    expect(afterRemove.links["test-lib"]).toBeUndefined();
   });
 
   it("manages global consumers registry", async () => {
@@ -696,7 +693,7 @@ describe("package manager state migrations", () => {
       process.chdir(originalCwd);
     }
 
-    const state = await readConsumerState(testConsumer);
+    const { state } = await readConsumerState(testConsumer);
     expect(state.links["test-lib"]?.packageManager).toBe("npm");
     expect(state.links["test-lib"]?.contentHash).toBe(entry!.meta.contentHash);
     expect(await exists(join(testConsumer, "node_modules", "test-lib", "dist", "index.js"))).toBe(true);
@@ -728,7 +725,7 @@ describe("package manager state migrations", () => {
       process.chdir(originalCwd);
     }
 
-    const state = await readConsumerState(testConsumer);
+    const { state } = await readConsumerState(testConsumer);
     expect(state.links["test-lib"]?.packageManager).toBe("npm");
     expect(state.links["test-lib"]?.contentHash).toBe(entry!.meta.contentHash);
     expect(await exists(join(testConsumer, "node_modules", "test-lib", "dist", "index.js"))).toBe(true);
@@ -1047,7 +1044,7 @@ describe("use command flow", () => {
         await exists(join(testConsumer, "node_modules", "test-lib", "dist", "index.js"))
       ).toBe(true);
 
-      const state = await readConsumerState(testConsumer);
+      const { state } = await readConsumerState(testConsumer);
       expect(state.links["test-lib"]).toMatchObject({
         version: "1.0.0",
         sourcePath: testLib,
@@ -1636,7 +1633,7 @@ describe("pnpm injection", () => {
     const { publish } = await import("../core/publisher.js");
     const { getStoreEntry } = await import("../core/store.js");
     const { inject } = await import("../core/injector.js");
-    const { addLink, getLink, registerConsumer } = await import("../core/tracker.js");
+    const { addLink, readConsumerState, registerConsumer } = await import("../core/tracker.js");
     const { pushStoreEntry } = await import("../core/push-engine.js");
 
     // pnpm installed test-lib@1.0.0; node_modules/test-lib links into .pnpm
@@ -1682,7 +1679,7 @@ describe("pnpm injection", () => {
 
     expect(summary.failedConsumers).toBe(0);
     expect(await readFile(join(pnpmPkgDir, "dist", "index.js"), "utf-8")).toBe('module.exports = "v1.1";');
-    expect((await getLink(testConsumer, "test-lib"))?.version).toBe("1.1.0");
+    expect((await readConsumerState(testConsumer)).state.links["test-lib"]?.version).toBe("1.1.0");
   });
 
   it("links a not-yet-installed, undeclared package without a fallback warning", async () => {

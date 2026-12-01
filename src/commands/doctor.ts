@@ -5,8 +5,7 @@ import { consola } from "../utils/console.js";
 import { pc } from "../utils/colors.js";
 import {
   cleanStaleConsumers,
-  readConsumerStateSafe,
-  corruptRegistryHint,
+  readConsumerState,
   readConsumersRegistrySafe,
   recordConfigEdit,
   updateConsumerState,
@@ -118,13 +117,13 @@ export async function runDoctorDiagnostics(
   }
 
   const consumersPath = getConsumersPath();
-  const { registry, reliable: registryReliable } = await readConsumersRegistrySafe();
-  if (!registryReliable) {
+  const { registry, problem: registryProblem } = await readConsumersRegistrySafe();
+  if (registryProblem) {
     await addCheck({
       name: "Global registry",
       status: "fail",
-      message: `${consumersPath} is corrupt or unreadable.`,
-      unfixableReason: corruptRegistryHint(),
+      message: registryProblem.message,
+      unfixableReason: registryProblem.hint,
     });
   } else if (await exists(consumersPath)) {
     const total = Object.values(registry).flat().length;
@@ -166,7 +165,7 @@ export async function runDoctorDiagnostics(
   const knarrDir = getConsumerKnarrDir(consumerPath);
   const knarrDirKind = await pathKind(knarrDir);
   let stateExists = await exists(statePath);
-  let { state, reliable } = await readConsumerStateSafe(consumerPath);
+  let { state, reliable } = await readConsumerState(consumerPath);
   const knarrDirBlockedReason =
     knarrDirKind === "file" ? `Move or delete ${knarrDir}, then run 'knarr init'.` : undefined;
   const restoreHookBlockedReason = isPnpProject ? pnpFixBlockedReason : knarrDirBlockedReason;
@@ -200,7 +199,7 @@ export async function runDoctorDiagnostics(
       check.fixed = !dryRun;
       check.fixes.push(`${repairPrefix}create .knarr/state.json`);
       stateExists = await exists(statePath);
-      ({ state, reliable } = await readConsumerStateSafe(consumerPath));
+      ({ state, reliable } = await readConsumerState(consumerPath));
     }
     results.push(check);
   } else if (!reliable) {
@@ -644,7 +643,7 @@ async function findStaleRegistryEntries(
         missingDirectories++;
         continue;
       }
-      const { state, reliable } = await readConsumerStateSafe(consumerPath);
+      const { state, reliable } = await readConsumerState(consumerPath);
       if (!reliable) {
         unreadableConsumers++;
         continue;

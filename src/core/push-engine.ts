@@ -3,7 +3,7 @@ import pLimit from "../utils/concurrency.js";
 import { publish } from "./publisher.js";
 import { getStoreEntry } from "./store.js";
 import { inject, refreshBackupFromInstall } from "./injector.js";
-import { addLink, getConsumers, getLink } from "./tracker.js";
+import { addLink, getConsumers, readConsumerState, unreliableStateMessage } from "./tracker.js";
 import { detectBuildCommand } from "../utils/build-detect.js";
 import { inspectProjectPackageManager } from "../utils/package-manager.js";
 import { loadKnarrConfig } from "../utils/config.js";
@@ -17,6 +17,7 @@ import { consola } from "../utils/console.js";
 import type { StoreEntry } from "../types.js";
 import { isJsonObject, readJsonObject, stringField } from "../utils/json.js";
 import type { JsonObject } from "../utils/json.js";
+import type { PreflightMode } from "../utils/preflight.js";
 
 const consumerLimit = pLimit(4);
 
@@ -27,6 +28,8 @@ export interface PushOptions {
   /** Max historical builds to keep per package */
   historyLimit?: number;
   emitOutput?: boolean;
+  /** Pre-flight checks before anything is written: "enforce" rejects on an error, "report" logs. Omitted runs none. */
+  preflight?: PreflightMode;
 }
 
 export interface PushConsumerResult {
@@ -80,6 +83,7 @@ export async function doPush(
     runScripts: options.runScripts,
     force: options.force,
     historyLimit: options.historyLimit,
+    preflight: options.preflight,
   });
   if (result.skipped) {
     const entry = await getStoreEntry(result.name, result.version);
@@ -221,25 +225,42 @@ export async function pushStoreEntry(
   const results = await Promise.all(
     consumers.map((consumerPath) =>
       consumerLimit(async () => {
-        const link = await getLink(consumerPath, entry.name);
-        if (!link) {
-          verbose(
-            `[push] No link found for ${entry.name} in ${consumerPath}, skipping`
-          );
-          return {
-            consumerPath,
-            status: "skipped",
-            copied: 0,
-            removed: 0,
-            skipped: 0,
-            binLinks: 0,
-            cacheInvalidations: 0,
-            reason: "not linked in consumer state",
-            error: null,
-          } satisfies PushConsumerResult;
-        }
-
         try {
+          const read = await readConsumerState(consumerPath);
+          if (!read.reliable) {
+            const reason = unreliableStateMessage(consumerPath, read.reason);
+            consola.warn(`Failed to push to ${consumerPath}: ${reason}`);
+            return {
+              consumerPath,
+              status: "failed",
+              copied: 0,
+              removed: 0,
+              skipped: 0,
+              binLinks: 0,
+              cacheInvalidations: 0,
+              reason: null,
+              error: reason,
+            } satisfies PushConsumerResult;
+          }
+
+          const link = read.state.links[entry.name];
+          if (!link) {
+            verbose(
+              `[push] No link found for ${entry.name} in ${consumerPath}, skipping`
+            );
+            return {
+              consumerPath,
+              status: "skipped",
+              copied: 0,
+              removed: 0,
+              skipped: 0,
+              binLinks: 0,
+              cacheInvalidations: 0,
+              reason: "not linked in consumer state",
+              error: null,
+            } satisfies PushConsumerResult;
+          }
+
           const projectPackageManager = await inspectProjectPackageManager(
             consumerPath
           );

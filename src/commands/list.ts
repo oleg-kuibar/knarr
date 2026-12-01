@@ -2,7 +2,12 @@ import { defineCommand } from "citty";
 import { resolve } from "node:path";
 import { consola } from "../utils/console.js";
 import { pc } from "../utils/colors.js";
-import { readConsumerState, readConsumersRegistry } from "../core/tracker.js";
+import {
+  readConsumerState,
+  readConsumersRegistry,
+  unreliableStateMessage,
+} from "../core/tracker.js";
+import { errorWithSuggestion } from "../utils/errors.js";
 import { listHistory as listBuildHistory } from "../core/history.js";
 import { listStoreEntries, getStoreEntry } from "../core/store.js";
 import pLimit from "../utils/concurrency.js";
@@ -48,8 +53,15 @@ export default defineCommand({
 });
 
 async function listProject() {
-  const state = await readConsumerState(resolve("."));
-  const links = Object.entries(state.links);
+  const consumerPath = resolve(".");
+  const read = await readConsumerState(consumerPath);
+  if (!read.reliable) {
+    errorWithSuggestion(unreliableStateMessage(consumerPath, read.reason));
+    output({ packages: [] });
+    process.exitCode = 1;
+    return;
+  }
+  const links = Object.entries(read.state.links);
 
   if (links.length === 0) {
     consola.info("No linked packages in this project");
@@ -128,9 +140,16 @@ async function listStore() {
 }
 
 async function listHistory() {
-  const state = await readConsumerState(resolve("."));
-  const links = Object.entries(state.links);
+  const consumerPath = resolve(".");
+  const read = await readConsumerState(consumerPath);
   const result: ListHistoryOutput = { history: ownRecord() };
+  if (!read.reliable) {
+    errorWithSuggestion(unreliableStateMessage(consumerPath, read.reason));
+    output(result);
+    process.exitCode = 1;
+    return;
+  }
+  const links = Object.entries(read.state.links);
 
   if (links.length === 0) {
     consola.info("No linked packages in this project");
