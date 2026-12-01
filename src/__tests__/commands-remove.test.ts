@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cp, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { platform } from "node:os";
 import removeCommand from "../commands/remove.js";
 import resetCommand from "../commands/reset.js";
 import addCommand from "../commands/add.js";
@@ -12,7 +13,8 @@ import { backupExisting, inject } from "../core/injector.js";
 import { publish } from "../core/publisher.js";
 import { getStoreEntry } from "../core/store.js";
 import { INJECTED_MARKER, exists } from "../utils/fs.js";
-import { createSandbox, destroySandbox, linkLib, readJson, runCli, writeJson, type Sandbox } from "./helpers/cli.js";
+import { createSandbox, destroySandbox, linkLib, readJson, runCli, writeJson, writeLibrary, type CliRun, type Sandbox } from "./helpers/cli.js";
+import { canCreateSymlinks } from "./helpers/symlinks.js";
 
 const installs = vi.hoisted(() => [] as string[][]);
 
@@ -581,5 +583,93 @@ describe("knarr reset", () => {
     expect(run.stdout).toContain("Cancelled");
     expect(await exists(statePath())).toBe(true);
     expect(await exists(installed())).toBe(true);
+  });
+});
+
+describe("bin shim ownership", () => {
+  const binDir = () => join(sb.consumer, "node_modules", ".bin");
+  const shimBody = (name: string) => readFile(join(binDir(), name), "utf-8");
+
+  async function installVite(): Promise<void> {
+    await mkdir(join(sb.consumer, "node_modules", "vite", "bin"), { recursive: true });
+    await writeFile(
+      join(sb.consumer, "node_modules", "vite", "bin", "vite.js"),
+      '#!/usr/bin/env node\nconsole.log("real vite");\n'
+    );
+    await mkdir(binDir(), { recursive: true });
+  }
+
+  async function writeViteWrapperShims(): Promise<void> {
+    await installVite();
+    await writeFile(
+      join(binDir(), "vite"),
+      '#!/bin/sh\nbasedir=$(dirname "$0")\nexec node "$basedir/../vite/bin/vite.js" "$@"\n'
+    );
+    if (platform() === "win32") {
+      await writeFile(
+        join(binDir(), "vite.cmd"),
+        '@ECHO off\r\nnode "%~dp0\\..\\vite\\bin\\vite.js" %*\r\n'
+      );
+      await writeFile(
+        join(binDir(), "vite.ps1"),
+        '#!/usr/bin/env pwsh\n& node "$PSScriptRoot/../vite/bin/vite.js" $args\n'
+      );
+    }
+  }
+
+  async function linkLibDeclaring(binName: string): Promise<CliRun> {
+    await writeLibrary(sb.lib, { content: "hello", extra: { bin: { [binName]: "dist/index.js" } } });
+    return linkLib(sb);
+  }
+
+  it("leaves another package's wrapper shim in place on add and on remove", async () => {
+    await writeViteWrapperShims();
+
+    const add = await linkLibDeclaring("vite");
+
+    expect(await shimBody("vite")).toContain("../vite/bin/vite.js");
+    expect(await shimBody("vite")).not.toContain("test-lib");
+    expect(add.stderr).toContain('"vite"');
+
+    const remove = await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer });
+    expect(remove.exitCode).toBeUndefined();
+
+    expect(await shimBody("vite")).toContain("../vite/bin/vite.js");
+    if (platform() === "win32") {
+      expect(await shimBody("vite.cmd")).toContain("\\vite\\bin\\vite.js");
+      expect(await shimBody("vite.ps1")).toContain("../vite/bin/vite.js");
+    }
+  });
+
+  it.skipIf(!canCreateSymlinks)(
+    "leaves another package's symlinked shim in place on add and on remove",
+    async () => {
+      await installVite();
+      await symlink(join("..", "vite", "bin", "vite.js"), join(binDir(), "vite"), "file");
+
+      await linkLibDeclaring("vite");
+      const remove = await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer });
+      expect(remove.exitCode).toBeUndefined();
+
+      expect(await shimBody("vite")).toContain("real vite");
+    }
+  );
+
+  it("creates and removes a shim the linked package owns", async () => {
+    await linkLibDeclaring("test-cli");
+
+    expect(await exists(join(binDir(), "test-cli"))).toBe(true);
+    if (platform() === "win32") {
+      expect(await exists(join(binDir(), "test-cli.cmd"))).toBe(true);
+    }
+
+    const remove = await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer });
+    expect(remove.exitCode).toBeUndefined();
+
+    expect(await exists(join(binDir(), "test-cli"))).toBe(false);
+    if (platform() === "win32") {
+      expect(await exists(join(binDir(), "test-cli.cmd"))).toBe(false);
+      expect(await exists(join(binDir(), "test-cli.ps1"))).toBe(false);
+    }
   });
 });
