@@ -541,10 +541,9 @@ describe("backup lifecycle", () => {
     await installOriginal();
     await linkLib(sb);
     const state = await readFile(statePath(), "utf-8");
-    const link = (await readJson(statePath())).links["test-lib"];
     await writeFile(statePath(), "{ not json");
 
-    await expect(removeSinglePackage(sb.consumer, "test-lib", link)).rejects.toThrow();
+    await expect(removeSinglePackage(sb.consumer, "test-lib")).rejects.toThrow();
     await writeFile(statePath(), state);
     const run = await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer });
 

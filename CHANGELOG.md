@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- A `knarr push` (or a watch-mode push) and a `knarr remove` of the same package in the same project no longer interleave. Before, the push could copy the linked package back over the original that `remove` had just restored, or `remove` could fail halfway through a push's copy and leave a half-deleted package that `state.json` still listed. Each now waits for the other to finish on that package. A push that reaches a project after `remove` dropped the link reports it `skipped` instead of `updated`.
+
 ## 1.0.0-canary.7
 
 Eighth 1.0 release candidate, published under the `canary` dist-tag. It settles the surface that 1.0 freezes. The `--json` keys follow one naming rule, `readConsumerState()` says when it can't trust the state file, a missing entry point stops a publish, the public API is trimmed to what `docs/api.md` documents, `doPushAll()` returns what it pushed, `doctor --fix` no longer reports a failed repair as done, a failed command runs its cleanup before it exits 1, an error's suggestion prints on stderr where `--json` keeps it, the NDJSON stream carries only `push` events, and the Vite and Webpack plugins reload reliably after a link, including in WebContainers.

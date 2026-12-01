@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { consola } from "../utils/console.js";
 import type {
   ConfigEdit,
@@ -10,6 +10,7 @@ import type {
   UnreliableStateReason,
 } from "../types.js";
 import {
+  encodePackageName,
   getConsumersPath,
   getConsumerStatePath,
   getConsumerKnarrDir,
@@ -158,6 +159,28 @@ export async function recordConfigEdit(
     const link = state.links[packageName];
     if (!link) return;
     link.configEdits = [...new Set([...(link.configEdits ?? []), edit])];
+  });
+}
+
+const LINK_LOCK_WAIT_MS = 10 * 60_000;
+
+/**
+ * Run `fn` while holding the lock on one package's link in a consumer, passing it
+ * the consumer state read under that lock. Push's inject and `remove` both take it,
+ * so they never interleave on the package's target or its state entry, and each
+ * acts on the link as it is after the other finished.
+ * Locks are always taken in this order: this link lock, then `state.json`
+ * (`updateConsumerState`), then the consumers registry. Never call this while
+ * holding either of the other two.
+ */
+export async function withLinkLock<T>(
+  consumerPath: string,
+  packageName: string,
+  fn: (read: ConsumerStateRead) => Promise<T>
+): Promise<T> {
+  const lockPath = join(getConsumerKnarrDir(consumerPath), `${encodePackageName(packageName)}.link`);
+  return withFileLock(lockPath, async () => fn(await readConsumerState(consumerPath)), {
+    waitMs: LINK_LOCK_WAIT_MS,
   });
 }
 
