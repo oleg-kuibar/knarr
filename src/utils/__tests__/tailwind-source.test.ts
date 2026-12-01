@@ -143,6 +143,62 @@ describe("addTailwindSource", () => {
     expect(newSourceIdx).toBe(pluginIdx + 1);
   });
 
+  it("adds @source after the imports, not inside the @theme block", async () => {
+    const cssPath = join(tempDir, "app.css");
+    await writeFile(
+      cssPath,
+      '@import "tailwindcss";\n\n@theme {\n  --color-brand: #123456;\n}\n\nbody { margin: 0; }\n',
+    );
+
+    const result = await addTailwindSource(cssPath, "my-lib", tempDir);
+
+    expect(result).toEqual({ modified: true });
+    expect(await readFile(cssPath, "utf-8")).toBe(
+      '@import "tailwindcss";\n@source "node_modules/my-lib";\n\n@theme {\n  --color-brand: #123456;\n}\n\nbody { margin: 0; }\n',
+    );
+  });
+
+  it("adds a package whose name prefixes an existing @source", async () => {
+    const cssPath = join(tempDir, "app.css");
+    await writeFile(
+      cssPath,
+      '@import "tailwindcss";\n@source "node_modules/@acme/ui-kit";\n',
+    );
+
+    const result = await addTailwindSource(cssPath, "@acme/ui", tempDir);
+
+    expect(result).toEqual({ modified: true });
+    const content = await readFile(cssPath, "utf-8");
+    expect(content).toContain('@source "node_modules/@acme/ui";');
+    expect(content).toContain('@source "node_modules/@acme/ui-kit";');
+  });
+
+  it("ignores a commented-out @source for the package", async () => {
+    const cssPath = join(tempDir, "app.css");
+    await writeFile(
+      cssPath,
+      '@import "tailwindcss";\n/* @source "node_modules/my-lib"; */\n',
+    );
+
+    const result = await addTailwindSource(cssPath, "my-lib", tempDir);
+
+    expect(result).toEqual({ modified: true });
+    expect(await readFile(cssPath, "utf-8")).toBe(
+      '@import "tailwindcss";\n@source "node_modules/my-lib";\n/* @source "node_modules/my-lib"; */\n',
+    );
+  });
+
+  it("refuses a CSS file with an unbalanced block", async () => {
+    const cssPath = join(tempDir, "app.css");
+    const content = '@import "tailwindcss";\n@theme {\n  --color-brand: #123456;\n';
+    await writeFile(cssPath, content);
+
+    const result = await addTailwindSource(cssPath, "my-lib", tempDir);
+
+    expect(result).toEqual({ modified: false, error: "unbalanced braces in the CSS file" });
+    expect(await readFile(cssPath, "utf-8")).toBe(content);
+  });
+
   it("returns error on missing file", async () => {
     const cssPath = join(tempDir, "nonexistent.css");
 

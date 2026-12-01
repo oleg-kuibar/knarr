@@ -263,6 +263,29 @@ describe("knarr remove", () => {
     expect(await readFile(config, "utf-8")).not.toContain("test-lib");
   });
 
+  it("keeps transpilePackages and @source entries the user wrote", async () => {
+    const config = join(sb.consumer, "next.config.js");
+    const css = join(sb.consumer, "app.css");
+    await writeFile(config, "module.exports = {\n  transpilePackages: ['test-lib'],\n};\n");
+    await writeFile(css, '@import "tailwindcss";\n@source "node_modules/test-lib";\n');
+    await linkLib(sb);
+
+    await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer });
+
+    expect(await readFile(config, "utf-8")).toContain("transpilePackages: ['test-lib']");
+    expect(await readFile(css, "utf-8")).toContain('@source "node_modules/test-lib";');
+  });
+
+  it("records which consumer-config entries it added", async () => {
+    await writeFile(join(sb.consumer, "next.config.js"), "module.exports = {};\n");
+    await writeFile(join(sb.consumer, "app.css"), '@import "tailwindcss";\n');
+
+    await linkLib(sb);
+
+    const state = await readJson(statePath());
+    expect(state.links["test-lib"].configEdits).toEqual(["transpilePackages", "tailwindSource"]);
+  });
+
   it("drops the Tailwind @source for the package", async () => {
     const css = join(sb.consumer, "app.css");
     await writeFile(css, '@import "tailwindcss";\n');

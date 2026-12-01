@@ -62,6 +62,69 @@ describe("next.config rewriting edge cases", () => {
     }
   });
 
+  it("keeps spreads and identifiers in transpilePackages", async () => {
+    await writeFile(
+      configPath(),
+      "const shared = { transpile: ['base'] };\nconst UI = '@acme/ui';\nmodule.exports = {\n  transpilePackages: [...shared.transpile, UI, 'local-ui'],\n};\n",
+    );
+    expect(await addToTranspilePackages(configPath(), "my-lib")).toEqual({ modified: true });
+    const out = await readFile(configPath(), "utf-8");
+    expect(out).toContain("...shared.transpile");
+    expect(out).toContain("UI,");
+    expect(out).toContain("'local-ui'");
+    expect(out).toContain("'my-lib'");
+  });
+
+  it("ignores a commented-out transpilePackages and edits the real config", async () => {
+    const content = "module.exports = {\n  // transpilePackages: ['old'],\n  reactStrictMode: true,\n};\n";
+    await writeFile(configPath(), content);
+    expect(await hasTranspilePackage(configPath(), "old")).toEqual({ configured: false });
+    expect(await addToTranspilePackages(configPath(), "my-lib")).toEqual({ modified: true });
+    const out = await readFile(configPath(), "utf-8");
+    expect(out).toContain("  // transpilePackages: ['old'],");
+    expect(out).toContain("transpilePackages: ['my-lib'],");
+  });
+
+  it("adds to the stock typed next.config.ts object", async () => {
+    const tsPath = join(tempDir, "next.config.ts");
+    await writeFile(
+      tsPath,
+      'import type { NextConfig } from "next";\n\nconst nextConfig: NextConfig = {\n  reactStrictMode: true,\n};\n\nexport default nextConfig;\n',
+    );
+    expect(await addToTranspilePackages(tsPath, "my-lib")).toEqual({ modified: true });
+    expect(await readFile(tsPath, "utf-8")).toBe(
+      'import type { NextConfig } from "next";\n\nconst nextConfig: NextConfig = {\n  transpilePackages: [\'my-lib\'],\n  reactStrictMode: true,\n};\n\nexport default nextConfig;\n',
+    );
+  });
+
+  it("refuses a transpilePackages that is not an array literal", async () => {
+    const content = "const pkgs = ['a'];\nmodule.exports = {\n  transpilePackages: pkgs,\n};\n";
+    await writeFile(configPath(), content);
+    expect(await addToTranspilePackages(configPath(), "my-lib")).toEqual({
+      modified: false,
+      error: "config too complex (transpilePackages is not an array literal)",
+    });
+    expect(await readFile(configPath(), "utf-8")).toBe(content);
+  });
+
+  it("removes only the named package, keeping spreads and identifiers", async () => {
+    await writeFile(
+      configPath(),
+      "module.exports = {\n  transpilePackages: [...shared, UI, 'my-lib'],\n};\n",
+    );
+    expect(await removeFromTranspilePackages(configPath(), "my-lib")).toEqual({ modified: true });
+    expect(await readFile(configPath(), "utf-8")).toBe(
+      "module.exports = {\n  transpilePackages: [...shared, UI],\n};\n",
+    );
+  });
+
+  it("leaves a commented-out transpilePackages alone on remove", async () => {
+    const content = "module.exports = {\n  // transpilePackages: ['my-lib'],\n};\n";
+    await writeFile(configPath(), content);
+    expect(await removeFromTranspilePackages(configPath(), "my-lib")).toEqual({ modified: false });
+    expect(await readFile(configPath(), "utf-8")).toBe(content);
+  });
+
   it("leaves configs without the package untouched on remove", async () => {
     const content = "module.exports = { transpilePackages: ['a'] };\n";
     await writeFile(configPath(), content);
