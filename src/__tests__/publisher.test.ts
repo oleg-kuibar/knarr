@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { tmpdir } from "node:os";
+import { platform, tmpdir } from "node:os";
 import { consola } from "../utils/console.js";
 import { getMutations, resetMutations } from "../utils/dry-run.js";
 import { initFlags } from "../utils/logger.js";
@@ -204,6 +204,50 @@ describe("publish lifecycle hooks", () => {
       "preknarr", "prepack", "postpack", "postknarr",
       "preknarr", "prepack", "postpack", "postknarr",
     ]);
+  });
+
+  describe("KNARR_HOOK_TIMEOUT", () => {
+    afterEach(() => {
+      delete process.env.KNARR_HOOK_TIMEOUT;
+    });
+
+    it.each(["abc", "0", "-5", "1.5", "99999999999"])("rejects %j before running a hook", async (value) => {
+      process.env.KNARR_HOOK_TIMEOUT = value;
+      await writeLib({ ...libManifest, scripts: loggedHooks });
+      await writeHookLogger();
+
+      await expect(publish(lib)).rejects.toThrow(
+        `KNARR_HOOK_TIMEOUT must be a whole number of milliseconds from 1 to 2147483647, got "${value}"`
+      );
+      expect(await exists(join(lib, "hooks.log"))).toBe(false);
+    });
+
+    it("uses a valid value as the hook timeout", async () => {
+      process.env.KNARR_HOOK_TIMEOUT = "300";
+      await writeLib({ ...libManifest, scripts: { preknarr: "node -e \"setTimeout(() => {}, 1000)\"" } });
+
+      await expect(publish(lib)).rejects.toThrow("preknarr script timed out after 0.3s");
+      await new Promise((r) => setTimeout(r, 1500));
+    }, 15_000);
+
+    it.skipIf(platform() !== "win32")("leaves no hook process running after a timeout", async () => {
+      process.env.KNARR_HOOK_TIMEOUT = "1500";
+      await writeFile(
+        join(lib, "slow-hook.cjs"),
+        [
+          "const { writeFileSync } = require('node:fs');",
+          "writeFileSync('hook-started', 'yes');",
+          "setTimeout(() => writeFileSync('hook-outlived-timeout', 'yes'), 3000);",
+        ].join("\n")
+      );
+      await writeLib({ ...libManifest, scripts: { preknarr: "node slow-hook.cjs" } });
+
+      await expect(publish(lib)).rejects.toThrow("preknarr script timed out");
+      await new Promise((r) => setTimeout(r, 4000));
+
+      expect(await exists(join(lib, "hook-started"))).toBe(true);
+      expect(await exists(join(lib, "hook-outlived-timeout"))).toBe(false);
+    }, 30_000);
   });
 
   it("runs the hooks of concurrent publishes of one directory one publish at a time", async () => {

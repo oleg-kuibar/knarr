@@ -269,6 +269,8 @@ preknarr → prepack → [publish files] → postpack → postknarr
   ```bash
   KNARR_HOOK_TIMEOUT=60000 knarr publish
   ```
+  The value must be a whole number from 1 to 2147483647. Anything else, such as `abc` or `1.5`, stops the publish with an error before the hook runs.
+- A hook that times out is stopped. On Windows its whole process tree is ended; on Linux and macOS only the shell is (#104).
 - Hooks run in the package directory with `stdio: inherit`, so their output is visible
 
 ## Dry-run mode

@@ -39,6 +39,7 @@ interface PublishOptions {
   allowPrivate?: boolean;   // allow packages with "private": true
   runScripts?: boolean;     // run prepack/postpack hooks (default: true)
   force?: boolean;          // bypass hash comparison
+  historyLimit?: number;    // builds to keep in history (default: package.json#knarr.historyLimit, else 3; 0 disables)
 }
 ```
 
@@ -97,7 +98,7 @@ async function backupExisting(
 ): Promise<boolean>  // true if a backup exists afterwards
 ```
 
-### `restoreBackup(consumerPath, packageName, pm)`
+### `restoreBackup(consumerPath, packageName, pm, version?)`
 
 Restore the backed-up version to `node_modules/`, then delete the backup.
 
@@ -105,11 +106,12 @@ Restore the backed-up version to `node_modules/`, then delete the backup.
 async function restoreBackup(
   consumerPath: string,
   packageName: string,
-  pm: PackageManager
+  pm: PackageManager,
+  version?: string     // linked version, to find a pnpm virtual-store target
 ): Promise<boolean>  // true if backup was restored
 ```
 
-### `removeInjected(consumerPath, packageName, pm)`
+### `removeInjected(consumerPath, packageName, pm, version?)`
 
 Remove an injected package from `node_modules/` and its bin links.
 
@@ -117,7 +119,8 @@ Remove an injected package from `node_modules/` and its bin links.
 async function removeInjected(
   consumerPath: string,
   packageName: string,
-  pm: PackageManager
+  pm: PackageManager,
+  version?: string     // linked version, to find a pnpm virtual-store target
 ): Promise<void>
 ```
 
@@ -137,17 +140,19 @@ interface InjectResult {
   removed: number;       // files that were removed
   skipped: number;       // files that were unchanged
   binLinks: number;      // bin links created
+  cacheInvalidations: number; // bundler caches cleared after the copy
 }
 ```
 
-### `checkMissingDeps(storeEntry, consumerPath)`
+### `checkMissingDeps(storeEntry, consumerPath, pm?)`
 
 Check whether the consumer is missing any transitive dependencies.
 
 ```typescript
 async function checkMissingDeps(
   storeEntry: StoreEntry,
-  consumerPath: string
+  consumerPath: string,
+  pm?: PackageManager
 ): Promise<string[]>  // array of missing package names
 ```
 
@@ -235,12 +240,12 @@ async function readConsumerState(
 
 ### `readConsumerStateSafe(consumerPath)`
 
-Like `readConsumerState`, but returns `null` instead of empty state if the file doesn't exist.
+Like `readConsumerState`, but also says whether the state can be trusted. `reliable` is `false` when the file exists but is corrupt or unreadable, so the consumer may have links the empty `state` doesn't show; don't write that state back. A missing file gives empty state with `reliable: true`.
 
 ```typescript
 async function readConsumerStateSafe(
   consumerPath: string
-): Promise<ConsumerState | null>
+): Promise<{ state: ConsumerState; reliable: boolean }>
 ```
 
 ### `getLink(consumerPath, packageName)`
@@ -368,6 +373,8 @@ interface PushAllOptions extends PushOptions {
   skipPackages?: Iterable<string>;  // workspace package names to leave out
 }
 ```
+
+It throws a `CycleError` when workspace dependencies form a cycle, and an `Error` ("Failed to push N workspace package(s)") after the run when any package failed to push. Packages that pushed are left updated.
 
 ```typescript
 await doPushAll("/path/to/monorepo");
@@ -685,6 +692,7 @@ interface PackageJson {
   types?: string;
   typings?: string;
   browser?: string | Record<string, string>;
+  packageManager?: string;  // Corepack field, e.g. "pnpm@9.0.0"
   publishConfig?: {
     main?: string;
     module?: string;

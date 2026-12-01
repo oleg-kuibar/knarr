@@ -1,7 +1,7 @@
 import { readFile, realpath, stat } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { delimiter, join, relative, dirname, resolve } from "node:path";
-import { spawnShell } from "../utils/shell.js";
+import { killProcessTree, spawnShell } from "../utils/shell.js";
 import { platform } from "node:os";
 import { consola } from "../utils/console.js";
 import pLimit from "../utils/concurrency.js";
@@ -63,7 +63,7 @@ export async function publish(
   return withFileLock(
     join(getKnarrHome(), "locks", `source-${sourceKey}`),
     () => publishLocked(packageDir, options),
-    { waitMs: PUBLISH_LOCK_WAIT_MS }
+    { waitMs: publishLockWaitMs() }
   );
 }
 
@@ -326,12 +326,28 @@ async function storePackedFiles(
         buildId,
       } satisfies PublishResult;
     },
-    { staleMs: 60000, waitMs: PUBLISH_LOCK_WAIT_MS }
+    { staleMs: 60000, waitMs: publishLockWaitMs() }
   );
 }
 
-const HOOK_TIMEOUT = parseInt(process.env.KNARR_HOOK_TIMEOUT ?? "30000", 10);
-const PUBLISH_LOCK_WAIT_MS = 4 * HOOK_TIMEOUT + 60000;
+const DEFAULT_HOOK_TIMEOUT_MS = 30_000;
+const MAX_TIMER_MS = 2_147_483_647;
+
+function hookTimeoutMs(): number {
+  const raw = process.env.KNARR_HOOK_TIMEOUT;
+  if (raw === undefined || raw.trim() === "") return DEFAULT_HOOK_TIMEOUT_MS;
+  const ms = Number(raw);
+  if (!Number.isInteger(ms) || ms < 1 || ms > MAX_TIMER_MS) {
+    throw new Error(
+      `KNARR_HOOK_TIMEOUT must be a whole number of milliseconds from 1 to ${MAX_TIMER_MS}, got "${raw}". Unset it to use the default of ${DEFAULT_HOOK_TIMEOUT_MS}.`
+    );
+  }
+  return ms;
+}
+
+function publishLockWaitMs(): number {
+  return 4 * hookTimeoutMs() + 60_000;
+}
 
 function pathEnvKey(env: NodeJS.ProcessEnv): string {
   if (platform() !== "win32") return "PATH";
@@ -402,6 +418,7 @@ async function runLifecycleHook(
     return;
   }
 
+  const timeoutMs = hookTimeoutMs();
   const command = await resolveLifecycleCommand(packageDir, hookName, script);
   verbose(`[lifecycle] Running ${hookName}: ${command}`);
   return new Promise((resolve, reject) => {
@@ -414,9 +431,9 @@ async function runLifecycleHook(
     });
 
     const timer = setTimeout(() => {
-      child.kill("SIGTERM");
-      reject(new Error(`${hookName} script timed out after ${HOOK_TIMEOUT / 1000}s. Increase KNARR_HOOK_TIMEOUT env var if the script needs more time.`));
-    }, HOOK_TIMEOUT);
+      killProcessTree(child);
+      reject(new Error(`${hookName} script timed out after ${timeoutMs / 1000}s. Increase KNARR_HOOK_TIMEOUT env var if the script needs more time.`));
+    }, timeoutMs);
 
     child.on("close", (code) => {
       clearTimeout(timer);

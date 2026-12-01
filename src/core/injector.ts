@@ -21,8 +21,9 @@ import { createBinLinks, removeBinLinks } from "../utils/bin-linker.js";
 import { isDryRun, verbose } from "../utils/logger.js";
 import { recordMutation } from "../utils/dry-run.js";
 import { inspectProjectPackageManager } from "../utils/package-manager.js";
+import { pnpmModulesManifestField } from "../utils/pm-detect.js";
 import { invalidateBundlerCache } from "../utils/bundler-cache.js";
-import { asPackageJson, objectField, parseJsonObject, stringField } from "../utils/json.js";
+import { asPackageJson, objectField, parseJsonObject } from "../utils/json.js";
 import type { JsonObject } from "../utils/json.js";
 
 export interface InjectResult {
@@ -857,32 +858,11 @@ async function isLocalVirtualStoreDir(
 async function readConfiguredPnpmVirtualStoreDir(nodeModulesDir: string): Promise<string | null> {
   try {
     const content = await readFile(join(nodeModulesDir, ".modules.yaml"), "utf-8");
-    return parsePnpmVirtualStoreDir(content);
+    return pnpmModulesManifestField(content, "virtualStoreDir");
   } catch (err) {
     if (isNodeError(err) && err.code === "ENOENT") return null;
     throw err;
   }
-}
-
-function parsePnpmVirtualStoreDir(content: string): string | null {
-  try {
-    const virtualStoreDir = stringField(parseJsonObject(content), "virtualStoreDir")?.trim();
-    if (virtualStoreDir) return virtualStoreDir;
-  } catch {
-    // pnpm has used YAML-compatible metadata; fall back to a top-level scalar scan.
-  }
-
-  const match = content.match(/^virtualStoreDir:\s*(.+?)\s*$/m);
-  if (!match) return null;
-
-  let value = (match[1] ?? "").trim().replace(/\s+#.*$/, "");
-  if (
-    (value.startsWith("\"") && value.endsWith("\"")) ||
-    (value.startsWith("'") && value.endsWith("'"))
-  ) {
-    value = value.slice(1, -1);
-  }
-  return value || null;
 }
 
 async function isPnpmVirtualStorePackageRealPath(

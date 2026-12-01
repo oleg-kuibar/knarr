@@ -8,6 +8,7 @@ import {
   detectYarnPnpmStoreFolder,
   hasYarnPnpManifest,
   hasYarnrcYml,
+  isPnpmHoistedInstall,
   isYarnPnpProject,
 } from "./pm-detect.js";
 import type { YarnNodeLinker } from "./pm-detect.js";
@@ -50,7 +51,7 @@ export interface ProjectPackageManager {
 }
 
 interface PackageManagerAdapter {
-  layout(nodeLinker: YarnNodeLinker | null): PackageInstallLayout;
+  layout(linkers: { yarn: YarnNodeLinker | null; pnpmHoisted: boolean }): PackageInstallLayout;
   installArgs(dependencies: string[], dev: boolean): string[];
 }
 
@@ -64,7 +65,7 @@ const PACKAGE_MANAGER_ADAPTERS: Record<PackageManager, PackageManagerAdapter> = 
     ],
   },
   pnpm: {
-    layout: () => "pnpm",
+    layout: ({ pnpmHoisted }) => pnpmHoisted ? "node-modules" : "pnpm",
     installArgs: (dependencies, dev) => [
       "add",
       ...(dev ? ["-D"] : []),
@@ -72,8 +73,8 @@ const PACKAGE_MANAGER_ADAPTERS: Record<PackageManager, PackageManagerAdapter> = 
     ],
   },
   yarn: {
-    layout: (nodeLinker) =>
-      nodeLinker === "pnpm" ? "yarn-pnpm" : "node-modules",
+    layout: ({ yarn }) =>
+      yarn === "pnpm" ? "yarn-pnpm" : "node-modules",
     installArgs: (dependencies, dev) => [
       "add",
       ...(dev ? ["-D"] : []),
@@ -110,6 +111,7 @@ export async function inspectProjectPackageManager(
     nodeLinker,
     pnpmStoreFolder,
     yarnPnpByPolicy,
+    pnpmHoisted,
   ] = await Promise.all([
     detectPackageManagerInfo(projectDir),
     hasYarnrcYml(projectDir),
@@ -117,6 +119,7 @@ export async function inspectProjectPackageManager(
     detectYarnNodeLinker(projectDir),
     detectYarnPnpmStoreFolder(projectDir),
     isYarnPnpProject(projectDir),
+    isPnpmHoistedInstall(projectDir),
   ]);
 
   const resolvePackageManager = (
@@ -131,7 +134,7 @@ export async function inspectProjectPackageManager(
       pnpManifestExists ||
       nodeLinker === "pnp" ||
       (packageManager === "yarn" && yarnPnpByPolicy);
-    const layout = adapter.layout(nodeLinker);
+    const layout = adapter.layout({ yarn: nodeLinker, pnpmHoisted });
 
     const base: ResolvedPackageManagerBase = {
       packageManager,
