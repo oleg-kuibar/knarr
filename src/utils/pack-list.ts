@@ -1,7 +1,8 @@
-import { join, resolve } from "node:path";
+import { join, posix, resolve } from "node:path";
 import packlist from "npm-packlist";
 import type { PackageJson } from "../types.js";
 import { resolveBinEntries } from "./bin-linker.js";
+import { ownRecord } from "./json.js";
 import { normalizePath } from "./paths.js";
 
 const NEVER_PUBLISHED_ROOT_FILES = new Set([
@@ -30,16 +31,37 @@ export async function resolvePackFiles(
     path: absDir,
     isProjectRoot: true,
     package: {
-      files: pkg.files,
-      main: pkg.main,
+      files: filesField(pkg),
+      main: typeof pkg.main === "string" ? pkg.main : undefined,
       browser: typeof pkg.browser === "string" ? pkg.browser : undefined,
-      bin: resolveBinEntries(pkg),
+      bin: binTargets(pkg),
     },
   });
   return relFiles
     .map((rel) => normalizePath(rel))
     .filter(isPublishable)
     .map((rel) => join(absDir, rel));
+}
+
+function filesField(pkg: PackageJson): string[] | undefined {
+  const files: unknown = pkg.files;
+  if (files === undefined) return undefined;
+  if (Array.isArray(files) && files.every((entry) => typeof entry === "string")) {
+    return files;
+  }
+  throw new Error(
+    `${pkg.name}'s package.json "files" must be an array of strings, so Knarr can't tell which files to publish`
+  );
+}
+
+function binTargets(pkg: PackageJson): Record<string, string> {
+  const targets = ownRecord<string>();
+  for (const [name, target] of Object.entries<unknown>(resolveBinEntries(pkg))) {
+    if (typeof target !== "string") continue;
+    const clean = posix.join("/", target.replaceAll("\\", "/")).slice(1);
+    if (clean) targets[name] = clean;
+  }
+  return targets;
 }
 
 function isPublishable(rel: string): boolean {

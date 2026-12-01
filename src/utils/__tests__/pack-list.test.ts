@@ -293,6 +293,11 @@ const PACK_CASES: PackCase[] = [
     pkg: { name: "esc", version: "1.0.0", files: ["../../etc/passwd", "dist"] },
     tree: { "dist/index.js": "" },
   },
+  {
+    name: "string bin written with a leading ./",
+    pkg: { name: "dotbin", version: "1.0.0", files: ["dist"], bin: "./bin/cli.js" },
+    tree: { "dist/index.js": "i", "bin/cli.js": "cli", "src/index.ts": "src" },
+  },
 ];
 
 function npmPackList(cwd: string): Promise<string[]> {
@@ -321,6 +326,25 @@ function npmPackList(cwd: string): Promise<string[]> {
     });
   });
 }
+
+describe("resolvePackFiles with a malformed manifest", () => {
+  it("rejects a files field that isn't an array of strings instead of crashing", async () => {
+    await writeTree(tempDir, { "package.json": "{}", "dist/index.js": "" });
+    const files: unknown = [1, "dist"];
+    const pkg = { name: "bad-files", version: "1.0.0", files } as PackageJson;
+
+    await expect(resolvePackFiles(tempDir, pkg)).rejects.toThrow(/"files" must be an array of strings/);
+  });
+
+  it("treats a non-string main as absent", async () => {
+    await writeTree(tempDir, { "package.json": "{}", "dist/index.js": "", "lib/x.js": "" });
+    const main: unknown = { path: "lib/x.js" };
+    const pkg = { name: "bad-main", version: "1.0.0", files: ["dist"], main } as PackageJson;
+
+    const rels = toRelative(tempDir, await resolvePackFiles(tempDir, pkg));
+    expect(rels).toEqual(["dist/index.js", "package.json"]);
+  });
+});
 
 describe("resolvePackFiles matches npm pack", () => {
   for (const packCase of PACK_CASES) {
