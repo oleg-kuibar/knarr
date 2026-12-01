@@ -13,7 +13,7 @@ interface Compiler {
   getInfrastructureLogger(name: string): { warn(message: string): void };
   webpack?: {
     NormalModule?: {
-      getCompilationHooks(compilation: Compilation): NormalModuleCompilationHooks;
+      getCompilationHooks?(compilation: Compilation): NormalModuleCompilationHooks;
     };
   };
   hooks: {
@@ -145,7 +145,7 @@ export class KnarrWebpackPlugin {
       linkedSinceLastCompile.clear();
       if (lateLinked.size === 0) return;
 
-      const hooks = compiler.webpack?.NormalModule?.getCompilationHooks(compilation);
+      const hooks = compiler.webpack?.NormalModule?.getCompilationHooks?.(compilation);
       if (!hooks?.needBuild) return;
 
       const lateLinkedFile = filesInPackagesPattern(lateLinked);
