@@ -1,4 +1,5 @@
 import { consola } from "./console.js";
+import { booleanFlag } from "./flags.js";
 
 let _verbose = false;
 let _dryRun = false;
@@ -10,9 +11,10 @@ let _ndjsonOutput = false;
  * Must be called before runMain() in cli.ts.
  */
 export function initFlags(): void {
-  _verbose = process.argv.includes("--verbose") || process.argv.includes("-v");
-  _dryRun = process.argv.includes("--dry-run");
-  _jsonOutput = process.argv.includes("--json");
+  const rawArgs = process.argv.slice(2);
+  _verbose = booleanFlag(rawArgs, "verbose", "v");
+  _dryRun = booleanFlag(rawArgs, "dry-run");
+  _jsonOutput = booleanFlag(rawArgs, "json");
   _ndjsonOutput = false;
   if (_verbose) consola.level = 4;
 }

@@ -81,6 +81,48 @@ describe("consumers registry keys", () => {
   });
 });
 
+describe("consumer paths that differ only by case", () => {
+  const originalPlatform = process.platform;
+
+  const setPlatform = (platform: string) => {
+    Object.defineProperty(process, "platform", { value: platform, configurable: true });
+  };
+
+  afterEach(() => {
+    setPlatform(originalPlatform);
+  });
+
+  it("registers a consumer once on win32", async () => {
+    setPlatform("win32");
+    const { registerConsumer, getConsumers } = await import("../core/tracker.js");
+
+    await registerConsumer("my-lib", consumer);
+    await registerConsumer("my-lib", consumer.toUpperCase());
+
+    expect(await getConsumers("my-lib")).toEqual([normalizePath(consumer)]);
+  });
+
+  it("unregisters a consumer written in another case on win32", async () => {
+    setPlatform("win32");
+    const { registerConsumer, unregisterConsumer, getConsumers } = await import("../core/tracker.js");
+
+    await registerConsumer("my-lib", consumer);
+    await unregisterConsumer("my-lib", consumer.toUpperCase());
+
+    expect(await getConsumers("my-lib")).toEqual([]);
+  });
+
+  it("keeps both registrations on a case-sensitive platform", async () => {
+    setPlatform("linux");
+    const { registerConsumer, getConsumers } = await import("../core/tracker.js");
+
+    await registerConsumer("my-lib", consumer);
+    await registerConsumer("my-lib", consumer.toUpperCase());
+
+    expect(await getConsumers("my-lib")).toHaveLength(2);
+  });
+});
+
 describe("consumer state keys", () => {
   it("does not report a link for a package named like an Object.prototype member", async () => {
     const { getLink } = await import("../core/tracker.js");
@@ -89,6 +131,47 @@ describe("consumer state keys", () => {
 
     expect(await getLink(consumer, "constructor")).toBeNull();
     expect(await getLink(consumer, "toString")).toBeNull();
+  });
+});
+
+describe("state holding a link Knarr cannot resolve", () => {
+  const validEntry = {
+    version: "1.0.0",
+    contentHash: "sha256:abc",
+    linkedAt: "2026-01-01T00:00:00.000Z",
+    sourcePath: "/src/my-lib",
+    backupExists: true,
+    packageManager: "npm",
+  } as const;
+
+  it("refuses to write over it, so the dropped link's backup survives", async () => {
+    const { addLink } = await import("../core/tracker.js");
+    const statePath = join(consumer, ".knarr", "state.json");
+    await mkdir(join(consumer, ".knarr"), { recursive: true });
+    const original = JSON.stringify({
+      version: "1",
+      links: { "good-lib": validEntry, "odd-lib": { ...validEntry, version: "not-semver" } },
+    });
+    await writeFile(statePath, original);
+
+    await expect(addLink(consumer, "third-lib", validEntry)).rejects.toThrow(/corrupt/);
+    expect(await readFile(statePath, "utf-8")).toBe(original);
+  });
+
+  it("still reports the links it can resolve", async () => {
+    const { readConsumerState } = await import("../core/tracker.js");
+    await mkdir(join(consumer, ".knarr"), { recursive: true });
+    await writeFile(
+      join(consumer, ".knarr", "state.json"),
+      JSON.stringify({
+        version: "1",
+        links: { "good-lib": validEntry, "odd-lib": { ...validEntry, version: "not-semver" } },
+      })
+    );
+
+    const state = await readConsumerState(consumer);
+
+    expect(Object.keys(state.links)).toEqual(["good-lib"]);
   });
 });
 

@@ -1,22 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { stdin } from "node:process";
-
-const cliRuns = vi.hoisted(() => [] as Promise<void>[]);
-
-vi.mock("citty", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("citty")>();
-  return {
-    ...actual,
-    runMain: (...args: Parameters<typeof actual.runMain>) => {
-      const run = actual.runMain(...args);
-      cliRuns.push(run);
-      return run;
-    },
-  };
-});
+import { exists } from "../utils/fs.js";
 
 let dir: string;
 let stdout: string[];
@@ -29,11 +16,9 @@ const originalIsTTY = stdin.isTTY;
 async function runCli(argv: string[], beforeImport?: (modules: { consola: typeof import("../utils/console.js").consola }) => void) {
   process.argv = ["node", "knarr", ...argv];
   vi.resetModules();
-  cliRuns.length = 0;
   const { consola } = await import("../utils/console.js");
   beforeImport?.({ consola });
   await import("../cli.js");
-  await Promise.all(cliRuns);
   return { stdout: stdout.join("\n"), stderr: stderr.join("\n"), exitCodes };
 }
 
@@ -48,6 +33,9 @@ beforeEach(async () => {
     stdout.push(args.join(" "));
   });
   vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
+    stderr.push(args.join(" "));
+  });
+  vi.spyOn(console, "warn").mockImplementation((...args: unknown[]) => {
     stderr.push(args.join(" "));
   });
   vi.spyOn(process, "exit").mockImplementation((code) => {
@@ -131,6 +119,100 @@ describe("knarr CLI entry", () => {
     expect(result.stdout).toContain("1 package(s) linked in this project");
     expect(result.stdout).toContain("my-lib");
     expect(result.exitCodes).toEqual([]);
+  });
+
+  it("rejects an unknown flag before the command runs", async () => {
+    const result = await runCli(["list", "--bogus"]);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain('Unknown flag "--bogus"');
+    expect(result.exitCodes).toEqual([1]);
+  });
+
+  it("rejects a command flag placed before the command instead of running without it", async () => {
+    const result = await runCli(["--no-scripts", "publish"]);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain('Unknown flag "--no-scripts"');
+    expect(result.exitCodes).toEqual([1]);
+  });
+
+  it("names the closest known flag for a mistyped global flag", async () => {
+    const result = await runCli(["publish", "--dryrun"]);
+    expect(result.stderr).toContain('Unknown flag "--dryrun"');
+    expect(result.stderr).toContain("--dry-run");
+    expect(result.exitCodes).toEqual([1]);
+  });
+
+  it("accepts the global flags on a command that declares none", async () => {
+    const result = await runCli(["status", "--verbose", "--json"]);
+    expect(() => JSON.parse(result.stdout)).not.toThrow();
+    expect(result.exitCodes).toEqual([]);
+  });
+
+  it("honors a global flag in the camelCase spelling it accepts", async () => {
+    const result = await runCli(["list", "--dryRun", "--json"]);
+    expect(JSON.parse(result.stdout)).toMatchObject({ dryRun: true });
+  });
+
+  it("honors a global flag given as --flag=value", async () => {
+    const result = await runCli(["list", "--json=true"]);
+    expect(JSON.parse(result.stdout)).toEqual({ packages: [] });
+  });
+
+  it("treats --no-dry-run as off", async () => {
+    const result = await runCli(["list", "--dry-run", "--no-dry-run", "--json"]);
+    expect(JSON.parse(result.stdout)).toEqual({ packages: [] });
+  });
+
+  it("prints the version as one JSON document and no usage text for --version --json", async () => {
+    const result = await runCli(["--version", "--json"]);
+    expect(JSON.parse(result.stdout)).toEqual({ version: "0.0.0-dev" });
+    expect(result.exitCodes).toEqual([]);
+  });
+
+  it("keeps stdout empty for a usage error with --json", async () => {
+    const result = await runCli(["--json"]);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain("No command specified");
+    expect(result.exitCodes).toEqual([1]);
+  });
+
+  it("rejects an invalid --role value instead of silently choosing consumer", async () => {
+    const result = await runCli(["init", "--role", "librry", "--yes"]);
+    expect(result.stderr).toContain("librry");
+    expect(result.exitCodes).toEqual([1]);
+    expect(await exists(join(dir, ".knarr", "state.json"))).toBe(false);
+  });
+
+  it("drops an invalid link name from state.json instead of crashing", async () => {
+    await mkdir(join(dir, ".knarr"), { recursive: true });
+    const entry = {
+      version: "1.0.0",
+      contentHash: "sha256:abc",
+      linkedAt: "2026-01-01T00:00:00.000Z",
+      sourcePath: join(dir, "lib"),
+      backupExists: false,
+      packageManager: "npm",
+    };
+    await writeFile(
+      join(dir, ".knarr", "state.json"),
+      `{"version":"1","links":{"__proto__":${JSON.stringify(entry)},"good-lib":${JSON.stringify(entry)}}}`
+    );
+
+    const result = await runCli(["list", "--json"]);
+    expect(JSON.parse(result.stdout)).toEqual({
+      packages: [
+        { name: "good-lib", version: "1.0.0", buildId: null, stale: false, sourcePath: entry.sourcePath },
+      ],
+    });
+    expect(result.stderr).toContain("__proto__");
+    expect(result.exitCodes).toEqual([]);
+  });
+
+  it("reports an invalid package name argument as an error, not a dumped exception", async () => {
+    const result = await runCli(["explain", "React"]);
+    expect(result.stderr).toContain('Invalid package name "React"');
+    expect(result.stderr).not.toContain("Error:");
+    expect(result.exitCodes).toEqual([1]);
   });
 
   it("falls back to citty's no-command handling when the menu is dismissed", async () => {

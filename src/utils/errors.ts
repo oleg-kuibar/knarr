@@ -74,7 +74,7 @@ const SUGGESTIONS: Suggestion[] = [
   },
   {
     pattern: /Invalid package name/i,
-    message: "Package names must be non-empty. Use format: package-name or @scope/package-name.",
+    message: "Package names are lowercase. Use format: package-name or @scope/package-name.",
   },
 ];
 

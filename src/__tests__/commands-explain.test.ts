@@ -170,6 +170,22 @@ describe("knarr explain", () => {
     });
   });
 
+  it("counts a registration whose path differs only by case as this project on win32", async () => {
+    const originalPlatform = process.platform;
+    await linkLib(sb);
+    const registry = await readJson(registryPath());
+    const registered: string[] = registry["test-lib"];
+    expect(registered).toHaveLength(1);
+    await writeJson(registryPath(), { "test-lib": registered.map((p) => p.toUpperCase()) });
+    Object.defineProperty(process, "platform", { value: "win32", configurable: true });
+    try {
+      const pkg = await explainLib();
+      expect(pkg.issues).not.toContain("current project is not registered for pushes");
+    } finally {
+      Object.defineProperty(process, "platform", { value: originalPlatform, configurable: true });
+    }
+  });
+
   it("describes other registered consumers, including deleted and corrupt ones", async () => {
     await linkLib(sb);
     const gone = join(sb.home, "deleted-app");

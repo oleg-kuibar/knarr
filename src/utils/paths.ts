@@ -120,6 +120,12 @@ export function normalizePath(p: string): string {
   return p.replace(/\\/g, "/");
 }
 
+export function samePath(a: string, b: string): boolean {
+  return process.platform === "win32"
+    ? a.toLowerCase() === b.toLowerCase()
+    : a === b;
+}
+
 /** Get node_modules/<pkg> path for a package in a consumer */
 export function getNodeModulesPackagePath(
   consumerPath: string,

@@ -37,7 +37,8 @@ export default defineCommand({
       default: false,
     },
     role: {
-      type: "string",
+      type: "enum",
+      options: ["consumer", "library"],
       description: 'Project role: "consumer" or "library"',
     },
   },

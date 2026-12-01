@@ -11,6 +11,7 @@ import {
   getConsumerBackupPath,
   getNodeModulesPackagePath,
   normalizePath,
+  samePath,
 } from "../utils/paths.js";
 import { suppressHumanOutput, output } from "../utils/output.js";
 import type { LinkEntry, PackageManager } from "../types.js";
@@ -214,7 +215,7 @@ async function explainPackage(
     })
   );
 
-  if (link && !registeredConsumers.includes(normalizedConsumerPath)) {
+  if (link && !registeredConsumers.some((path) => samePath(path, normalizedConsumerPath))) {
     issues.push("current project is not registered for pushes");
   }
 

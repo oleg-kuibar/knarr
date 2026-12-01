@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { consola } from "./console.js";
 import { ownRecord, parseJsonObject, stringRecordField } from "./json.js";
 import type {
+  ConfigEdit,
   ConsumerState,
   KnarrMeta,
   ConsumersRegistry,
@@ -89,21 +90,48 @@ export function isLinkEntry(value: unknown): value is LinkEntry {
     typeof v.packageManager === "string" &&
     ["npm", "pnpm", "yarn", "bun"].includes(v.packageManager) &&
     (v.buildId === undefined || typeof v.buildId === "string") &&
-    (v.marked === undefined || typeof v.marked === "boolean")
+    (v.marked === undefined || typeof v.marked === "boolean") &&
+    isConfigEdits(v.configEdits)
   );
 }
 
-export function parseConsumerState(value: unknown): ConsumerState | null {
+function isConfigEdits(value: unknown): value is ConfigEdit[] | undefined {
+  return (
+    value === undefined ||
+    (Array.isArray(value) && value.every((edit) => typeof edit === "string"))
+  );
+}
+
+export function isValidPackageIdentity(name: string, version: string): boolean {
+  try {
+    validatePackageIdentity(name, version);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export interface ParsedConsumerState {
+  state: ConsumerState;
+  droppedLinks: string[];
+}
+
+export function parseConsumerState(value: unknown): ParsedConsumerState | null {
   if (typeof value !== "object" || value === null) return null;
   const v = value as Record<string, unknown>;
   if (v.version !== "1") return null;
   if (typeof v.links !== "object" || v.links === null) return null;
   const links = ownRecord<LinkEntry>();
+  const droppedLinks: string[] = [];
   for (const [name, entry] of Object.entries(v.links)) {
     if (!isLinkEntry(entry)) return null;
+    if (!isValidPackageIdentity(name, entry.version)) {
+      droppedLinks.push(name);
+      continue;
+    }
     links[name] = entry;
   }
-  return { ...(v as Omit<ConsumerState, "links">), links };
+  return { state: { ...(v as Omit<ConsumerState, "links">), links }, droppedLinks };
 }
 
 /**

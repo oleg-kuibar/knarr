@@ -606,7 +606,10 @@ interface LinkEntry {
   packageManager: PackageManager;
   buildId?: string;          // 8-char hex ID; missing in pre-buildId state files
   marked?: boolean;          // true once the injected copy carries .knarr-injected; unset on links made by 1.0.0-canary.2 and earlier
+  configEdits?: ConfigEdit[]; // consumer-config entries this link added, the only ones remove takes back; unset on links made by 1.0.0-canary.3 and earlier
 }
+
+type ConfigEdit = "transpilePackages" | "tailwindSource";
 
 // Null-prototype map: keys like "constructor" or "__proto__" are plain data.
 type OwnRecord<V> = { [key: string]: V } & { readonly [nullPrototype]: true };
