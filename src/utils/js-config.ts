@@ -32,7 +32,7 @@ export function findConfigObject(content: string, scan: SourceScan): ConfigObjec
     for (const match of content.matchAll(pattern)) {
       const head = match.index + match[0].length - 1;
       if (!scan.isCode(head)) continue;
-      const brace = blockBody ? returnedObject(content, scan, head) : head;
+      const brace = blockBody ? soleReturnedObject(content, scan, head) : head;
       if (brace === -1) continue;
       const bodyEnd = closingIndex(scan, brace, "}");
       if (bodyEnd !== -1) return { bodyStart: brace + 1, bodyEnd };
@@ -41,11 +41,7 @@ export function findConfigObject(content: string, scan: SourceScan): ConfigObjec
   return null;
 }
 
-/**
- * The `{` of the object a block-bodied arrow returns, when its body has exactly
- * one `return` of its own and that `return` hands back an object literal.
- */
-function returnedObject(content: string, scan: SourceScan, body: number): number {
+function soleReturnedObject(content: string, scan: SourceScan, body: number): number {
   const bodyEnd = closingIndex(scan, body, "}");
   const depth = scan.depthAt(body) + 1;
   const returns = [...content.matchAll(/(^|[^\w$.])return\b\s*/g)]
