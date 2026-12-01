@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { mkdtemp, writeFile, readFile, readdir, mkdir, rm, symlink, link, lstat, realpath, utimes } from "node:fs/promises";
+import { mkdtemp, writeFile, readFile, readdir, mkdir, rm, symlink, link, lstat, realpath, utimes, chmod, open } from "node:fs/promises";
+import { setTimeout as sleep } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -371,6 +372,37 @@ describe("incrementalCopy", () => {
     expect(result.copied).toBe(1);
     expect(await readFile(join(dest, "entry"), "utf-8")).toBe("file");
   });
+
+  it("replaces a read-only destination file", async () => {
+    const src = join(tempDir, "src");
+    const dest = join(tempDir, "dest");
+    await mkdir(src, { recursive: true });
+    await writeFile(join(src, "index.js"), "v1");
+    await incrementalCopy(src, dest);
+    await chmod(join(dest, "index.js"), 0o444);
+    await writeFile(join(src, "index.js"), "v2 is longer");
+
+    const result = await incrementalCopy(src, dest);
+
+    expect(result.copied).toBe(1);
+    expect(await readFile(join(dest, "index.js"), "utf-8")).toBe("v2 is longer");
+  });
+
+  it("stays repeatable when the source files are read-only", async () => {
+    const src = join(tempDir, "src");
+    const dest = join(tempDir, "dest");
+    await mkdir(src, { recursive: true });
+    await writeFile(join(src, "index.js"), "build one");
+    await chmod(join(src, "index.js"), 0o444);
+    await incrementalCopy(src, dest);
+
+    await chmod(join(src, "index.js"), 0o644);
+    await writeFile(join(src, "index.js"), "build two");
+    await chmod(join(src, "index.js"), 0o444);
+
+    await expect(incrementalCopy(src, dest)).resolves.toMatchObject({ copied: 1 });
+    expect(await readFile(join(dest, "index.js"), "utf-8")).toBe("build two");
+  });
 });
 
 describe("atomicWriteFile", () => {
@@ -389,6 +421,22 @@ describe("atomicWriteFile", () => {
 
     await expect(atomicWriteFile(join(tempDir, "state.json"), "{}")).rejects.toThrow();
 
+    expect(await readdir(tempDir)).toEqual(["state.json"]);
+  });
+
+  it("writes while another process holds the file open", async () => {
+    const statePath = join(tempDir, "state.json");
+    await writeFile(statePath, "{}");
+    const reader = await open(statePath, "r");
+    const readerClosed = sleep(120).then(() => reader.close());
+
+    try {
+      await atomicWriteFile(statePath, '{"version":"1"}');
+    } finally {
+      await readerClosed;
+    }
+
+    expect(await readFile(statePath, "utf-8")).toBe('{"version":"1"}');
     expect(await readdir(tempDir)).toEqual(["state.json"]);
   });
 });
