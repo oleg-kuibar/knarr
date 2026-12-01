@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- `knarr dev --all` rebuilds a changed package's dependents once each, in dependency order. It walked direct dependents one at a time, so in a workspace where `ui` depends on `core` and `utils`, and `utils` on `core`, a save in `core` built `ui` against the old `utils` and then built `ui` again.
+- A dependency cycle error names the cycle itself (`Dependency cycle detected: @bt/core → @bt/utils → @bt/core`) and prints once. It listed every package that depended on the cycle, and `push --all` and `dev --all` printed it twice. `CycleError.cycle` holds that path, first node repeated at the end.
+- The startup build under `dev --all` and `push --all --watch` prefixes every line with its package name, as later watch cycles do, and names each package it skips because a dependency failed to build. Build result lines (`Build succeeded`, `Build failed with code 2`) carry the prefix in every watch cycle.
+
 ## 1.0.0-canary.7
 
 Eighth 1.0 release candidate, published under the `canary` dist-tag. It settles the surface that 1.0 freezes. The `--json` keys follow one naming rule, `readConsumerState()` says when it can't trust the state file, a missing entry point stops a publish, the public API is trimmed to what `docs/api.md` documents, `doPushAll()` returns what it pushed, `doctor --fix` no longer reports a failed repair as done, a failed command runs its cleanup before it exits 1, an error's suggestion prints on stderr where `--json` keeps it, the NDJSON stream carries only `push` events, and the Vite and Webpack plugins reload reliably after a link, including in WebContainers.
