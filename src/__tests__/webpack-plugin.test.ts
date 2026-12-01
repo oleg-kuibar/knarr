@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import type { Configuration, Stats } from "webpack";
 import KnarrWebpackPluginDefault, { KnarrWebpackPlugin } from "../webpack-plugin.js";
 
 type ManagedPath = string | RegExp;
@@ -96,8 +97,32 @@ describe("KnarrWebpackPlugin snapshot", () => {
     expect(isManaged(managed, "/app/node_modules/react/index.js")).toBe(true);
     expect(isManaged(managed, "C:\\app\\node_modules\\react\\index.js")).toBe(true);
     expect(isManaged(managed, "/app/node_modules/@scope/lib/index.js")).toBe(false);
+    expect(isManaged(managed, "C:\\app\\node_modules\\@scope\\lib\\index.js")).toBe(false);
     expect(isManaged(managed, "C:\\app\\node_modules\\other-linked\\index.js")).toBe(false);
     expect(isManaged(managed, "/app/node_modules/other-linked-fork/index.js")).toBe(true);
+  });
+
+  it("captures the node_modules directory webpack passes to getManagedItem", () => {
+    const fake = applyPlugin(new KnarrWebpackPlugin({ root }));
+    fake.environment();
+
+    const regexps = (fake.compiler.options.snapshot?.managedPaths ?? []).filter(
+      (p): p is RegExp => p instanceof RegExp,
+    );
+    expect(regexps).toHaveLength(1);
+    const cases: [string, string][] = [
+      ["/app/node_modules/react/index.js", "/app/node_modules/"],
+      ["C:\\app\\node_modules\\react\\index.js", "C:\\app\\node_modules\\"],
+      ["/app/node_modules/react", "/app/node_modules/"],
+      ["/app/node_modules/@babel/core/index.js", "/app/node_modules/"],
+      [
+        "/app/node_modules/@scope/lib/node_modules/react/index.js",
+        "/app/node_modules/@scope/lib/node_modules/",
+      ],
+    ];
+    for (const [path, managedDir] of cases) {
+      expect(regexps[0]!.exec(path)?.[1], path).toBe(managedDir);
+    }
   });
 
   it("creates the snapshot config when webpack has none, using compiler.context as the root", () => {
@@ -206,4 +231,49 @@ describe("KnarrWebpackPlugin watch mode", () => {
     await expect(vi.advanceTimersByTimeAsync(1200)).resolves.toBeDefined();
     expect(fake.invalidate).not.toHaveBeenCalled();
   });
+});
+
+describe("KnarrWebpackPlugin with real webpack", () => {
+  async function writePackage(name: string, marker: string): Promise<void> {
+    const dir = join(root, "node_modules", name);
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, "package.json"), JSON.stringify({ name, version: "1.0.0", main: "index.js" }));
+    await writeFile(join(dir, "index.js"), `module.exports = { value: "${marker}" };\n`);
+  }
+
+  it("compiles a consumer of a linked package without managed-item warnings", async () => {
+    await writePackage("@scope/lib", "LINKED_MARKER");
+    await writePackage("plain-dep", "PLAIN_MARKER");
+    await mkdir(join(root, "src"), { recursive: true });
+    await writeFile(
+      join(root, "src", "index.js"),
+      "const lib = require('@scope/lib');\nconst dep = require('plain-dep');\nconsole.log(lib.value, dep.value);\n",
+    );
+
+    const { default: webpack } = await import("webpack");
+    const config: Configuration = {
+      mode: "development",
+      devtool: false,
+      context: root,
+      entry: join(root, "src", "index.js"),
+      output: { path: join(root, "dist"), filename: "bundle.js" },
+      cache: { type: "filesystem", cacheDirectory: join(root, ".webpack-cache") },
+      plugins: [new KnarrWebpackPlugin({ root })],
+      infrastructureLogging: { level: "error" },
+    };
+    const stats = await new Promise<Stats>((resolve, reject) => {
+      webpack(config, (err, result) => {
+        if (err) reject(err);
+        else if (!result) reject(new Error("webpack produced no stats"));
+        else resolve(result);
+      });
+    });
+
+    expect(stats.compilation.errors.map((e) => e.message)).toEqual([]);
+    const logged = [...stats.compilation.logging.values()]
+      .flat()
+      .flatMap((entry) => (entry.args ?? []).map(String));
+    expect(logged.filter((line) => line.startsWith("Managed item "))).toEqual([]);
+    expect(await readFile(join(root, "dist", "bundle.js"), "utf8")).toContain("LINKED_MARKER");
+  }, 60_000);
 });
