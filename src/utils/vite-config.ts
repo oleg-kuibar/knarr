@@ -1,5 +1,14 @@
 import { readFile } from "node:fs/promises";
 import { atomicWriteFile } from "./fs.js";
+import {
+  entryTextEnd,
+  entryTextStart,
+  findConfigObject,
+  findTopLevelArray,
+  parseArrayEntries,
+  type ConfigObject,
+} from "./js-config.js";
+import { scanJs, type SourceScan } from "./source-scan.js";
 
 /**
  * Detect the indentation style used in a file.
@@ -30,67 +39,32 @@ export async function hasKnarrVitePlugin(
   }
 }
 
-function* codeChars(source: string, start = 0): Generator<[number, string]> {
-  let i = start;
-  let inString: string | false = false;
-
-  while (i < source.length) {
-    const ch = source.charAt(i);
-
-    if (ch === "\\") {
-      i += 2;
-      continue;
-    }
-
-    if (inString) {
-      if (ch === inString) inString = false;
-      i++;
-      continue;
-    }
-
-    if (ch === '"' || ch === "'" || ch === "`") {
-      inString = ch;
-      i++;
-      continue;
-    }
-
-    if (ch === "/" && source[i + 1] === "/") {
-      const newline = source.indexOf("\n", i);
-      i = newline === -1 ? source.length : newline + 1;
-      continue;
-    }
-
-    if (ch === "/" && source[i + 1] === "*") {
-      const end = source.indexOf("*/", i + 2);
-      i = end === -1 ? source.length : end + 2;
-      continue;
-    }
-
-    yield [i, ch];
-    i++;
-  }
+function startsWithCode(entry: string, prefix: string): boolean {
+  const start = entryTextStart(entry);
+  return start !== -1 && entry.startsWith(prefix, start);
 }
 
-function bracketDelta(ch: string): number {
-  if (ch === "[" || ch === "(" || ch === "{") return 1;
-  if (ch === "]" || ch === ")" || ch === "}") return -1;
-  return 0;
+function formatPlugins(entries: string[], indent: string): string {
+  const [only] = entries;
+  if (only === undefined) return "[]";
+  if (entries.length === 1 && entryTextEnd(only) === only.length) return `[${only}]`;
+  const lines = entries.map((entry) => {
+    const end = entryTextEnd(entry);
+    const text = end === 0 ? entry : `${entry.slice(0, end)},${entry.slice(end)}`;
+    return `${indent}${indent}${text}`;
+  });
+  return `[\n${lines.join("\n")}\n${indent}]`;
 }
 
-function defineConfigUsesTernary(content: string): boolean {
-  const callRegex = /(^|[^A-Za-z0-9_$])defineConfig\s*\(/g;
-
-  while (callRegex.exec(content) !== null) {
-    let depth = 1;
-    for (const [i, ch] of codeChars(content, callRegex.lastIndex)) {
+function defineConfigUsesTernary(content: string, scan: SourceScan): boolean {
+  for (const call of content.matchAll(/(^|[^\w$])defineConfig\s*(?:<[^()]*>\s*)?\(/g)) {
+    const open = call.index + call[0].length - 1;
+    if (!scan.isCode(open)) continue;
+    const depth = scan.depthAt(open);
+    for (const [i, ch] of scan.codeChars(open + 1)) {
+      if (ch === ")" && scan.depthAt(i) === depth + 1) break;
       if (ch === "?" && content[i - 1] !== "?" && content[i + 1] !== "?" && content[i + 1] !== ".") {
         return true;
-      }
-      if (ch === "(") depth++;
-      if (ch === ")") depth--;
-      if (depth === 0) {
-        callRegex.lastIndex = i + 1;
-        break;
       }
     }
   }
@@ -98,166 +72,67 @@ function defineConfigUsesTernary(content: string): boolean {
   return false;
 }
 
-function parsePluginItems(str: string): string[] {
-  const items: string[] = [];
-  let depth = 0;
-  let itemStart = 0;
-
-  for (const [i, ch] of codeChars(str)) {
-    depth += bracketDelta(ch);
-    if (ch === "," && depth === 0) {
-      const lineEnd = str.indexOf("\n", i);
-      const next = lineEnd === -1 ? str.length : lineEnd;
-      const tail = str.slice(i + 1, next);
-      const ownsTail = /^\s*(?:\/\/|$)/.test(tail);
-      items.push(str.slice(itemStart, i) + (ownsTail ? tail : ""));
-      itemStart = ownsTail ? next : i + 1;
-    }
-  }
-  items.push(str.slice(itemStart));
-
-  return items.map((item) => item.trim()).filter(Boolean);
-}
-
-function firstCode(item: string): number {
-  for (const [i] of codeChars(item)) {
-    if (item.charAt(i).trim()) return i;
-  }
-  return -1;
-}
-
-function startsWithCode(item: string, prefix: string): boolean {
-  const start = firstCode(item);
-  return start !== -1 && item.startsWith(prefix, start);
-}
-
-function codeEnd(item: string): number {
-  let end = 0;
-  for (const [i, ch] of codeChars(item)) {
-    if (ch.trim()) end = i + 1;
-  }
-  return end;
-}
-
-function formatPlugins(items: string[], indent: string): string {
-  const [only] = items;
-  if (only === undefined) return "[]";
-  if (items.length === 1 && codeEnd(only) === only.length) return `[${only}]`;
-  const lines = items.map((item) => {
-    const end = codeEnd(item);
-    const entry = end === 0 ? item : `${item.slice(0, end)},${item.slice(end)}`;
-    return `${indent}${indent}${entry}`;
-  });
-  return `[\n${lines.join("\n")}\n${indent}]`;
-}
-
 /**
- * Find the `plugins: [...]` array in config content using balanced bracket
- * scanning. Handles nested `[]`, `()`, `{}`, string literals, and comments.
- * Returns the start index of `[`, end index after `]`, and the inner content.
+ * End of the import statement that starts at `start`: the first code newline
+ * at the statement's own bracket depth, so a trailing comment stays attached.
  */
-function findPluginsArray(
-  content: string
-): { start: number; end: number; inner: string } | null {
-  const code = new Set(Array.from(codeChars(content), ([i]) => i));
-  const match = Array.from(content.matchAll(/plugins\s*:\s*\[/g)).find((m) => code.has(m.index));
-  if (!match) return null;
-
-  const bracketStart = match.index + match[0].length - 1;
-  let depth = 1;
-  for (const [i, ch] of codeChars(content, bracketStart + 1)) {
-    depth += bracketDelta(ch);
-    if (depth === 0) {
-      return { start: bracketStart, end: i + 1, inner: content.slice(bracketStart + 1, i) };
-    }
+function importEnd(content: string, scan: SourceScan, start: number): number {
+  const depth = scan.depthAt(start);
+  for (let i = start; i < content.length; i++) {
+    if (content.charAt(i) === "\n" && scan.isCode(i) && scan.depthAt(i) === depth) return i;
   }
-
-  return null;
+  return content.length;
 }
 
-/**
- * Find the end position of the last import statement, handling multi-line
- * imports like `import { foo,\n  bar } from "..."`.
- */
-function findLastImportEnd(content: string): number {
+function findLastImportEnd(content: string, scan: SourceScan): number {
   let lastEnd = 0;
-  const importRegex = /^import\s/gm;
-  let match;
-
-  while ((match = importRegex.exec(content)) !== null) {
-    const start = match.index;
-    // Find the end of this import — look for the semicolon or newline after `from "..."`
-    // Handle multi-line: scan for closing quote after `from`
-    let pos = start + match[0].length;
-
-    // Simple approach: find the next unquoted semicolon or end of statement
-    let inString: string | false = false;
-    let braceDepth = 0;
-    while (pos < content.length) {
-      const ch = content[pos];
-
-      if (inString) {
-        if (ch === inString) inString = false;
-        pos++;
-        continue;
-      }
-
-      if (ch === '"' || ch === "'" || ch === "`") {
-        inString = ch;
-        pos++;
-        continue;
-      }
-
-      if (ch === "{") braceDepth++;
-      if (ch === "}") braceDepth--;
-
-      // End of import: semicolon at top level, or newline after from "..."
-      if (ch === ";" && braceDepth <= 0) {
-        pos++;
-        break;
-      }
-
-      // Newline after closing quote (no semicolon style)
-      if (ch === "\n" && braceDepth <= 0) {
-        // Check if previous non-whitespace was a quote (end of from "...")
-        const before = content.slice(start, pos).trimEnd();
-        if (before.endsWith('"') || before.endsWith("'")) {
-          break;
-        }
-        // Otherwise it's a multi-line import, continue
-      }
-
-      pos++;
-    }
-
-    lastEnd = pos;
+  for (const match of content.matchAll(/^import\s/gm)) {
+    if (!scan.isCode(match.index)) continue;
+    lastEnd = Math.max(lastEnd, importEnd(content, scan, match.index));
   }
-
   return lastEnd;
+}
+
+function withKnarrImport(content: string): string {
+  const importLine = `import knarr from "knarr/vite";\n`;
+  const lastEnd = findLastImportEnd(content, scanJs(content));
+  if (lastEnd === 0) return importLine + "\n" + content;
+  return content.slice(0, lastEnd) + "\n" + importLine + content.slice(lastEnd);
+}
+
+function withPluginsKey(content: string, object: ConfigObject, indent: string): string {
+  const section = `\n${indent}plugins: [knarr()],`;
+  const rest = content.slice(object.bodyStart);
+  const emptyObject = /^\s*\}/.exec(rest);
+  return emptyObject
+    ? content.slice(0, object.bodyStart) + section + "\n" + rest.slice(emptyObject[0].length - 1)
+    : content.slice(0, object.bodyStart) + section + rest;
 }
 
 /**
  * Heuristic to detect configs that are too complex for automatic rewriting.
- * Returns null if safe to rewrite, or a reason string if too complex.
+ * Returns `complex: false` if safe to rewrite, or the reason it is not.
  */
 export function isComplexConfig(content: string): { complex: boolean; reason?: string } {
-  // Conditional config: ternary with defineConfig
-  if (defineConfigUsesTernary(content)) {
+  const scan = scanJs(content);
+
+  if (!scan.wellFormed) {
+    return { complex: true, reason: "unterminated string, comment or bracket" };
+  }
+
+  if (defineConfigUsesTernary(content, scan)) {
     return { complex: true, reason: "conditional defineConfig" };
   }
 
-  // Dynamic export: export default function, or factory pattern
   if (/export\s+default\s+function/.test(content)) {
     return { complex: true, reason: "dynamic export (function)" };
   }
 
-  // Spread into plugins: plugins: [...otherPlugins, ...]
   if (/plugins\s*:\s*\[\s*\.\.\./.test(content)) {
     return { complex: true, reason: "spread operator in plugins array" };
   }
 
-  // Wrapper function: mergeConfig, defineConfig(async () => ...)
-  if (/defineConfig\s*\(\s*async/.test(content) || /mergeConfig\s*\(/.test(content)) {
+  if (/defineConfig\s*(?:<[^()]*>\s*)?\(\s*async/.test(content) || /mergeConfig\s*\(/.test(content)) {
     return { complex: true, reason: "async or merged config" };
   }
 
@@ -279,68 +154,39 @@ export async function addKnarrVitePlugin(
   }
 
   if (hasKnarrPlugin(content)) {
-    return { modified: false }; // already configured
+    return { modified: false };
   }
 
-  // Check complexity before attempting rewrite
   const complexity = isComplexConfig(content);
   if (complexity.complex) {
     return { modified: false, error: `config too complex (${complexity.reason})` };
   }
 
+  const scan = scanJs(content);
+  const object = findConfigObject(content, scan);
+  if (!object) {
+    return { modified: false, error: "unrecognized Vite config pattern" };
+  }
+
+  const plugins = findTopLevelArray(content, scan, object, "plugins");
+  if (plugins.kind === "other") {
+    return { modified: false, error: `config too complex (${plugins.reason})` };
+  }
+
   const indent = detectIndent(content);
+  const withPlugins =
+    plugins.kind === "array"
+      ? content.slice(0, plugins.start) +
+        formatPlugins([...parseArrayEntries(plugins.inner), "knarr()"], indent) +
+        content.slice(plugins.end)
+      : withPluginsKey(content, object, indent);
 
-  // Phase 1: Add knarr() to plugins array
-  const pluginsArr = findPluginsArray(content);
-
-  if (pluginsArr) {
-    const items = parsePluginItems(pluginsArr.inner);
-    items.push("knarr()");
-    const newPlugins = formatPlugins(items, indent);
-    content =
-      content.slice(0, pluginsArr.start) +
-      newPlugins +
-      content.slice(pluginsArr.end);
-  } else {
-    // Pattern 2: config object exists but no plugins array
-    const configObjRegex =
-      /(?:defineConfig\s*\(\s*\{|export\s+default\s+\{)/;
-    const configObjMatch = configObjRegex.exec(content);
-
-    if (configObjMatch) {
-      const insertPos = configObjMatch.index + configObjMatch[0].length;
-      const newSection = `\n${indent}plugins: [knarr()],`;
-      // Empty object (`defineConfig({})`): put the closing brace on its own line.
-      const rest = content.slice(insertPos);
-      const emptyObject = /^\s*\}/.exec(rest);
-      content = emptyObject
-        ? content.slice(0, insertPos) + newSection + "\n" + rest.slice(emptyObject[0].length - 1)
-        : content.slice(0, insertPos) + newSection + rest;
-    } else {
-      return {
-        modified: false,
-        error: "unrecognized Vite config pattern",
-      };
-    }
+  const updated = withKnarrImport(withPlugins);
+  if (!scanJs(updated).wellFormed) {
+    return { modified: false, error: "config too complex (rewrite would not be well formed)" };
   }
 
-  // Phase 2: Add import statement after the last existing import
-  const importLine = `import knarr from "knarr/vite";\n`;
-  const lastEnd = findLastImportEnd(content);
-
-  if (lastEnd > 0) {
-    // Insert after last import
-    content =
-      content.slice(0, lastEnd) +
-      "\n" +
-      importLine +
-      content.slice(lastEnd);
-  } else {
-    // No imports found — prepend
-    content = importLine + "\n" + content;
-  }
-
-  await atomicWriteFile(configPath, content);
+  await atomicWriteFile(configPath, updated);
   return { modified: true };
 }
 
@@ -350,7 +196,7 @@ export async function addKnarrVitePlugin(
  */
 export async function removeFromViteConfig(
   configPath: string,
-): Promise<{ modified: boolean }> {
+): Promise<{ modified: boolean; error?: string }> {
   let content: string;
   try {
     content = await readFile(configPath, "utf-8");
@@ -362,39 +208,41 @@ export async function removeFromViteConfig(
     return { modified: false };
   }
 
-  let modified = false;
-
-  // Remove the import line
-  const importRegex =
-    /^import\s+\w+\s+from\s+["']knarr\/vite["'];?\s*\n?/m;
-  if (importRegex.test(content)) {
-    content = content.replace(importRegex, "");
-    modified = true;
+  const scan = scanJs(content);
+  if (!scan.wellFormed) {
+    return { modified: false, error: "unterminated string, comment or bracket" };
   }
 
-  // Remove knarr() from plugins array using balanced bracket parser
-  const pluginsArr = findPluginsArray(content);
-  if (pluginsArr) {
-    const items = parsePluginItems(pluginsArr.inner);
-    const filtered = items.flatMap((item) => {
-      if (!startsWithCode(item, "knarr(")) return [item];
-      const comments = item.slice(0, firstCode(item)).trim();
-      return comments ? [comments] : [];
-    });
-    if (items.some((item) => startsWithCode(item, "knarr("))) {
-      const indent = detectIndent(content);
-      const newPlugins = formatPlugins(filtered, indent);
-      content =
-        content.slice(0, pluginsArr.start) +
-        newPlugins +
-        content.slice(pluginsArr.end);
-      modified = true;
-    }
+  const importRegex = /^import\s+\w+\s+from\s+["']knarr\/vite["'];?\s*\n?/m;
+  const importMatch = importRegex.exec(content);
+  const hasImport = importMatch !== null && scan.isCode(importMatch.index);
+
+  const object = findConfigObject(content, scan);
+  const plugins = object
+    ? findTopLevelArray(content, scan, object, "plugins")
+    : ({ kind: "missing" } as const);
+  const entries = plugins.kind === "array" ? parseArrayEntries(plugins.inner) : [];
+  const call = entries.some((entry) => startsWithCode(entry, "knarr("));
+
+  if (plugins.kind !== "array" || !call) {
+    return hasImport ? { modified: false, error: "could not find the plugins array" } : { modified: false };
   }
 
-  if (modified) {
-    await atomicWriteFile(configPath, content);
+  const kept = entries.flatMap((entry) => {
+    if (!startsWithCode(entry, "knarr(")) return [entry];
+    const comments = entry.slice(0, entryTextStart(entry)).trim();
+    return comments ? [comments] : [];
+  });
+
+  const indent = detectIndent(content);
+  const rewritten =
+    content.slice(0, plugins.start) + formatPlugins(kept, indent) + content.slice(plugins.end);
+  const updated = hasImport ? rewritten.replace(importRegex, "") : rewritten;
+
+  if (!scanJs(updated).wellFormed) {
+    return { modified: false, error: "could not remove the plugin safely" };
   }
 
-  return { modified };
+  await atomicWriteFile(configPath, updated);
+  return { modified: true };
 }

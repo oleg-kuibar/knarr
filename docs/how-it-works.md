@@ -223,11 +223,14 @@ Each consumer project gets a `.knarr/state.json` (gitignored):
       "backupExists": true,
       "packageManager": "npm",
       "buildId": "abc12345",
-      "marked": true
+      "marked": true,
+      "configEdits": ["transpilePackages", "tailwindSource"]
     }
   }
 }
 ```
+
+`configEdits` lists the consumer-config entries `knarr add` wrote for this link, and `knarr remove` takes back only those, so an entry you wrote yourself stays. A link made by 1.0.0-canary.3 or earlier has no `configEdits`, so `remove` leaves both entries in place and says so.
 
 Knarr reads this file as untrusted input. A link whose name is not a package name, or whose version is not a version, cannot be turned into a store or `node_modules` path, so Knarr drops it, names it in a warning, and refuses to write the file until you remove it. Its other links keep working, which is why `knarr status`, `list`, `doctor` and `explain` still run while `knarr add` asks you to fix the file first.
 

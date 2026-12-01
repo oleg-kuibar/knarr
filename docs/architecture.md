@@ -124,7 +124,9 @@ The `buildId` is `contentHash.slice(9, 17)` — the first 8 hex characters after
 | `src/utils/preflight.ts` | Pre-flight validation (exports, types, entry points, bin paths) |
 | `src/utils/config.ts` | `loadKnarrConfig()` — reads `package.json#knarr` config |
 | `src/utils/topo-sort.ts` | `topoSort()` — Kahn's algorithm for workspace dependency ordering |
-| `src/utils/vite-config.ts` | Auto-inject/remove Knarr Vite plugin (balanced bracket parser, complexity detector) |
+| `src/utils/source-scan.ts` | `scanJs()` / `scanCss()` — per-character reading of a consumer config: code vs comment vs literal, bracket depth, well-formedness |
+| `src/utils/js-config.ts` | Config-object and array-literal lookup on top of a scan, shared by the Vite and Next.js rewriters |
+| `src/utils/vite-config.ts` | Auto-inject/remove Knarr Vite plugin (top-level plugins array, complexity detector) |
 | `src/utils/nextjs-config.ts` | Auto-add transpilePackages for Next.js (wrapper function detection) |
 | `src/vite-plugin.ts` | Vite plugin that watches `.knarr/state.json` and triggers full reload |
 | `src/webpack-plugin.ts` | Webpack/rspack plugin — excludes linked packages from snapshot cache, watches state.json |

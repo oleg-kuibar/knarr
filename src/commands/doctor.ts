@@ -8,6 +8,7 @@ import {
   readConsumerStateSafe,
   corruptRegistryHint,
   readConsumersRegistrySafe,
+  recordConfigEdit,
   updateConsumerState,
 } from "../core/tracker.js";
 import { getStoreEntry, listStoreEntries } from "../core/store.js";
@@ -400,6 +401,11 @@ export async function runDoctorDiagnostics(
       if (shouldFix && check.fixable) {
         const result = await addToTranspilePackages(bundler.configFile, name);
         if (result.modified) {
+          await recordConfigEdit(consumerPath, name, "transpilePackages").catch((err: unknown) => {
+            consola.warn(
+              `Added ${name} to transpilePackages but could not record it in .knarr/state.json, so 'knarr remove' will leave it: ${err instanceof Error ? err.message : String(err)}`
+            );
+          });
           check.fixed = !dryRun;
           check.fixes.push(`${repairPrefix}add ${name} to transpilePackages in ${basename(bundler.configFile)}`);
         } else if (result.error) {

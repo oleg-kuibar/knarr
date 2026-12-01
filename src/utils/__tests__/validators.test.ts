@@ -82,6 +82,13 @@ describe("isLinkEntry", () => {
     const { backupExists: __, ...noBackup } = validEntry;
     expect(isLinkEntry(noBackup)).toBe(false);
   });
+
+  it("keeps a link whose configEdits holds a value this version does not know", () => {
+    expect(isLinkEntry({ ...validEntry, configEdits: ["transpilePackages", "somethingNewer"] })).toBe(true);
+    expect(isLinkEntry({ ...validEntry, configEdits: [] })).toBe(true);
+    expect(isLinkEntry({ ...validEntry, configEdits: [7] })).toBe(false);
+    expect(isLinkEntry({ ...validEntry, configEdits: "transpilePackages" })).toBe(false);
+  });
 });
 
 describe("parseConsumerState", () => {

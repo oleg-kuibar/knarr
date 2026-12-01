@@ -2,6 +2,7 @@ import { readFile, readdir } from "node:fs/promises";
 import { atomicWriteFile } from "./fs.js";
 import { join, dirname, relative } from "node:path";
 import { normalizePath } from "./paths.js";
+import { scanCss, type SourceScan } from "./source-scan.js";
 
 const IGNORED_DIRS = new Set(["node_modules", ".knarr", "dist", ".git"]);
 
@@ -62,34 +63,55 @@ export async function addTailwindSource(
     return { modified: false, error: "could not read CSS file" };
   }
 
-  // Idempotency: check if @source for this package already exists
-  if (content.includes(`node_modules/${packageName}`)) {
+  const scan = scanCss(content);
+  if (!scan.wellFormed) {
+    return { modified: false, error: "unbalanced braces in the CSS file" };
+  }
+
+  const target = `node_modules/${packageName}`;
+  if (sourcePaths(content, scan).some((path) => path.endsWith(target) || path.includes(`${target}/`))) {
     return { modified: false };
   }
 
-  const sourcePath = computeSourcePath(cssPath, packageName, projectRoot);
-
-  // Find the last @import / @source / @plugin / @theme directive line
-  const directiveRegex = /^@(import|source|plugin|theme)\s.+$/gm;
-  let lastMatch: RegExpExecArray | null = null;
-  let match: RegExpExecArray | null;
-  while ((match = directiveRegex.exec(content)) !== null) {
-    lastMatch = match;
+  const sourceLine = `@source "${computeSourcePath(cssPath, packageName, projectRoot)}";`;
+  const anchor = lastDirectiveEnd(content, scan);
+  const updated =
+    anchor === -1
+      ? sourceLine + "\n" + content
+      : content.slice(0, anchor) + "\n" + sourceLine + content.slice(anchor);
+  if (!scanCss(updated).wellFormed) {
+    return { modified: false, error: "rewrite would not be well formed" };
   }
 
-  const sourceLine = `@source "${sourcePath}";`;
-
-  if (lastMatch) {
-    const insertPos = lastMatch.index + lastMatch[0].length;
-    content =
-      content.slice(0, insertPos) + "\n" + sourceLine + content.slice(insertPos);
-  } else {
-    // No directives found — prepend
-    content = sourceLine + "\n" + content;
-  }
-
-  await atomicWriteFile(cssPath, content);
+  await atomicWriteFile(cssPath, updated);
   return { modified: true };
+}
+
+/** The paths of every `@source` directive that is real CSS and not inside a block. */
+function sourcePaths(content: string, scan: SourceScan): string[] {
+  const paths: string[] = [];
+  for (const match of content.matchAll(/@source\s+["']([^"']*)["']/g)) {
+    if (!scan.isCode(match.index) || scan.depthAt(match.index) !== 0) continue;
+    paths.push(match[1] ?? "");
+  }
+  return paths;
+}
+
+/**
+ * End of the last top-level `@import`, `@source` or `@plugin` statement.
+ * Block directives such as `@theme { }` are skipped, so nothing is inserted
+ * inside them.
+ */
+function lastDirectiveEnd(content: string, scan: SourceScan): number {
+  let end = -1;
+  for (const match of content.matchAll(/^[ \t]*@(?:import|source|plugin)\b/gm)) {
+    if (!scan.isCode(match.index) || scan.depthAt(match.index) !== 0) continue;
+    for (const [i, ch] of scan.codeChars(match.index)) {
+      if (ch === ";") end = i + 1;
+      if (ch === ";" || ch === "{" || ch === "}") break;
+    }
+  }
+  return end;
 }
 
 /**
@@ -106,14 +128,15 @@ export async function removeTailwindSource(
     return { modified: false };
   }
 
-  // Remove line matching @source containing node_modules/<packageName>
   const escaped = packageName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const sourceRegex = new RegExp(
     `^@source\\s+["'][^"']*node_modules/${escaped}["'];?\\s*\\n?`,
     "m",
   );
 
-  if (!sourceRegex.test(content)) {
+  const scan = scanCss(content);
+  const match = sourceRegex.exec(content);
+  if (!match || !scan.isCode(match.index) || scan.depthAt(match.index) !== 0) {
     return { modified: false };
   }
 

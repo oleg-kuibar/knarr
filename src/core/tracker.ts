@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { consola } from "../utils/console.js";
 import type {
+  ConfigEdit,
   ConsumerState,
   ConsumersRegistry,
   LinkEntry,
@@ -106,6 +107,19 @@ export async function addLink(
 ): Promise<void> {
   await updateConsumerState(consumerPath, (state) => {
     state.links[packageName] = entry;
+  });
+}
+
+/** Record that Knarr added a consumer-config entry for an existing link */
+export async function recordConfigEdit(
+  consumerPath: string,
+  packageName: string,
+  edit: ConfigEdit
+): Promise<void> {
+  await updateConsumerState(consumerPath, (state) => {
+    const link = state.links[packageName];
+    if (!link) return;
+    link.configEdits = [...new Set([...(link.configEdits ?? []), edit])];
   });
 }
 

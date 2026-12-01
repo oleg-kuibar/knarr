@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { consola } from "./console.js";
 import { ownRecord, parseJsonObject, stringRecordField } from "./json.js";
 import type {
+  ConfigEdit,
   ConsumerState,
   KnarrMeta,
   ConsumersRegistry,
@@ -89,7 +90,15 @@ export function isLinkEntry(value: unknown): value is LinkEntry {
     typeof v.packageManager === "string" &&
     ["npm", "pnpm", "yarn", "bun"].includes(v.packageManager) &&
     (v.buildId === undefined || typeof v.buildId === "string") &&
-    (v.marked === undefined || typeof v.marked === "boolean")
+    (v.marked === undefined || typeof v.marked === "boolean") &&
+    isConfigEdits(v.configEdits)
+  );
+}
+
+function isConfigEdits(value: unknown): value is ConfigEdit[] | undefined {
+  return (
+    value === undefined ||
+    (Array.isArray(value) && value.every((edit) => typeof edit === "string"))
   );
 }
 
