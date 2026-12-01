@@ -177,10 +177,8 @@ async function storePackedFiles(
   const contentHash = await computeContentHash(hashFiles, publishDir, contentOverrides);
 
   const storeEntryDir = getStoreEntryPath(filePkg.name, filePkg.version);
-  const unchanged = async (): Promise<PublishResult | null> => {
-    if (options.force) return null;
-    const meta = await readMeta(filePkg.name, filePkg.version);
-    if (meta?.contentHash !== contentHash) return null;
+  const upToDate = (meta: KnarrMeta | null): PublishResult | null => {
+    if (options.force || meta?.contentHash !== contentHash) return null;
     consola.info(`${filePkg.name}@${filePkg.version} already up to date (no changes since last publish)`);
     return {
       name: filePkg.name,
@@ -192,10 +190,11 @@ async function storePackedFiles(
     };
   };
 
-  return (await unchanged()) ?? await withFileLock(
+  return upToDate(await readMeta(filePkg.name, filePkg.version)) ?? await withFileLock(
     storeEntryDir + ".lock",
     async () => {
-      const publishedMeanwhile = await unchanged();
+      const previousMeta = await readMeta(filePkg.name, filePkg.version);
+      const publishedMeanwhile = upToDate(previousMeta);
       if (publishedMeanwhile) return publishedMeanwhile;
 
       const tmpDir = publishTempDir(storeEntryDir, "tmp");
@@ -286,9 +285,11 @@ async function storePackedFiles(
             if (await exists(oldHistoryDir)) {
               await moveDir(oldHistoryDir, getStoreHistoryPath(filePkg.name, filePkg.version));
             }
-            const { captureHistory } = await import("./history.js");
-            const historyLimit = options.historyLimit ?? (await loadKnarrConfig(packageDir)).historyLimit;
-            await captureHistory(filePkg.name, filePkg.version, oldDir, historyLimit);
+            if (previousMeta?.contentHash !== contentHash) {
+              const { captureHistory } = await import("./history.js");
+              const historyLimit = options.historyLimit ?? (await loadKnarrConfig(packageDir)).historyLimit;
+              await captureHistory(filePkg.name, filePkg.version, oldDir, historyLimit);
+            }
           } catch (err) {
             verbose(`[publish] History capture failed: ${err instanceof Error ? err.message : String(err)}`);
           }

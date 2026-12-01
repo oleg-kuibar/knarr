@@ -55,6 +55,13 @@ export function validatePackageIdentity(name: string, version: string): void {
   validatePackageVersion(version);
 }
 
+const BUILD_ID_RE = /^[a-f0-9]{8,64}$/i;
+
+/** Check whether a string is a build id, the only valid name for a history entry directory. */
+export function isBuildId(value: string): boolean {
+  return BUILD_ID_RE.test(value);
+}
+
 /** Check if a value is valid Knarr metadata. */
 export function isKnarrMeta(value: unknown): value is KnarrMeta {
   if (typeof value !== "object" || value === null) return false;

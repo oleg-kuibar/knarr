@@ -136,12 +136,22 @@ describe("knarr list", () => {
 
     const run = await runCli(listCommand, ["--history"], { cwd: sb.consumer });
     expect(run.json.history["test-lib"]).toEqual([
-      { buildId: firstBuild, publishedAt: expect.any(String), contentHash: expect.stringMatching(/^sha256/) },
+      {
+        buildId: firstBuild,
+        publishedAt: expect.any(String),
+        replacedAt: expect.any(String),
+        contentHash: expect.stringMatching(/^sha256/),
+      },
     ]);
+    const [entry] = run.json.history["test-lib"];
+    expect(new Date(entry.replacedAt).getTime()).toBeGreaterThanOrEqual(
+      new Date(entry.publishedAt).getTime()
+    );
 
     const human = await runCli(listCommand, ["--history"], { cwd: sb.consumer, flags: [] });
     expect(human.stdout).toContain("1 historical build(s)");
     expect(human.stdout).toContain(firstBuild);
+    expect(human.stdout).toMatch(/replaced \d+[smhd] ago/);
   });
 });
 

@@ -12,6 +12,7 @@ import {
   restoreHistoryEntry,
 } from "../core/history.js";
 import { getStoreEntryPath, getStoreHistoryPath } from "../utils/paths.js";
+import { publishTempDir } from "../core/store.js";
 import { exists } from "../utils/fs.js";
 
 let home: string;
@@ -107,6 +108,19 @@ describe("captureHistory", () => {
       "bbbb0002",
       "0000aaa1",
     ]);
+  });
+
+  it("ignores a capture directory left behind by an interrupted publish", async () => {
+    await captureBuild({ buildId: "abcd0001", publishedAt: "2026-09-01T00:00:00.000Z", content: "kept" });
+    const leftover = publishTempDir(join(getStoreHistoryPath("lib", "1.0.0"), "abcd0002"), "tmp");
+    await writeEntryDir(leftover, {
+      buildId: "abcd0002",
+      publishedAt: "2026-09-02T00:00:00.000Z",
+      content: "interrupted",
+    });
+
+    expect((await listHistory("lib", "1.0.0")).map((e) => e.buildId)).toEqual(["abcd0001"]);
+    expect(await getHistoryEntry("lib", "1.0.0", "abcd0002")).toBeNull();
   });
 
   it("prunes history beyond the limit, keeping the newest builds", async () => {

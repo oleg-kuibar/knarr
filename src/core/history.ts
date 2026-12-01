@@ -5,7 +5,8 @@ import { getStoreHistoryPath, getHistoryEntryPath, getStoreEntryPath } from "../
 import { verbose } from "../utils/logger.js";
 import type { KnarrMeta, HistoryEntry } from "../types.js";
 import { parseJson } from "../utils/json.js";
-import { isKnarrMeta } from "../utils/validators.js";
+import { isBuildId, isKnarrMeta } from "../utils/validators.js";
+import { publishTempDir } from "./store.js";
 
 /** Read and validate a .knarr-meta.json file. Throws when it is missing or malformed. */
 async function readMetaFile(metaPath: string): Promise<KnarrMeta> {
@@ -59,7 +60,7 @@ export async function captureHistory(
 
   // Move the old entry into history/<buildId>/
   // We move the entire old entry dir contents (package/ + .knarr-meta.json)
-  const tmpHistoryEntry = entryDir + `.tmp-${process.pid}`;
+  const tmpHistoryEntry = publishTempDir(entryDir, "tmp");
   try {
     await ensureDir(tmpHistoryEntry);
 
@@ -104,6 +105,7 @@ export async function listHistory(
 
   const result: HistoryEntry[] = [];
   for (const buildId of entries) {
+    if (!isBuildId(buildId)) continue;
     const entryDir = join(historyDir, buildId);
     const metaPath = join(entryDir, ".knarr-meta.json");
     try {

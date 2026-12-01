@@ -34,7 +34,7 @@ Before calling work done: `pnpm lint && pnpm build && pnpm test`. Run `pnpm comp
 ## Key concepts
 
 - **Store** `~/.knarr/store/<name>@<version>/`: mutable package cache. `KNARR_HOME` overrides the root (tests always set it).
-- **Publish**: resolve files like `npm pack` (`files`, `.npmignore`/`.gitignore`), hash, and atomically swap into the store. Old builds go to `history/` (default limit 3).
+- **Publish**: resolve files with npm's own `npm-packlist`, so the list equals `npm pack`'s, hash, and atomically swap into the store. Old builds go to `history/` (default limit 3).
 - **Inject**: incremental copy (size check, then byte comparison; CoW where available) from store into the consumer's real package dir.
 - **Push**: publish, then inject into every registered consumer. `--all` runs in workspace topological order.
 - **Tracker**: per-consumer `.knarr/state.json`, global `~/.knarr/consumers.json`. Change consumer state only through `updateConsumerState()` (lock, corrupt-file refusal, create-if-missing).
@@ -109,6 +109,7 @@ When a rule here is broken twice, move it up this table: architecture, then type
 | No `any`, floating promises, `!`, `eval`, `Math.random()` | lint: typescript and eslint rules in `.oxlintrc.json` |
 | Unchecked indexing handled | type: `noUncheckedIndexedAccess` |
 | Names and versions validated before building paths | runtime check: `validatePackageIdentity()`; tests |
+| Published file list equals `npm pack`'s | architecture: npm's own `npm-packlist` resolves it in `resolvePackFiles()`; check: the differential cases in `src/utils/__tests__/pack-list.test.ts` run `npm pack --dry-run --json` on fixtures and compare |
 | Vite config rewriter ignores strings and comments | test: fast-check properties in `src/utils/__tests__/vite-config.test.ts` |
 | `--json` stdout only through `output()` | lint: `no-console` and `knarr/no-stdout-write` (allowlisted files only) |
 | Suppressions say why | lint: `knarr/require-suppression-reason` |

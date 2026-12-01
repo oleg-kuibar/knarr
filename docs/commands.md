@@ -90,11 +90,13 @@ Flags:
 | `-r, --recursive` | Publish all packages in the workspace |
 | `--no-check` | Skip pre-flight validation checks |
 
-Included files:
+Included files: exactly what `npm pack` would publish, because npm's own `npm-packlist` resolves them.
 
-- Files listed in the `files` field of `package.json`
-- Always: `package.json`, `README`, `LICENSE`/`LICENCE`, `CHANGELOG`
-- `.npmignore` exclusions apply
+- Files matching the `files` field of `package.json`, including its negated entries such as `"!dist/*.map"`
+- Always: `package.json`, the root `readme`, `license`, `licence` and `copying` variants, and the `main`, `browser` and `bin` targets
+- Never: `.npmrc` at any depth, `node_modules` and lockfiles at the root, `.npmignore` itself, `.git`, `npm-debug.log`, `*.orig`, `.DS_Store` and the rest of npm's exclusions
+- `.npmignore` exclusions apply, with `.gitignore` as the fallback when there is no `.npmignore`, at every depth and inside a directory named by `files`
+- Symlinks and Windows junctions are not followed, so nothing outside the package directory is published
 - Resolvable `workspace:*` and `catalog:` protocol versions get rewritten to real versions in the store copy (source is untouched)
 - When `publishConfig.directory` is set, files are read from that subdirectory
 
@@ -341,13 +343,13 @@ Flags:
 | `--store` | List all packages in `~/.knarr/store/` instead of project links |
 | `--history` | Show build history for linked packages |
 
-Project mode shows name, version, and source path. Store mode adds publish time. History mode shows available rollback targets.
+Project mode shows name, version, and source path. Store mode adds publish time. History mode shows available rollback targets, newest first, each with when it was replaced.
 
 JSON output:
 
 - `knarr list`: `{ packages: [{ name, version, buildId, stale, sourcePath }] }`
 - `knarr list --store`: `{ entries: [{ name, version, buildId, publishedAt, sourcePath, consumers, size }], totalSize }`
-- `knarr list --history`: `{ history: { "<package>": [{ buildId, publishedAt, contentHash }] } }`, with `history: {}` when nothing is linked
+- `knarr list --history`: `{ history: { "<package>": [{ buildId, publishedAt, replacedAt, contentHash }] } }`, with `history: {}` when nothing is linked. `replacedAt` is when the build stopped being the live one, and entries are ordered by it, newest first
 
 ---
 
@@ -419,7 +421,7 @@ Performs three cleanup passes:
 
 1. **Stale consumers** — removes entries in `~/.knarr/consumers.json` that point to directories that no longer exist on disk.
 2. **Unreferenced store entries** — removes packages from `~/.knarr/store/` that are not linked by any active consumer.
-3. **Orphaned temp directories** — removes the `<entry>.tmp-<pid>-<ms>` and `<entry>.old-<ms>` directories an interrupted publish leaves in `~/.knarr/store/`. The age comes from the timestamp in the name, and directories younger than 5 minutes are kept because their publish may still be running.
+3. **Orphaned temp directories** — removes the `<entry>.tmp-<pid>-<ms>` and `<entry>.old-<ms>` directories an interrupted publish leaves in `~/.knarr/store/`, and the `<build-id>.tmp-<pid>-<ms>` directories it leaves in an entry's `history/`. The age comes from the timestamp in the name, and directories younger than 5 minutes are kept because their publish may still be running.
 
 Safe to run at any time. Does not affect packages that are actively linked. Reports reclaimed disk space after cleanup. If `~/.knarr/consumers.json` is corrupt, `clean` exits with an error and deletes nothing.
 

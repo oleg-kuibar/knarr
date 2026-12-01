@@ -81,6 +81,22 @@ describe("clean", () => {
     expect(await exists(swapped)).toBe(true);
   });
 
+  it("removes a history capture directory left behind by an interrupted publish", async () => {
+    const cleanCommand = await import("../commands/clean.js");
+    await writeEntry("foo@1.0.0", new Date());
+    const historyDir = join(storeDir, "foo@1.0.0", "history");
+    const stale = join(historyDir, `aaaa0001.tmp-1-${Date.now() - 10 * 60_000}`);
+    const running = join(historyDir, `aaaa0002.tmp-1-${Date.now()}`);
+    const build = join(historyDir, "aaaa0003");
+    for (const dir of [stale, running, build]) await mkdir(dir, { recursive: true });
+
+    await cleanCommand.default.run?.({ args: { yes: true } } as any);
+
+    expect(await exists(stale)).toBe(false);
+    expect(await exists(running)).toBe(true);
+    expect(await exists(build)).toBe(true);
+  });
+
   it("leaves directories that only contain the temp markers to the entry pass", async () => {
     const cleanCommand = await import("../commands/clean.js");
     const lookalike = join(storeDir, "foo.tmp-bar@1.0.0");

@@ -1,6 +1,7 @@
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import {
+  isBuildId,
   validatePackageIdentity,
   validatePackageName,
 } from "./validators.js";
@@ -86,7 +87,7 @@ export function getHistoryEntryPath(
   version: string,
   buildId: string
 ): string {
-  if (!/^[a-f0-9]{8,64}$/i.test(buildId)) {
+  if (!isBuildId(buildId)) {
     throw new Error(`Invalid build id "${buildId}"`);
   }
   return join(getStoreHistoryPath(name, version), buildId);
