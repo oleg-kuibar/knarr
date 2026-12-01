@@ -15,11 +15,14 @@ const originalIsTTY = stdin.isTTY;
 
 async function runCli(argv: string[], beforeImport?: (modules: { consola: typeof import("../utils/console.js").consola }) => void) {
   process.argv = ["node", "knarr", ...argv];
+  process.exitCode = undefined;
   vi.resetModules();
   const { consola } = await import("../utils/console.js");
   beforeImport?.({ consola });
   await import("../cli.js");
-  return { stdout: stdout.join("\n"), stderr: stderr.join("\n"), exitCodes };
+  const exitCode = process.exitCode;
+  process.exitCode = undefined;
+  return { stdout: stdout.join("\n"), stderr: stderr.join("\n"), exitCodes, exitCode };
 }
 
 beforeEach(async () => {
@@ -195,7 +198,7 @@ describe("knarr CLI entry", () => {
     expect(await exists(join(dir, ".knarr", "state.json"))).toBe(false);
   });
 
-  it("drops an invalid link name from state.json instead of crashing", async () => {
+  it("stops on an invalid link name in state.json instead of listing the rest as the whole truth", async () => {
     await mkdir(join(dir, ".knarr"), { recursive: true });
     const entry = {
       version: "1.0.0",
@@ -211,13 +214,10 @@ describe("knarr CLI entry", () => {
     );
 
     const result = await runCli(["list", "--json"]);
-    expect(JSON.parse(result.stdout)).toEqual({
-      packages: [
-        { name: "good-lib", version: "1.0.0", buildId: null, stale: false, sourcePath: entry.sourcePath },
-      ],
-    });
+    expect(JSON.parse(result.stdout)).toEqual({ packages: [] });
     expect(result.stderr).toContain("__proto__");
-    expect(result.exitCodes).toEqual([]);
+    expect(result.stderr).toContain("holds entries Knarr cannot use");
+    expect(result.exitCode).toBe(1);
   });
 
   it("reports an invalid package name argument as an error, not a dumped exception", async () => {

@@ -6,6 +6,14 @@ Every command prints exactly one JSON document on stdout under `--json`, includi
 
 Usage errors are the second case. With `--json`, an unknown flag, an invalid flag value, an unknown command and a missing command all print nothing on stdout and report on stderr, so the banner and the usage text never land in a pipe. `--version --json` prints `{ version }` and `--help --json` prints `{ usage }`, each the one document for that run.
 
+## When `.knarr/state.json` cannot be read
+
+`.knarr/state.json` is the only record of which packages a project has linked. When Knarr cannot read every link in it, `status`, `list`, `list --history`, `update`, `restore`, `remove` and `remove --all` print no results, report the reason on stderr with the step that fixes it, and exit 1. They do not report zero linked packages, which a script could not tell from a project that has none. `--force` does not change this, because a removal that cannot see a link cannot restore its backup either.
+
+A file is unreadable in four ways: it is not valid JSON or not a valid state file, its `version` is not `"1"` and so a newer Knarr wrote it, it holds entries whose package name and version Knarr cannot resolve, or reading it failed outright, for example on permissions. The error names which one, and Knarr never rewrites such a file, so `add`, `use`, `push` and `reset` stop as well rather than erase links they cannot see.
+
+Under `--json` these commands still print their one document on stdout, with every count at `0` and every list empty, and the exit code is what says the run failed. `doctor` and `explain` are the exceptions: they are the diagnostic commands, so they keep running and report the state of the file itself. `clean` keeps the store entries of every project whose state it cannot read.
+
 ## `knarr init`
 
 Set up Knarr in the current project. Interactive — detects your package manager and bundler, and auto-configures where possible. Idempotent, safe to run repeatedly.
@@ -311,7 +319,7 @@ Consumer-config entries go back only when `knarr add` wrote them: the package's 
 
 If your package manager reinstalled the package after you linked it, such as through `npm install my-lib@1.2.3`, the `.knarr-injected` marker is gone with the directory Knarr wrote, so that install is newer than the backup. `remove` then leaves the installed copy alone and deletes the stale backup instead of restoring it. A link made by an earlier 1.0.0 canary has no marker to go by, so `remove` restores its backup as those versions did.
 
-JSON output: `{ removed, failed, elapsed }`. `removed` and `failed` are arrays of package names, the same for one package, `--all`, nothing to remove, and a declined confirmation. A removal that fails reports the package in `failed` and exits 1, with or without `--all`.
+JSON output: `{ removed, failed, elapsed }`. `removed` and `failed` are arrays of package names, the same for one package, `--all`, nothing to remove, and a declined confirmation. A removal that fails reports the package in `failed` and exits 1, with or without `--all`. An unreadable `.knarr/state.json` makes it exit 1 without results, as described under [When `.knarr/state.json` cannot be read](#when-knarrstatejson-cannot-be-read).
 
 ---
 
@@ -332,7 +340,7 @@ Flags:
 
 Reads `.knarr/state.json` and re-copies each linked package from the store. Missing store entries get a warning but don't stop the rest.
 
-JSON output: `{ restored, failed, failedPackages, elapsed }`. `restored` and `failed` are counts; `failedPackages` lists the names that failed. Any failed package makes the command exit 1. The postinstall hook still lets the install succeed and prints a warning that the links were not restored.
+JSON output: `{ restored, failed, failedPackages, elapsed }`. `restored` and `failed` are counts; `failedPackages` lists the names that failed. Any failed package makes the command exit 1. An unreadable `.knarr/state.json` makes it exit 1 without results, as described under [When `.knarr/state.json` cannot be read](#when-knarrstatejson-cannot-be-read). The postinstall hook still lets the install succeed and prints a warning that the links were not restored.
 
 ---
 
@@ -361,6 +369,8 @@ JSON output:
 - `knarr list --store`: `{ entries: [{ name, version, buildId, publishedAt, sourcePath, consumers, size }], totalSize }`
 - `knarr list --history`: `{ history: { "<package>": [{ buildId, publishedAt, replacedAt, contentHash }] } }`, with `history: {}` when nothing is linked. `replacedAt` is when the build stopped being the live one, and entries are ordered by it, newest first
 
+Project mode and history mode exit 1 without results when `.knarr/state.json` cannot be read, as described under [When `.knarr/state.json` cannot be read](#when-knarrstatejson-cannot-be-read). Store mode does not read it.
+
 ---
 
 ## `knarr status`
@@ -373,7 +383,7 @@ knarr status
 
 For each linked package, checks that the store entry exists, the content hash still matches, and the files are present in `node_modules/`. Use this when you want a fast health check.
 
-JSON output: `{ packages: [{ name, version, buildId, healthy, issues }] }`.
+JSON output: `{ packages: [{ name, version, buildId, healthy, issues }] }`. An unreadable `.knarr/state.json` makes it exit 1 without results, as described under [When `.knarr/state.json` cannot be read](#when-knarrstatejson-cannot-be-read).
 
 ---
 
@@ -408,7 +418,7 @@ For each linked package, checks if the store has a newer content hash. If so, re
 
 Useful when another tool or teammate has published to the store, and you want to pull the changes without re-running `knarr add`.
 
-JSON output: `{ updated, skipped, missing, failed, elapsed }`, all counts. Naming a package that is not linked prints every count as 0 and exits 1, whether or not other packages are linked. A package missing from the store or failing to update also makes the command exit 1.
+JSON output: `{ updated, skipped, missing, failed, elapsed }`, all counts. Naming a package that is not linked prints every count as 0 and exits 1, whether or not other packages are linked. A package missing from the store or failing to update also makes the command exit 1. An unreadable `.knarr/state.json` makes it exit 1 without results, as described under [When `.knarr/state.json` cannot be read](#when-knarrstatejson-cannot-be-read).
 
 With `--dry-run`, nothing is written: each package it would pull is reported as `[dry-run] Would update ...`, `updated` counts the packages that would change, and the mutation report follows.
 

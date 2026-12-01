@@ -154,7 +154,9 @@ describe("state holding a link Knarr cannot resolve", () => {
     });
     await writeFile(statePath, original);
 
-    await expect(addLink(consumer, "third-lib", validEntry)).rejects.toThrow(/corrupt/);
+    await expect(addLink(consumer, "third-lib", validEntry)).rejects.toThrow(
+      /holds entries Knarr cannot use/
+    );
     expect(await readFile(statePath, "utf-8")).toBe(original);
   });
 
