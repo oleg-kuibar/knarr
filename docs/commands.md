@@ -195,7 +195,7 @@ With `--all`, `--json` prints one aggregate document instead of a summary per pa
 
 `{ packageCount, pushed, failedPackages, skippedPackages, elapsed, summaries }`
 
-`packageCount` is how many publishable workspace packages were ordered, and `pushed` how many of them succeeded. `failedPackages` and `skippedPackages` are arrays of package names, the skipped ones being those whose dependency failed first or, in watch mode, whose initial build failed. `summaries` holds the push summary of each package that ran, in dependency order. Without `--watch`, a failed package makes the command exit 1 after printing the document.
+`packageCount` is how many publishable workspace packages were ordered, and `pushed` how many of them succeeded. `failedPackages` and `skippedPackages` are arrays of package names, the skipped ones being those whose dependency failed first. `summaries` holds the push summary of each package that ran, in dependency order. Without `--watch`, a failed package makes the command exit 1 after printing the document.
 
 With `--watch`, each push prints its summary as one compact line, so stdout is NDJSON for as long as the watcher runs. `--all --watch` prints no aggregate document. Each package's push is its own line, so every line is a push summary with `event: "push"`.
 
