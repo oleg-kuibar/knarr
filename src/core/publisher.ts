@@ -430,13 +430,17 @@ async function runLifecycleHook(
       stdio: "inherit",
     });
 
+    let timedOut = false;
     const timer = setTimeout(() => {
-      killProcessTree(child);
-      reject(new Error(`${hookName} script timed out after ${timeoutMs / 1000}s. Increase KNARR_HOOK_TIMEOUT env var if the script needs more time.`));
+      timedOut = true;
+      void killProcessTree(child).then(() => {
+        reject(new Error(`${hookName} script timed out after ${timeoutMs / 1000}s. Increase KNARR_HOOK_TIMEOUT env var if the script needs more time.`));
+      });
     }, timeoutMs);
 
     child.on("close", (code) => {
       clearTimeout(timer);
+      if (timedOut) return;
       if (code === 0) {
         resolve();
       } else {

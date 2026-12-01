@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { platform, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { runBuildCommand, startWatcher } from "../core/watcher.js";
 import { consola } from "../utils/console.js";
 
@@ -262,7 +262,7 @@ describe("startWatcher (real filesystem)", () => {
     );
   });
 
-  it.skipIf(platform() !== "win32")("leaves no build process running after close()", async () => {
+  it("leaves no build process running after close()", async () => {
     await writeFile(
       join(dir, "build.cjs"),
       [

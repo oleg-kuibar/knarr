@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { jsonSafeStdio, quoteWindowsArg, spawnCommand, spawnShell } from "../shell.js";
+import { descendantPids, jsonSafeStdio, quoteWindowsArg, spawnCommand, spawnShell } from "../shell.js";
 import { initFlags } from "../logger.js";
 
 function run(command: string, cwd: string): Promise<number | null> {
@@ -108,5 +108,17 @@ describe("spawnCommand", () => {
       process.off("warning", onWarning);
       await rm(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("descendantPids", () => {
+  it("finds every process below the root in a ps listing, and nothing else", () => {
+    const listing = ["    1     0", "  100     1", "  101   100", "  102   101", "  103   100", "  200     1", ""].join("\n");
+    expect(descendantPids(100, listing).sort((a, b) => a - b)).toEqual([101, 102, 103]);
+    expect(descendantPids(102, listing)).toEqual([]);
+  });
+
+  it("ignores lines that are not two process ids", () => {
+    expect(descendantPids(100, ["PID PPID", "101 100", "garbage", ""].join("\n"))).toEqual([101]);
   });
 });
