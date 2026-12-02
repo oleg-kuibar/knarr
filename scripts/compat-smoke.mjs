@@ -499,6 +499,40 @@ await test("rspack watch with the plugin picks up a push", async () => {
   );
 });
 
+await test("rspack watch on a pnpm virtual store picks up a push", async () => {
+  const app = join(tempRoot, "pnpm-rspack-app");
+  mkdirSync(join(app, "src"), { recursive: true });
+  makeConsumer(app, {
+    name: "pnpm-rspack-app",
+    version: "1.0.0",
+    type: "module",
+    packageManager: packageManagerSpec("pnpm"),
+  });
+  writeText(
+    join(app, "src", "index.js"),
+    "import { marker } from 'knarr-compat-lib';\nconsole.log(marker);\n"
+  );
+  writeText(
+    join(app, "rspack.config.cjs"),
+    "const path = require('node:path');\n" +
+      "const { KnarrWebpackPlugin } = require('knarr/webpack');\n" +
+      "module.exports = { mode: 'development', devtool: false, target: 'node', entry: './src/index.js', " +
+      "output: { path: path.resolve(__dirname, 'dist'), filename: 'bundle.cjs' }, " +
+      "plugins: [new KnarrWebpackPlugin()] };\n"
+  );
+  run(app, "pnpm", ["add", fileSpec(app, oldLib)]);
+  run(app, "pnpm", ["add", "-D", fileSpec(app, tarball), "@rspack/core@latest", "@rspack/cli@latest"]);
+  run(app, binPath(app, "knarr"), ["use", newLib, "--yes"]);
+  expectMarker(app, "new-marker", "pnpm rspack");
+  await expectWatchPicksUpPush(
+    app,
+    binPath(app, "rspack"),
+    ["build", "--watch", "--config", "rspack.config.cjs"],
+    join(app, "dist", "bundle.cjs"),
+    "rspack on pnpm"
+  );
+});
+
 log("\n== Compatibility Summary ==");
 for (const result of results) log(result);
 for (const failure of failures) log(failure);
