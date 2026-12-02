@@ -14,7 +14,7 @@ import { inspectProjectPackageManager } from "../utils/package-manager.js";
 import { denoIgnoresNodeModules } from "../utils/pm-detect.js";
 import type { ProjectPackageManager, ResolvedPackageManager } from "../utils/package-manager.js";
 import { detectBuildCommand } from "../utils/build-detect.js";
-import { detectBundler, viteFrameworkInstructions } from "../utils/bundler-detect.js";
+import { detectBundler, manualPluginSetup } from "../utils/bundler-detect.js";
 import { ensureConsumerInit, ensureRestoreHook } from "../utils/init-helpers.js";
 import { addToTranspilePackages } from "../utils/nextjs-config.js";
 import { getConsumerStatePath } from "../utils/paths.js";
@@ -517,8 +517,11 @@ async function configureBundler(
     }
   } else {
     const installCmd = packageManager.installCommand(["knarr"], { dev: true });
-    const instructions = viteFrameworkInstructions(bundler, packageManager.formatCommand(installCmd));
-    if (instructions) consola.info(instructions);
+    const setup = await manualPluginSetup(bundler, packageManager.formatCommand(installCmd));
+    if (setup && !setup.configured) {
+      manualSteps.push(setup.instructions);
+      consola.info(setup.instructions);
+    }
   }
 
   const { findTailwindCss, addTailwindSource } = await import("../utils/tailwind-source.js");

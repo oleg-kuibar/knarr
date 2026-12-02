@@ -78,6 +78,18 @@ describe("invalidateBundlerCache", () => {
     expect(existsSync(join(dir, ".next/dev/cache/turbopack"))).toBe(true);
   });
 
+  it("clears only rspack's cache in an rspack project", async () => {
+    await project(["rspack.config.ts"], ["node_modules/.cache/rspack", "node_modules/.cache/babel-loader"]);
+    expect(await invalidateBundlerCache(dir, "my-lib")).toBe(1);
+    expect(existsSync(join(dir, "node_modules/.cache/rspack"))).toBe(false);
+    expect(existsSync(join(dir, "node_modules/.cache/babel-loader"))).toBe(true);
+  });
+
+  it("recognises a webpack config in any module format", async () => {
+    await project(["webpack.config.mjs"], ["node_modules/.cache"]);
+    expect(await invalidateBundlerCache(dir, "my-lib")).toBe(1);
+  });
+
   it("counts nothing when the bundler has no cache on disk or none is detected", async () => {
     expect(await invalidateBundlerCache(dir, "my-lib")).toBe(0);
     resetBundlerDetectionCache();

@@ -181,6 +181,8 @@ new KnarrWebpackPlugin({ root: __dirname })
 The plugin:
 
 - Excludes linked package paths from webpack's `snapshot.managedPaths` so webpack doesn't cache them as "immutable node_modules", including packages you link after the dev server starts
+- Makes webpack resolve linked packages again on every rebuild, so a push that changes a package's entry file is picked up (`module.unsafeCache` skips that for `node_modules`)
+- With rspack's persistent cache, adds the linked packages to `cache.version`, so a cache written before the link is not reused
 - Rebuilds the files webpack had already cached under a package you link while the dev server runs, which webpack keyed by that package's version and would otherwise serve unchanged
 - Watches `.knarr/state.json` and linked package directories for changes, including the `.knarr/state.json` that the first `knarr add` creates
 - Calls `compiler.watching.invalidate()` on change (200ms debounce)
@@ -194,7 +196,9 @@ With rspack, the exclusion covers the packages linked when the compiler starts, 
 
 ### Without the plugin
 
-Without the plugin, `webpack --watch` and the dev server keep serving the old code after a push, until you bump the package version or restart. rspack's watcher doesn't see the push at all. `knarr push` clears webpack's persistent cache (`node_modules/.cache`, and Next's `.next/cache` and `.next/dev/cache/webpack`), so a restarted webpack picks up the new code.
+Without the plugin, `webpack --watch` and the dev server keep serving the old code after a push, until you bump the package version or restart. rspack's watcher doesn't see the push at all. `knarr push` clears the persistent caches of webpack (`node_modules/.cache`, and Next's `.next/cache` and `.next/dev/cache/webpack`) and rspack (`node_modules/.cache/rspack`), so a restart picks up the new code.
+
+`knarr add`, `knarr use` and `knarr init` print the plugin lines when the webpack or rspack config does not have them, and `knarr doctor` warns. They do not edit the config.
 
 ## Next.js
 

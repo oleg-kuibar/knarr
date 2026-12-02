@@ -740,6 +740,26 @@ describe("add: bundler and Tailwind config", () => {
     expect(await readFile(config, "utf-8")).toBe(content);
   });
 
+  it.each([
+    ["webpack.config.js", "module.exports = {};\n", 'const { KnarrWebpackPlugin } = require("knarr/webpack")'],
+    ["webpack.config.mjs", "export default {};\n", 'import { KnarrWebpackPlugin } from "knarr/webpack"'],
+    ["rspack.config.ts", "export default {};\n", 'import { KnarrWebpackPlugin } from "knarr/webpack"'],
+  ])("prints the webpack plugin edit for %s without rewriting it, until it is there", async (file, content, importLine) => {
+    const config = join(consumer, file);
+    await writeFile(config, content);
+
+    const run = await add([], { packageArg: "test-lib" });
+
+    expect(run.stdout).toContain(`Add the Knarr plugin to ${file} by hand`);
+    expect(run.stdout).toContain(importLine);
+    expect(run.stdout).toContain("plugins: [new KnarrWebpackPlugin()]");
+    expect(run.stdout).toContain("npm install -D knarr");
+    expect(await readFile(config, "utf-8")).toBe(content);
+
+    await writeFile(config, `${importLine};\n${content}`);
+    expect((await add([], { packageArg: "test-lib" })).stdout).not.toContain("by hand");
+  });
+
   it("adds an @source line to the Tailwind entry CSS", async () => {
     await mkdir(join(consumer, "src"), { recursive: true });
     const css = join(consumer, "src", "app.css");
@@ -872,7 +892,9 @@ describe("init", () => {
     ["astro.config.mjs", "export default {};\n", "vite: { plugins: [knarr()] }"],
     ["nuxt.config.ts", "export default {};\n", "Nuxt runs on Vite. Add the Knarr plugin to nuxt.config.ts by hand"],
     ["next.config.js", "module.exports = {};\n", "Next.js transpilePackages will be auto-configured"],
-    ["webpack.config.js", "module.exports = {};\n", "Detected bundler: Webpack - no config needed"],
+    ["webpack.config.js", "module.exports = {};\n", "Add the Knarr plugin to webpack.config.js by hand"],
+    ["webpack.config.js", 'require("knarr/webpack");\n', "The Knarr plugin is already in webpack.config.js"],
+    ["rspack.config.js", "module.exports = {};\n", "rspack does not watch node_modules"],
     ["turbo.json", "{}", "Detected bundler: Turbopack"],
   ])("explains what to do for %s", async (file, content, message) => {
     await writeFile(join(consumer, file), content);
