@@ -68,7 +68,7 @@ If pnpm workspaces, `file:`, or pnpm's `injected` dependencies already fit your 
 | | |
 | --- | --- |
 | Package managers | npm, pnpm (including its virtual store), Yarn 4 with `node-modules` or `pnpm` linker, Bun. Yarn PnP isn't supported because it has no `node_modules`. |
-| Bundlers | Vite, Webpack, rspack, Next.js. Others pick up the changed files in `node_modules` on their own. |
+| Bundlers | Vite, Webpack, rspack, Next.js. Others, including Metro (React Native, Expo), Parcel, esbuild, and Jest, pick up the changed files in `node_modules` on their own. |
 | Platforms | macOS, Linux, Windows. |
 | Node.js | 22.22 or newer. |
 

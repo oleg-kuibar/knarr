@@ -10,6 +10,7 @@ import {
   realpath,
   rename,
   rm,
+  rmdir,
   stat,
   symlink,
   writeFile,
@@ -405,6 +406,7 @@ export async function incrementalCopy(
       })
     )
   );
+  if (!isDryRun()) await removeEmptiedDirs(destDir, found.extra.map((rel) => join(destDir, rel)));
 
   const diff =
     found.extra.length > 0 && !isDryRun()
@@ -425,6 +427,27 @@ export async function incrementalCopy(
     removed: diff.extra.length,
     skipped: diff.unchanged,
   };
+}
+
+async function removeEmptiedDirs(root: string, removedFiles: string[]): Promise<void> {
+  const dirs = new Set<string>();
+  for (const file of removedFiles) {
+    for (let dir = dirname(file); relative(root, dir) !== "" && isPathInside(root, dir); dir = dirname(dir)) {
+      dirs.add(dir);
+    }
+  }
+  const deepestFirst = [...dirs].sort((a, b) => b.length - a.length);
+  for (const dir of deepestFirst) {
+    try {
+      await rmdir(dir);
+      verbose(`[remove] ${relative(root, dir)}/ (empty)`);
+    } catch (err) {
+      if (isNodeError(err) && ["ENOTEMPTY", "EEXIST", "ENOENT", "ENOTDIR", "EPERM", "EBUSY"].includes(err.code ?? "")) {
+        continue;
+      }
+      throw err;
+    }
+  }
 }
 
 /**

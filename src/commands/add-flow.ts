@@ -220,8 +220,7 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
   if (installRan && !isDryRun()) {
     await relinkAfterInstall(consumerPath, projectPackageManager, packageName);
   }
-  // Keep installs from silently dropping the link (refreshes the recorded CLI path).
-  await ensureRestoreHook(consumerPath);
+  if (!needsInit) await ensureRestoreHook(consumerPath);
   await warnIfUndeclared(consumerPath, packageName);
 
   const nextSteps = sourcePath ? [...manualSteps, `cd ${sourcePath} && knarr dev`] : manualSteps;

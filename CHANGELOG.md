@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Fixed
+
+- Linking over an installed package removes the directories its stale files leave empty. Linking a library over a registry copy of `expo-status-bar` left empty `android/`, `ios/` and `plugin/build/` folders behind.
+- The first `knarr add` or `knarr use` in a project whose `package.json` already has a `postinstall` script prints the "Existing postinstall script found" warning once instead of twice.
+
+### Docs
+
+- `docs/bundlers.md` covers Metro (React Native and Expo), Parcel, test runners and TypeScript build mode. Metro, Parcel and Jest need no config. Vitest needs the Knarr Vite plugin, and `tsc -b` does not see type changes in `node_modules`.
 ### Fixes
 
 - `--debounce` and `--cooldown` now exit 1 with a message that names the flag when the value is not a whole number of milliseconds, 0 or more. `abc`, `-5` and `1.5` were accepted before, and `push` and `dev` ran with the defaults or a negative delay.

@@ -512,3 +512,18 @@ describe("dev", () => {
     expect(await linkedContent()).toContain("two");
   });
 });
+
+describe("first add", () => {
+  it("warns once about a postinstall script it leaves alone", async () => {
+    await writeConsumer(consumer, { scripts: { postinstall: "nuxt prepare" } });
+    await publish(lib);
+
+    const run = await runIn(consumer, [], () =>
+      addPackageToConsumer({ packageArg: "test-lib", emitOutput: false })
+    );
+
+    expect(run.exitCode).toBeUndefined();
+    const output = `${run.stdout}\n${run.stderr}`;
+    expect(output.match(/Existing postinstall script found/g)).toHaveLength(1);
+  });
+});
