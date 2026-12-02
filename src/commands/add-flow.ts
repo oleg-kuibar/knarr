@@ -144,6 +144,8 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
   }
   consola.info(`Detected package manager: ${pm}`);
 
+  await handleMissingDeps(entry, consumerPath, resolvedPackageManager, options.yes ?? false);
+
   const result = await withLinkLock(consumerPath, packageName, async (locked) => {
     if (!locked.reliable) throw refuseUnreliableState(consumerPath, locked.reason);
     const existingLink = locked.state.links[packageName] ?? null;
@@ -170,12 +172,6 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
       predatesConfigEdits && madeEdits.length === 0
         ? undefined
         : [...new Set([...(existingLink?.configEdits ?? []), ...madeEdits])];
-    await handleMissingDeps(
-      entry,
-      consumerPath,
-      resolvedPackageManager,
-      options.yes ?? false
-    );
 
     const result = await inject(entry, consumerPath, pm);
     consola.success(

@@ -393,6 +393,26 @@ describe("add: missing transitive dependencies", () => {
     expect(run.stderr).toContain("Install failed. Run manually: npm install left-pad");
   });
 
+  it("installs without holding the link lock, so the restore hook the install runs can take it", async () => {
+    await publish(lib);
+    expect((await add([], { packageArg: "test-lib" })).exitCode).toBeUndefined();
+    await libWithDependency();
+    const bin = await tempDir("fake-npm");
+    const lockDir = join(".knarr", "test-lib.link.lk");
+    if (platform() === "win32") {
+      await writeFile(join(bin, "npm.cmd"), `@if exist "${lockDir}" exit /b 1\r\n@exit /b 0\r\n`);
+    } else {
+      await writeFile(join(bin, "npm"), `#!/bin/sh\n[ -e "${lockDir}" ] && exit 1\nexit 0\n`);
+      await chmod(join(bin, "npm"), 0o755);
+    }
+    process.env.PATH = `${bin}${delimiter}${originalPath ?? ""}`;
+
+    const run = await add([], { packageArg: "test-lib", yes: true });
+
+    expect(run.stdout).toContain("Installed missing dependencies");
+    expect(run.stderr).not.toContain("Install failed");
+  });
+
   it("only records the install under --dry-run", async () => {
     await libWithDependency();
 
