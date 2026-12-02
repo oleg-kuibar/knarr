@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.0.0-canary.9
+
+Tenth 1.0 release candidate, published under the `canary` dist-tag. It fixes what a six-hour bug hunt found in canary.8. Killed and concurrent commands no longer lose a build, a backup or a link. Knarr does not write or delete through links that leave the project. `remove` and `reset` touch only packages Knarr linked. Linking works in workspace members that share an installed copy. `pnpm-workspace.yaml` is read as YAML. Running Vite, webpack and rspack processes pick up a push that changes a package's entry file, and linked CommonJS packages work in Vite. A corrupt registry, and arguments a command would ignore, now exit 1.
 
 ### Fixes
 
