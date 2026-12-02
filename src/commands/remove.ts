@@ -1,7 +1,7 @@
 import { defineCommand } from "citty";
 import { resolve, basename } from "node:path";
 import { consola } from "../utils/console.js";
-import { copyBackupIntoPlace, discardBackup, linkedTargetIsKnarrCopy, removeInjected } from "../core/injector.js";
+import { copyBackupIntoPlace, discardBackup, findTargetSharers, linkedTargetIsKnarrCopy, removeInjected } from "../core/injector.js";
 import { removeLink, readConsumerState, unreliableStateMessage, withLinkLock } from "../core/tracker.js";
 import { unregisterConsumer, warnOnRefusedRegistryWrite } from "../core/tracker.js";
 import { detectBundler } from "../utils/bundler-detect.js";
@@ -141,8 +141,15 @@ async function removeLinkedPackage(consumerPath: string, packageName: string, li
 
   const reinstalled = !(await linkedTargetIsKnarrCopy(consumerPath, packageName, link));
 
+  const sharers = reinstalled ? [] : await findTargetSharers(consumerPath, packageName);
+  const keepsShared = sharers.length > 0;
+
   let restored = false;
-  if (reinstalled) {
+  if (keepsShared) {
+    consola.warn(
+      `${packageName} is still linked in ${sharers.map((sharer) => sharer.consumerPath).join(", ")}, which uses the same installed copy, so Knarr left that copy in place. The original returns when it is removed there too.`
+    );
+  } else if (reinstalled) {
     consola.info(
       `${packageName} was reinstalled since it was linked, so Knarr kept the installed copy and dropped its older backup.`
     );
@@ -166,7 +173,7 @@ async function removeLinkedPackage(consumerPath: string, packageName: string, li
     }
   }
 
-  if (!restored && !reinstalled) {
+  if (!restored && !reinstalled && !keepsShared) {
     await removeInjected(consumerPath, packageName, link.packageManager, link.version);
   }
 
@@ -200,7 +207,7 @@ async function removeLinkedPackage(consumerPath: string, packageName: string, li
   }
 
   await removeLink(consumerPath, packageName);
-  if (restored || reinstalled) await discardBackup(consumerPath, packageName);
+  if (restored || reinstalled || keepsShared) await discardBackup(consumerPath, packageName);
   await unregisterConsumer(packageName, consumerPath).catch(warnOnRefusedRegistryWrite);
 
   if (bundler.type === "vite" && bundler.configFile) {

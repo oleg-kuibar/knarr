@@ -44,6 +44,11 @@ export async function findWorkspaceRoot(startDir: string): Promise<string | null
  * Find a workspace root for package discovery. Prefer pnpm-workspace.yaml, then
  * fall back to npm/Yarn-style package.json#workspaces.
  */
+/** The directory whose install owns the virtual store this project links into: its workspace root, or itself. */
+export async function findInstallRoot(projectDir: string): Promise<string> {
+  return (await findWorkspaceRoot(projectDir)) ?? (await findClaimingWorkspaceRoot(projectDir)) ?? projectDir;
+}
+
 export async function findWorkspacePackageRoot(startDir: string): Promise<string | null> {
   return (await findWorkspaceRoot(startDir)) ?? await findPackageJsonWorkspaceRoot(startDir);
 }

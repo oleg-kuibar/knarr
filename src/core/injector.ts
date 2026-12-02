@@ -2,8 +2,8 @@ import { lstat, readFile, readdir, realpath, rm, symlink } from "node:fs/promise
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { platform } from "node:os";
 import { consola } from "../utils/console.js";
-import type { PackageJson, PackageManager, StoreEntry } from "../types.js";
-import { getNodeModulesPackagePath, getConsumerBackupPath } from "../utils/paths.js";
+import type { ConsumerState, PackageJson, PackageManager, StoreEntry } from "../types.js";
+import { getNodeModulesPackagePath, getConsumerBackupPath, normalizePath, samePath } from "../utils/paths.js";
 import {
   INJECTED_MARKER,
   atomicWriteFile,
@@ -21,11 +21,13 @@ import {
 } from "../utils/fs.js";
 import type { TreeDiff } from "../utils/fs.js";
 import { getStoreEntry } from "./store.js";
+import { getConsumers, readConsumerState, updateConsumerState } from "./tracker.js";
 import { createBinLinks, removeBinLinks } from "../utils/bin-linker.js";
 import { isDryRun, verbose } from "../utils/logger.js";
 import { recordMutation } from "../utils/dry-run.js";
 import { inspectProjectPackageManager } from "../utils/package-manager.js";
 import { pnpmModulesManifestField } from "../utils/pm-detect.js";
+import { findInstallRoot } from "../utils/workspace.js";
 import { invalidateBundlerCache } from "../utils/bundler-cache.js";
 import { asPackageJson, objectField, parseJsonObject } from "../utils/json.js";
 import type { JsonObject } from "../utils/json.js";
@@ -79,8 +81,11 @@ export async function inject(
 
   verbose(`[inject] ${copied} copied, ${removed} removed, ${skipped} skipped`);
 
-  const cacheInvalidationCount =
-    copied > 0 || removed > 0 ? await invalidateBundlerCache(consumerPath, storeEntry.name) : 0;
+  const mayHaveChanged =
+    copied > 0 || removed > 0 || (await findTargetSharers(consumerPath, storeEntry.name)).length > 0;
+  const cacheInvalidationCount = mayHaveChanged
+    ? await invalidateBundlerCache(consumerPath, storeEntry.name)
+    : 0;
 
   // Read the published package.json for bin links
   const pkg = await readPackageJson(storeEntry.packageDir);
@@ -252,9 +257,45 @@ export async function backupExisting(
     await removeDir(backupDir);
     return false;
   }
-  if (await isInjectedCopy(installedDir)) return exists(backupDir);
-  await writeBackup(installedDir, backupDir);
-  return true;
+  if (!(await isInjectedCopy(installedDir))) {
+    await writeBackup(installedDir, backupDir);
+    return true;
+  }
+  for (const sharer of await findTargetSharers(consumerPath, packageName)) {
+    const sharedBackup = await resolveBackupDir(sharer.consumerPath, packageName);
+    if (!(await exists(sharedBackup))) continue;
+    await writeBackup(sharedBackup, backupDir);
+    return true;
+  }
+  return exists(backupDir);
+}
+
+/** A consumer that links the same installed directory. `state` is null when it cannot be read. */
+interface TargetSharer {
+  consumerPath: string;
+  state: ConsumerState | null;
+}
+
+/**
+ * The other registered consumers whose `node_modules/<package>` resolves to this consumer's
+ * target, as members of one workspace do. One whose state cannot be read may still hold the link.
+ */
+export async function findTargetSharers(consumerPath: string, packageName: string): Promise<TargetSharer[]> {
+  const target = await installedRealPath(consumerPath, packageName);
+  if (target === null) return [];
+  const sharers: TargetSharer[] = [];
+  for (const other of await getConsumers(packageName)) {
+    if (samePath(other, normalizePath(consumerPath))) continue;
+    if ((await installedRealPath(other, packageName)) !== target) continue;
+    const { state, reliable } = await readConsumerState(other);
+    if (!reliable) sharers.push({ consumerPath: other, state: null });
+    else if (state.links[packageName]) sharers.push({ consumerPath: other, state });
+  }
+  return sharers;
+}
+
+async function installedRealPath(consumerPath: string, packageName: string): Promise<string | null> {
+  return realpath(getNodeModulesPackagePath(consumerPath, packageName)).catch(() => null);
 }
 
 /**
@@ -277,6 +318,14 @@ export async function refreshBackupFromInstall(
   if (await isInjectedCopy(installedDir)) return false;
   await writeBackup(installedDir, await resolveBackupDir(consumerPath, storeEntry.name));
   verbose(`[restore] Backed up the freshly installed ${storeEntry.name}`);
+  for (const sharer of await findTargetSharers(consumerPath, storeEntry.name)) {
+    if (!sharer.state) continue;
+    await writeBackup(installedDir, await resolveBackupDir(sharer.consumerPath, storeEntry.name));
+    await updateConsumerState(sharer.consumerPath, (state) => {
+      const sharedLink = state.links[storeEntry.name];
+      if (sharedLink) sharedLink.backupExists = true;
+    });
+  }
   return true;
 }
 
@@ -508,20 +557,20 @@ export async function resolveInjectionTarget(
     return directPath;
   }
 
-  const virtualStoreDirs = storeKind === "pnpm"
-    ? await getPnpmVirtualStoreDirs(consumerPath)
-    : await getYarnPnpmStoreDirs(
-      consumerPath,
-      resolvedPackageManager.virtualStoreFolder
-    );
+  const listStoreDirs = (ownerDir: string): Promise<string[]> =>
+    storeKind === "pnpm"
+      ? getPnpmVirtualStoreDirs(ownerDir)
+      : getYarnPnpmStoreDirs(ownerDir, resolvedPackageManager.virtualStoreFolder);
+  const virtualStoreDirs = await listStoreDirs(consumerPath);
 
   // pnpm / Yarn pnpm-linker: follow the package symlink into its virtual store.
   try {
     const realPath = await resolvePackageEntrySymlink(directPath);
     if (realPath) {
+      const linkableStoreDirs = [...virtualStoreDirs, ...(await listStoreDirs(await findInstallRoot(consumerPath)))];
       const valid = storeKind === "pnpm"
-        ? await isPnpmVirtualStorePackageRealPath(virtualStoreDirs, packageName, realPath)
-        : await isYarnPnpmStorePackageRealPath(virtualStoreDirs, realPath);
+        ? await isPnpmVirtualStorePackageRealPath(linkableStoreDirs, packageName, realPath)
+        : await isYarnPnpmStorePackageRealPath(linkableStoreDirs, realPath);
       if (!valid) {
         throw new Error(
           `Refusing to inject ${packageName}: node_modules entry resolves outside a configured ${storeKindLabel(storeKind)} virtual store (${realPath})`
@@ -672,12 +721,10 @@ async function resolveBunTarget(
   }
 
   const realPath = await realpath(directPath);
-  const bunStoreDir = join(consumerPath, "node_modules", ".bun");
-  const bunStoreRoot = await realpath(bunStoreDir).catch((err: unknown) => {
-    if (isNodeError(err) && err.code === "ENOENT") return bunStoreDir;
-    throw err;
-  });
-  if (!isPathInside(bunStoreRoot, realPath)) {
+  if (
+    !(await isInBunStore(consumerPath, realPath)) &&
+    !(await isInBunStore(await findInstallRoot(consumerPath), realPath))
+  ) {
     throw new Error(
       `Refusing to inject ${packageName}: Bun target resolves outside the local node_modules/.bun store (${realPath})`
     );
@@ -687,6 +734,12 @@ async function resolveBunTarget(
   await validateResolvedPackageIdentity(realPath, packageName, undefined, "Bun isolated");
   verbose(`[inject] Bun isolated: resolved symlink → ${realPath}`);
   return realPath;
+}
+
+async function isInBunStore(ownerDir: string, targetPath: string): Promise<boolean> {
+  const storeDir = join(ownerDir, "node_modules", ".bun");
+  if (!(await isLocalVirtualStoreDir(ownerDir, storeDir))) return false;
+  return isPathInside(await realpath(storeDir).catch(() => storeDir), targetPath);
 }
 
 async function resolvePackageEntrySymlink(

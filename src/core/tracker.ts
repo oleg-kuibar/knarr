@@ -1,4 +1,5 @@
-import { readFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { readFile, realpath } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { consola } from "../utils/console.js";
 import type {
@@ -10,15 +11,17 @@ import type {
   UnreliableStateReason,
 } from "../types.js";
 import {
-  encodePackageName,
   getConsumersPath,
   getConsumerStatePath,
   getConsumerKnarrDir,
+  getKnarrHome,
   normalizePath,
   samePath,
 } from "../utils/paths.js";
 import { assertInsideProject, ensureDir, ensurePrivateDir, exists, atomicWriteFile, isNodeError } from "../utils/fs.js";
 import { withFileLock } from "../utils/lockfile.js";
+import { isDryRun } from "../utils/logger.js";
+import { findInstallRoot } from "../utils/workspace.js";
 import {
   CONSUMERS_REGISTRY_VERSION,
   parseConsumerState,
@@ -166,8 +169,9 @@ export async function recordConfigEdit(
 const LINK_LOCK_WAIT_MS = 10 * 60_000;
 
 /**
- * Run `fn` while holding the lock on one package's link in a consumer, passing it
- * the consumer state read under that lock. Every command that writes the link
+ * Run `fn` while holding the lock on one package's links in a project or, because the
+ * members can share the installed copy, in its whole workspace. `fn` gets the consumer
+ * state read under that lock. Every command that writes the link
  * (push, add/use, update, restore, remove) takes it, so they never interleave on
  * the package's target or its state entry, and each acts on the link as it is
  * after the others finished.
@@ -180,27 +184,12 @@ export async function withLinkLock<T>(
   packageName: string,
   fn: (read: ConsumerStateRead) => Promise<T>
 ): Promise<T> {
-  const knarrDir = getConsumerKnarrDir(consumerPath);
-  const lockPath = join(knarrDir, `${encodePackageName(packageName)}.link`);
-  const unlinked = async (): Promise<T> => fn(await readConsumerState(consumerPath));
-  if (!(await exists(knarrDir))) return unlinked();
-  await assertInsideProject(consumerPath, knarrDir);
-  let acquired = false;
-  try {
-    return await withFileLock(
-      lockPath,
-      async () => {
-        acquired = true;
-        return unlinked();
-      },
-      { waitMs: LINK_LOCK_WAIT_MS }
-    );
-  } catch (err) {
-    if (!acquired && isNodeError(err) && err.code === "ENOENT" && !(await exists(knarrDir))) {
-      return unlinked();
-    }
-    throw err;
-  }
+  await assertInsideProject(consumerPath, getConsumerKnarrDir(consumerPath));
+  const installRoot = await realpath(await findInstallRoot(consumerPath));
+  const lockId = createHash("sha256").update(`${installRoot}\0${packageName}`).digest("hex");
+  const lockPath = join(getKnarrHome(), "locks", lockId);
+  if (!isDryRun()) await ensurePrivateDir(dirname(lockPath));
+  return withFileLock(lockPath, async () => fn(await readConsumerState(consumerPath)), { waitMs: LINK_LOCK_WAIT_MS });
 }
 
 /** Remove a link entry from the consumer state */
