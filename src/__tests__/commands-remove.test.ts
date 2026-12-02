@@ -255,7 +255,7 @@ describe("knarr remove", () => {
     await linkLib(sb);
     await linkSecondLib();
     expect(await readFile(config, "utf-8")).toContain("knarr/vite");
-    expect(installs).toContainEqual(expect.arrayContaining(["knarr"]));
+    expect(installs).toContainEqual(expect.arrayContaining(["knarr@0.0.0-dev"]));
 
     await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer });
     expect(await readFile(config, "utf-8")).toContain("knarr/vite");

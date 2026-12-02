@@ -171,5 +171,20 @@ describe("inspectProjectPackageManager", () => {
       resolved.installCommand(["left-pad && rm -rf /"])
     ).toThrow("Invalid package name");
     expect(() => resolved.installCommand([])).toThrow("No dependencies provided");
+    expect(() => resolved.installCommand(["knarr@latest && rm -rf /"])).toThrow(
+      "Invalid package version"
+    );
+  });
+
+  it("pins an exact version, scoped or not", async () => {
+    const resolved = (
+      await inspectProjectPackageManager(projectDir)
+    ).resolve();
+
+    expect(
+      resolved.formatCommand(
+        resolved.installCommand(["knarr@1.0.0-canary.7", "@scope/lib@2.0.0"], { dev: true })
+      )
+    ).toBe("npm install -D knarr@1.0.0-canary.7 @scope/lib@2.0.0");
   });
 });

@@ -267,6 +267,15 @@ describe("checkMissingDeps", () => {
     expect((await checkMissingDeps(entry, consumer)).sort()).toEqual(["absent", "requiredPeer", "sibling"]);
   });
 
+  it("ignores a dependency key that carries a version", async () => {
+    await pnpmConsumer();
+    const entry = await publishLib({
+      dependencies: { "react@16.0.0": "*", "@scope/pkg@1.0.0": "*", absent: "^1.0.0" },
+    });
+
+    expect(await checkMissingDeps(entry, consumer)).toEqual(["absent"]);
+  });
+
   it("reports nothing for a package without dependencies", async () => {
     const entry = await publishLib();
 
