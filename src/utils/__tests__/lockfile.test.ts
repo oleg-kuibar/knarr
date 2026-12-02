@@ -1,8 +1,9 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { mkdir, mkdtemp, readFile, writeFile, rm, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
+import { consola } from "../console.js";
 import { withFileLock } from "../lockfile.js";
 
 describe("withFileLock", () => {
@@ -77,6 +78,17 @@ describe("withFileLock", () => {
       "Failed to acquire lock"
     );
   });
+
+  it("says what it waits for when the wait gets long, once", async () => {
+    const warn = vi.spyOn(consola, "warn").mockImplementation(() => {});
+    const filePath = join(tempDir, "held.lock");
+    await mkdir(filePath + ".lk");
+
+    await expect(withFileLock(filePath, async () => "never", { waitMs: 3500 })).rejects.toThrow();
+
+    expect(warn.mock.calls).toEqual([[expect.stringContaining(filePath + ".lk")]]);
+    warn.mockRestore();
+  }, 15000);
 
   it("takes over a lock left behind by a crashed process", async () => {
     const filePath = join(tempDir, "crashed.lock");

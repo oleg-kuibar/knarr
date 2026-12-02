@@ -402,4 +402,15 @@ describe("publish under --dry-run", () => {
     expect(skipped).toEqual(['preknarr: node -e "process.exit(1)"', "prepack: echo prepack"]);
     expect(await exists(getStoreEntryPath("lib", "1.0.0"))).toBe(false);
   });
+
+  it.each(["preknarr", "prepack"])("does not expect the output of a %s build it skips", async (hook) => {
+    await writeLib({ ...libManifest, main: "dist/built-by-hook.js", scripts: { [hook]: "node build.js" } });
+    process.argv = ["node", "knarr", "--dry-run"];
+    initFlags();
+
+    await expect(publish(lib, { preflight: "enforce" })).resolves.toMatchObject({ name: "lib" });
+    if (hook === "prepack") {
+      await expect(publish(lib, { preflight: "enforce", runScripts: false })).rejects.toThrow("MISSING_PATH");
+    }
+  });
 });

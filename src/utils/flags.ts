@@ -21,10 +21,11 @@ export const GLOBAL_ARGS: ArgsDef = {
 
 const BUILTIN_FLAGS = ["help", "h", "version"];
 
-export interface UnknownFlag {
-  flag: string;
-  suggestion: string | null;
-}
+export type UsageProblem =
+  | { kind: "unknown-flag"; flag: string; suggestion: string | null }
+  | { kind: "missing-value"; flag: string }
+  | { kind: "empty-argument" }
+  | { kind: "extra-argument"; argument: string };
 
 interface FlagSurface {
   accepted: Set<string>;
@@ -104,27 +105,38 @@ export function booleanFlag(rawArgs: string[], name: string, alias?: string): bo
   return value;
 }
 
-export function findUnknownFlag(rawArgs: string[], commandArgs: ArgsDef): UnknownFlag | null {
-  const beforeCommand = flagSurface({});
-  const afterCommand = flagSurface(commandArgs);
-  let surface = beforeCommand;
+export function findUsageProblem(rawArgs: string[], commandArgs: ArgsDef): UsageProblem | null {
+  const positionals: string[] = [];
+  let surface = flagSurface({});
+  let inCommand = false;
 
   for (let i = 0; i < rawArgs.length; i++) {
-    const token = rawArgs[i];
-    if (token === undefined || token === "--") break;
+    const token = rawArgs[i] ?? "";
+    if (token === "--") {
+      positionals.push(...rawArgs.slice(i + 1));
+      break;
+    }
     if (token === "-" || !token.startsWith("-")) {
-      surface = afterCommand;
+      if (inCommand) positionals.push(token);
+      inCommand = true;
+      surface = flagSurface(commandArgs);
       continue;
     }
 
     const { accepted, takesValue, longNames } = surface;
-    const [flag = token, inlineValue] = token.split("=");
+    const equals = token.indexOf("=");
+    const flag = equals < 0 ? token : token.slice(0, equals);
     const name = flag.replace(/^--?/, "");
     if (!accepted.has(name)) {
-      return { flag, suggestion: closestFlag(name, longNames) };
+      return { kind: "unknown-flag", flag, suggestion: closestFlag(name, longNames) };
     }
-    if (inlineValue === undefined && takesValue.has(name)) i++;
+    if (!takesValue.has(name)) continue;
+    const value = equals < 0 ? rawArgs[++i] : token.slice(equals + 1);
+    if (!value) return { kind: "missing-value", flag };
   }
 
-  return null;
+  if (positionals.includes("")) return { kind: "empty-argument" };
+  const limit = Object.values(commandArgs).filter((def) => def.type === "positional").length;
+  const argument = positionals[limit];
+  return argument === undefined ? null : { kind: "extra-argument", argument };
 }

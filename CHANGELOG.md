@@ -41,6 +41,12 @@
 - `workspace:../path` dependencies are published with the version of the package at that path. The store copy kept `../path`, which installs cannot resolve.
 - `knarr push`, `knarr rollback` and `knarr dev --dry-run` exit 1 when `consumers.json` is corrupt or a newer Knarr wrote it. `push` and `rollback` said no consumers were registered and exited 0, so linked projects silently kept the old build. A failed push under `--watch --dry-run` or `dev --dry-run` now exits 1 too.
 - `knarr migrate` changes nothing and exits 1 when `yalc.lock` or `package.json` cannot be parsed. It deleted `.yalc/` and `yalc.lock`, and with them the version ranges to restore. It also warns when `yalc.lock` records no range for a package, and its next steps start with the install that puts restored ranges back in `node_modules/`.
+- A flag without its value (`--build-id=`), an empty argument and an argument a command does not take are usage errors and exit 1. They were ignored, so `knarr reset my-lib --yes` reset every link and `rollback --build-id="$UNSET"` ran the default. `knarr toString` is an unknown command; it exited 0.
+- Prompts and `--verbose` logs go to stderr, also under `--json`, where verbose logs were dropped and stacks and prompts landed on stdout.
+- `knarr list | head -1` no longer ends in an `EPIPE` crash.
+- `--dry-run` on a library that is not built yet previews the build and the link. `add`, `use` and `publish` failed on entry points the skipped build would create, and `add --from` previewed the files of the old build in the store.
+- `knarr init --json` lists the bundler config lines it could not add in `nextSteps`. The `cd` command in the `nextSteps` of `add` and `use` runs as printed: it is quoted where a shell needs it, uses `npx knarr` when `knarr` is not on PATH, and points at the workspace root for a workspace package.
+- A command that waits more than two seconds for another Knarr process says so.
 - A file that becomes executable without a content change is published and pushed.
 - JSON files that start with a byte order mark are read. Publishing such a `package.json` failed.
 - The API's `historyLimit` must be a whole number of 0 or more. `NaN` deleted every earlier build, and `-1` turned pruning off.

@@ -197,11 +197,12 @@ export default defineCommand({
         if (viteResult.modified) {
           consola.success(`Added knarr plugin to ${basename(bundler.configFile)}`);
         } else if (viteResult.error) {
-          consola.info(
+          const manualStep =
             `Could not edit ${basename(bundler.configFile)} (${viteResult.error}). Add the Vite plugin for automatic dev server restarts:\n` +
-              `  ${pc.cyan('import knarr from "knarr/vite"')}\n` +
-              `  ${pc.cyan("plugins: [knarr()]")}`
-          );
+            '  import knarr from "knarr/vite"\n' +
+            "  plugins: [knarr()]";
+          consola.info(manualStep);
+          nextSteps.push(manualStep);
         }
       } else if (bundler.type === "next" && bundler.configFile) {
         consola.success(
@@ -215,6 +216,7 @@ export default defineCommand({
           consola.success(`The Knarr plugin is already in ${basename(pluginSetup.configFile)}`);
         } else {
           consola.info(pluginSetup.instructions);
+          nextSteps.push(pluginSetup.instructions);
         }
       } else if (bundler.type) {
         const names: Record<string, string> = {
