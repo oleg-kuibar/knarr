@@ -69,7 +69,7 @@ export default defineCommand({
     let restored = 0;
     let failed = 0;
 
-    const results = await restoreLinks(consumerPath, projectPackageManager, links);
+    const results = await restoreLinks(consumerPath, projectPackageManager, links.map(([name]) => name));
 
     const failedPackages: string[] = [];
     for (const r of results) {

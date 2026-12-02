@@ -8,7 +8,7 @@ import { findStoreEntry, getStoreEntry } from "../core/store.js";
 import { publish, type PublishResult } from "../core/publisher.js";
 import { inject, backupExisting, findMissingDependencies, isDeclaredConsumerDependency, refreshBackupFromInstall } from "../core/injector.js";
 import { restoreLinks } from "../core/restore-links.js";
-import { addLink, registerConsumer, readConsumerState, unreliableStateMessage, warnOnRefusedRegistryWrite } from "../core/tracker.js";
+import { addLink, registerConsumer, readConsumerState, unreliableStateMessage, warnOnRefusedRegistryWrite, withLinkLock } from "../core/tracker.js";
 import { exists } from "../utils/fs.js";
 import { inspectProjectPackageManager } from "../utils/package-manager.js";
 import type { ProjectPackageManager, ResolvedPackageManager } from "../utils/package-manager.js";
@@ -28,7 +28,7 @@ import {
   validatePackageName as validatePackageNameStrict,
   validatePackageVersion,
 } from "../utils/validators.js";
-import type { ConfigEdit, LinkEntry, StoreEntry } from "../types.js";
+import type { ConfigEdit, LinkEntry, StoreEntry, UnreliableStateReason } from "../types.js";
 import { parseJson } from "../utils/json.js";
 import { preflightMode } from "../utils/preflight.js";
 
@@ -121,12 +121,7 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
   };
 
   const stateRead = await readConsumerState(consumerPath);
-  if (!stateRead.reliable) {
-    throw new UserError(
-      `${unreliableStateMessage(consumerPath, stateRead.reason)} ` +
-        `Refusing to link, which would overwrite backups and config Knarr cannot see.`
-    );
-  }
+  if (!stateRead.reliable) throw refuseUnreliableState(consumerPath, stateRead.reason);
 
   if (options.from) {
     const fromPath = resolve(options.from);
@@ -169,58 +164,58 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
   }
   consola.info(`Detected package manager: ${pm}`);
 
-  const existingLink = stateRead.state.links[packageName] ?? null;
-  if (existingLink) {
-    if (existingLink.version === entry.version) {
-      consola.info(`Updating ${packageName}@${entry.version} (already linked)`);
-    } else {
-      consola.info(`Updating ${packageName}: ${existingLink.version} -> ${entry.version}`);
+  missingDependencies = await handleMissingDeps(entry, consumerPath, resolvedPackageManager, options.yes ?? false);
+
+  const { result, manualSteps } = await withLinkLock(consumerPath, packageName, async (locked) => {
+    if (!locked.reliable) throw refuseUnreliableState(consumerPath, locked.reason);
+    const existingLink = locked.state.links[packageName] ?? null;
+    if (existingLink) {
+      if (existingLink.version === entry.version) {
+        consola.info(`Updating ${packageName}@${entry.version} (already linked)`);
+      } else {
+        consola.info(`Updating ${packageName}: ${existingLink.version} -> ${entry.version}`);
+      }
     }
-  }
 
-  const hasBackup = existingLink
-    ? (await refreshBackupFromInstall(consumerPath, entry, pm, existingLink)) ||
-      existingLink.backupExists
-    : await backupExisting(consumerPath, packageName, pm);
-  if (!existingLink && hasBackup) {
-    consola.info(`Backed up existing ${packageName} installation`);
-  }
+    const hasBackup = existingLink
+      ? (await refreshBackupFromInstall(consumerPath, entry, pm, existingLink)) ||
+        existingLink.backupExists
+      : await backupExisting(consumerPath, packageName, pm);
+    if (!existingLink && hasBackup) {
+      consola.info(`Backed up existing ${packageName} installation`);
+    }
 
-  await warnVersionMismatch(consumerPath, packageName, entry.version);
-  const { edits: madeEdits, manualSteps } = await configureBundler(consumerPath, packageName, resolvedPackageManager);
-  const predatesConfigEdits = existingLink !== null && existingLink.configEdits === undefined;
-  const configEdits =
-    predatesConfigEdits && madeEdits.length === 0
-      ? undefined
-      : [...new Set([...(existingLink?.configEdits ?? []), ...madeEdits])];
-  missingDependencies = await handleMissingDeps(
-    entry,
-    consumerPath,
-    resolvedPackageManager,
-    options.yes ?? false
-  );
+    await warnVersionMismatch(consumerPath, packageName, entry.version);
+    const { edits: madeEdits, manualSteps } = await configureBundler(consumerPath, packageName, resolvedPackageManager);
+    const predatesConfigEdits = existingLink !== null && existingLink.configEdits === undefined;
+    const configEdits =
+      predatesConfigEdits && madeEdits.length === 0
+        ? undefined
+        : [...new Set([...(existingLink?.configEdits ?? []), ...madeEdits])];
 
-  const result = await inject(entry, consumerPath, pm);
-  consola.success(
-    `Linked ${packageName}@${entry.version} -> node_modules/${packageName} (${result.copied} files copied, ${result.skipped} unchanged)`
-  );
+    const result = await inject(entry, consumerPath, pm);
+    consola.success(
+      `Linked ${packageName}@${entry.version} -> node_modules/${packageName} (${result.copied} files copied, ${result.skipped} unchanged)`
+    );
 
-  if (result.binLinkCount > 0) {
-    consola.info(`Created ${result.binLinkCount} bin link(s)`);
-  }
+    if (result.binLinkCount > 0) {
+      consola.info(`Created ${result.binLinkCount} bin link(s)`);
+    }
 
-  const linkEntry: LinkEntry = {
-    version: entry.version,
-    contentHash: entry.meta.contentHash,
-    linkedAt: new Date().toISOString(),
-    sourcePath: entry.meta.sourcePath,
-    backupExists: hasBackup,
-    packageManager: pm,
-    buildId: entry.meta.buildId ?? "",
-    marked: true,
-    configEdits,
-  };
-  await addLink(consumerPath, packageName, linkEntry);
+    const linkEntry: LinkEntry = {
+      version: entry.version,
+      contentHash: entry.meta.contentHash,
+      linkedAt: new Date().toISOString(),
+      sourcePath: entry.meta.sourcePath,
+      backupExists: hasBackup,
+      packageManager: pm,
+      buildId: entry.meta.buildId ?? "",
+      marked: true,
+      configEdits,
+    };
+    await addLink(consumerPath, packageName, linkEntry);
+    return { result, manualSteps };
+  });
   await registerConsumer(packageName, consumerPath).catch(warnOnRefusedRegistryWrite);
   if (installRan && !isDryRun()) {
     await relinkAfterInstall(consumerPath, projectPackageManager, packageName);
@@ -236,6 +231,13 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
 
   const { copied, skipped, binLinkCount } = result;
   return finish(entry.version, { copied, skipped, binLinkCount }, nextSteps);
+}
+
+function refuseUnreliableState(consumerPath: string, reason: UnreliableStateReason): UserError {
+  return new UserError(
+    `${unreliableStateMessage(consumerPath, reason)} ` +
+      `Refusing to link, which would overwrite backups and config Knarr cannot see.`
+  );
 }
 
 export async function readPackageNameFromSource(sourcePath: string): Promise<string> {
@@ -461,7 +463,7 @@ async function relinkAfterInstall(
     consola.warn(`${unreliableStateMessage(consumerPath, current.reason)} If the install removed other links, run \`knarr restore\`.`);
     return;
   }
-  const others = Object.entries(current.state.links).filter(([name]) => name !== packageName);
+  const others = Object.keys(current.state.links).filter((name) => name !== packageName);
   if (others.length === 0) return;
   const results = await restoreLinks(consumerPath, projectPackageManager, others);
   const failed = results.filter((r) => !r.success).map((r) => r.packageName);

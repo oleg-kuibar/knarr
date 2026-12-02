@@ -3,10 +3,14 @@ import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { doPush } from "../core/push-engine.js";
+import { publish } from "../core/publisher.js";
 import { readConsumerState } from "../core/tracker.js";
 import { removeSinglePackage } from "../commands/remove.js";
+import restoreCommand from "../commands/restore.js";
+import updateCommand from "../commands/update.js";
+import useCommand from "../commands/use.js";
 import { INJECTED_MARKER, exists } from "../utils/fs.js";
-import { createSandbox, destroySandbox, linkLib, readJson, writeJson, writeLibrary, type Sandbox } from "./helpers/cli.js";
+import { createSandbox, destroySandbox, linkLib, readJson, runCli, writeJson, writeLibrary, type Sandbox } from "./helpers/cli.js";
 
 interface Hold {
   wait: () => Promise<void>;
@@ -88,6 +92,44 @@ it("remove waits for an in-flight push, then restores the original", async () =>
   const [summary] = await Promise.all([push, remove]);
 
   expect(summary.consumerResults.map((r) => r.status)).toEqual(["updated"]);
+  await expectOriginalRestored();
+});
+
+const linkWriters = [
+  ["update", async () => runCli(updateCommand, [], { cwd: sb.consumer })],
+  ["restore", async () => runCli(restoreCommand, [], { cwd: sb.consumer })],
+  ["use", async () => runCli(useCommand, [sb.lib, "--skip-build", "--yes"], { cwd: sb.consumer })],
+] as const;
+
+it.each(linkWriters)("remove waits for an in-flight %s, then restores the original", async (_name, run) => {
+  await publish(sb.lib);
+  const held = hold();
+  holds.inject = held;
+  const writer = run();
+  await held.reached;
+  holds.inject = undefined;
+
+  const remove = removeSinglePackage(sb.consumer, "test-lib");
+  await settleWhileHeld(remove, held);
+  const [written] = await Promise.all([writer, remove]);
+
+  expect(written.exitCode).toBeUndefined();
+  await expectOriginalRestored();
+});
+
+it.each(linkWriters.slice(0, 2))("%s skips a link a running remove drops", async (_name, run) => {
+  await publish(sb.lib);
+  const held = hold();
+  holds.restore = held;
+  const remove = removeSinglePackage(sb.consumer, "test-lib");
+  await held.reached;
+  holds.restore = undefined;
+
+  const writer = run();
+  await settleWhileHeld(writer, held);
+  const [written] = await Promise.all([writer, remove]);
+
+  expect(written.exitCode).toBeUndefined();
   await expectOriginalRestored();
 });
 

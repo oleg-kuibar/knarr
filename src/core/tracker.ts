@@ -166,9 +166,10 @@ const LINK_LOCK_WAIT_MS = 10 * 60_000;
 
 /**
  * Run `fn` while holding the lock on one package's link in a consumer, passing it
- * the consumer state read under that lock. Push's inject and `remove` both take it,
- * so they never interleave on the package's target or its state entry, and each
- * acts on the link as it is after the other finished.
+ * the consumer state read under that lock. Every command that writes the link
+ * (push, add/use, update, restore, remove) takes it, so they never interleave on
+ * the package's target or its state entry, and each acts on the link as it is
+ * after the others finished.
  * Locks are always taken in this order: this link lock, then `state.json`
  * (`updateConsumerState`), then the consumers registry. Never call this while
  * holding either of the other two.
