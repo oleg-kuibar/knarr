@@ -8,7 +8,7 @@ import {
   cleanStaleConsumers,
   RegistryWriteRefusedError,
 } from "../core/tracker.js";
-import { listStoreEntries, removeStoreEntry, publishTempDirStartedAt } from "../core/store.js";
+import { listStoreEntries, removeStoreEntry, publishTempDirStartedAt, isOnlyCopyOfEntry } from "../core/store.js";
 import { exists, removeDir, dirSize } from "../utils/fs.js";
 import { formatBytes } from "../utils/format.js";
 import { isDryRun, verbose } from "../utils/logger.js";
@@ -125,6 +125,10 @@ export default defineCommand({
         const age = Date.now() - startedAt;
         if (age < RECENT_MS) {
           verbose(`[clean] Skipping recent temp directory: ${dir.name} (${Math.round(age / 1000)}s old)`);
+          continue;
+        }
+        if (await isOnlyCopyOfEntry(join(parent, dir.name))) {
+          verbose(`[clean] Keeping ${dir.name}: the next publish or rollback puts this build back`);
           continue;
         }
         orphanDirs.push(join(parent, dir.name));

@@ -1,12 +1,14 @@
 import { readdir, readFile } from "node:fs/promises";
-import { join } from "node:path";
-import { exists, ensureDir, removeDir, moveDir, atomicWriteFile } from "../utils/fs.js";
-import { getStoreHistoryPath, getHistoryEntryPath, getStoreEntryPath } from "../utils/paths.js";
-import { verbose } from "../utils/logger.js";
+import { basename, dirname, join } from "node:path";
+import { exists, ensureDir, ensurePrivateDir, removeDir, moveDir, copyDir, atomicWriteFile } from "../utils/fs.js";
+import { getStoreHistoryPath, getHistoryEntryPath, getStoreEntryPath, getStorePackagePath } from "../utils/paths.js";
+import { consola } from "../utils/console.js";
+import { withFileLock } from "../utils/lockfile.js";
+import { isDryRun, verbose } from "../utils/logger.js";
 import type { KnarrMeta, HistoryEntry } from "../types.js";
 import { parseJson } from "../utils/json.js";
 import { isBuildId, isKnarrMeta } from "../utils/validators.js";
-import { publishTempDir } from "./store.js";
+import { publishTempDir, publishTempDirStartedAt } from "./store.js";
 
 /** Read and validate a .knarr-meta.json file. Throws when it is missing or malformed. */
 async function readMetaFile(metaPath: string): Promise<KnarrMeta> {
@@ -79,7 +81,9 @@ export async function captureHistory(
     await moveDir(tmpHistoryEntry, entryDir);
     verbose(`[history] Captured build ${buildId} to history`);
   } catch (err) {
-    verbose(`[history] Failed to capture history: ${err instanceof Error ? err.message : String(err)}`);
+    consola.warn(
+      `Could not keep build ${buildId} of ${name}@${version} in history: ${err instanceof Error ? err.message : String(err)}`
+    );
     await removeDir(tmpHistoryEntry);
   }
 
@@ -157,9 +161,74 @@ export async function getHistoryEntry(
   }
 }
 
+/** Run `fn` as the only writer of a store entry, after undoing a swap that a killed process left half done. */
+export async function withStoreEntryLock<T>(name: string, version: string, fn: () => Promise<T>): Promise<T> {
+  const storeEntryDir = getStoreEntryPath(name, version);
+  return withFileLock(
+    storeEntryDir + ".lock",
+    async () => {
+      await recoverInterruptedSwap(storeEntryDir);
+      return fn();
+    },
+    { staleMs: 60_000, waitMs: 180_000 }
+  );
+}
+
+async function recoverInterruptedSwap(storeEntryDir: string): Promise<void> {
+  if (await exists(storeEntryDir)) return;
+  const siblings = await readdir(dirname(storeEntryDir)).catch(() => []);
+  const newest = siblings
+    .filter((dir) => dir.startsWith(`${basename(storeEntryDir)}.old-`) && publishTempDirStartedAt(dir) !== null)
+    .sort((a, b) => Number(publishTempDirStartedAt(b)) - Number(publishTempDirStartedAt(a)))
+    .at(0);
+  if (newest === undefined) return;
+  verbose(`[store] Putting back ${newest}, left by an interrupted swap`);
+  await moveDir(join(dirname(storeEntryDir), newest), storeEntryDir);
+}
+
 /**
- * Restore a history entry as the current store entry.
- * Moves the history entry back to the main store position.
+ * Make a staged build the current one and keep the replaced build in history.
+ * Call it inside `withStoreEntryLock`. A failed swap leaves the store entry as it was.
+ */
+export async function swapStoreEntry(
+  name: string,
+  version: string,
+  staged: { dir: string; buildId: string },
+  historyLimit?: number
+): Promise<void> {
+  const storeEntryDir = getStoreEntryPath(name, version);
+  const oldDir = publishTempDir(storeEntryDir, "old");
+  const oldHistoryDir = join(oldDir, "history");
+  const hadOld = await exists(storeEntryDir);
+
+  try {
+    if (hadOld) await moveDir(storeEntryDir, oldDir);
+    await moveDir(staged.dir, storeEntryDir);
+    if (await exists(oldHistoryDir)) await moveDir(oldHistoryDir, getStoreHistoryPath(name, version));
+  } catch (err) {
+    if (await exists(oldDir)) {
+      await removeDir(storeEntryDir);
+      await moveDir(oldDir, storeEntryDir);
+    }
+    throw err;
+  }
+
+  if (!hadOld || isDryRun()) return;
+  try {
+    await removeDir(getHistoryEntryPath(name, version, staged.buildId));
+    const oldBuildId = (await readMetaFile(join(oldDir, ".knarr-meta.json")).catch(() => null))?.buildId;
+    if (oldBuildId !== staged.buildId) await captureHistory(name, version, oldDir, historyLimit);
+    await removeDir(oldDir);
+  } catch (err) {
+    consola.warn(
+      `${name}@${version} was replaced, but its build history was not updated: ${err instanceof Error ? err.message : String(err)}`
+    );
+  }
+}
+
+/**
+ * Restore a history entry as the current store entry. The returned entry's
+ * `packageDir` is where its files are now.
  */
 export async function restoreHistoryEntry(
   name: string,
@@ -167,76 +236,31 @@ export async function restoreHistoryEntry(
   buildId: string,
   historyLimit?: number
 ): Promise<HistoryEntry | null> {
-  const entry = await getHistoryEntry(name, version, buildId);
-  if (!entry) return null;
-
-  const storeEntryDir = getStoreEntryPath(name, version);
-  const historyEntryDir = getHistoryEntryPath(name, version, buildId);
-
-  const historyPkg = join(historyEntryDir, "package");
-  const historyMeta = join(historyEntryDir, ".knarr-meta.json");
-
-  // Read the history meta first (before any mutations) so failure is clean
-  const metaContent = JSON.stringify({ ...(await readMetaFile(historyMeta)), replacedAt: undefined }, null, 2);
-
-  const storePkg = join(storeEntryDir, "package");
-  const storeMeta = join(storeEntryDir, ".knarr-meta.json");
-  if (!(await exists(historyPkg))) {
-    throw new Error(`History entry ${buildId} is missing its package directory`);
-  }
-
-  const currentMetaContent = await readFile(storeMeta, "utf-8").catch(() => null);
-  const oldEntryDir = storeEntryDir + `.restore-old-${process.pid}-${Date.now()}`;
-  const oldPkg = join(oldEntryDir, "package");
-  let stagedOld = false;
-  let historyMovedToStore = false;
-
-  try {
-    if ((await exists(storePkg)) || currentMetaContent) {
-      await ensureDir(oldEntryDir);
-      if (await exists(storePkg)) {
-        await moveDir(storePkg, oldPkg);
-      }
-      if (currentMetaContent) {
-        await atomicWriteFile(join(oldEntryDir, ".knarr-meta.json"), currentMetaContent);
-      }
-      stagedOld = true;
+  return withStoreEntryLock(name, version, async () => {
+    const entry = await getHistoryEntry(name, version, buildId);
+    if (!entry) return null;
+    if (!(await exists(entry.packageDir))) {
+      throw new Error(`History entry ${buildId} is missing its package directory`);
     }
 
-    await moveDir(historyPkg, storePkg);
-    historyMovedToStore = true;
-    await atomicWriteFile(storeMeta, metaContent);
+    const historyMeta = await readMetaFile(join(getHistoryEntryPath(name, version, buildId), ".knarr-meta.json"));
+    const stagedDir = publishTempDir(getStoreEntryPath(name, version), "tmp");
+    try {
+      await ensurePrivateDir(stagedDir);
+      await copyDir(entry.packageDir, join(stagedDir, "package"));
+      await atomicWriteFile(
+        join(stagedDir, ".knarr-meta.json"),
+        JSON.stringify({ ...historyMeta, replacedAt: undefined }, null, 2)
+      );
+      await swapStoreEntry(name, version, { dir: stagedDir, buildId }, historyLimit);
+    } catch (err) {
+      await removeDir(stagedDir);
+      throw err;
+    }
 
-    // Clean up history entry (package/ was moved, only meta remains)
-    await removeDir(historyEntryDir);
-
-    if (stagedOld) {
-      try {
-        await captureHistory(name, version, oldEntryDir, historyLimit);
-      } finally {
-        await removeDir(oldEntryDir);
-      }
-    }
-  } catch (err) {
-    // Preserve both sides when a restore fails mid-swap.
-    if (historyMovedToStore && (await exists(storePkg))) {
-      await ensureDir(historyEntryDir);
-      await moveDir(storePkg, historyPkg);
-    } else if (stagedOld && (await exists(storePkg))) {
-      await removeDir(storePkg);
-    }
-    if (stagedOld && (await exists(oldPkg))) {
-      await moveDir(oldPkg, storePkg);
-    }
-    if (currentMetaContent) {
-      await atomicWriteFile(storeMeta, currentMetaContent);
-    }
-    await removeDir(oldEntryDir);
-    throw err;
-  }
-
-  verbose(`[history] Restored build ${buildId} as current`);
-  return entry;
+    verbose(`[history] Restored build ${buildId} as current`);
+    return { ...entry, packageDir: isDryRun() ? entry.packageDir : getStorePackagePath(name, version) };
+  });
 }
 
 /**

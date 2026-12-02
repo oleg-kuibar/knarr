@@ -197,7 +197,7 @@ describe("--json output keeps one shape per command", () => {
 describe("every --json key says what it holds", () => {
   it("across the commands that report counts and package lists", async () => {
     await linkTestLib();
-    await mkdir(join(getStorePath(), "test-lib@1.0.0.old-1000000000000"), { recursive: true });
+    await mkdir(join(getStorePath(), "test-lib@1.0.0.tmp-1-1000000000000"), { recursive: true });
 
     const documents: [string, Record<string, unknown>][] = [
       ["list", await runJson(list, [])],
@@ -240,7 +240,7 @@ describe("--json keeps stdout to one document", () => {
   });
 
   it("clean prints the same shape whether the confirm is cancelled or accepted", async () => {
-    await mkdir(join(getStorePath(), "test-lib@1.0.0.old-1000000000000"), { recursive: true });
+    await mkdir(join(getStorePath(), "test-lib@1.0.0.tmp-1-1000000000000"), { recursive: true });
     cancelPrompts();
 
     const cancelled = await runJson(clean, []);

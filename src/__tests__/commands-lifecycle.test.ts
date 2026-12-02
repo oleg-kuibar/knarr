@@ -229,11 +229,14 @@ describe("rollback", () => {
   });
 
   it("previews under --dry-run without touching the store or consumers", async () => {
-    await publishTwoBuilds();
+    const firstBuildId = await publishTwoBuilds();
 
     const run = await runCli(rollbackCommand, ["--yes"], { cwd: lib, flags: ["--json", "--dry-run"] });
 
-    expect(run.json.dryRun).toBe(true);
+    expect(run.json).toMatchObject({ dryRun: true, buildId: firstBuildId, pushSummary: { buildId: firstBuildId } });
+    const text = await runCli(rollbackCommand, ["--yes"], { cwd: lib, flags: ["--dry-run"] });
+    expect(text.stdout + text.stderr).toContain("would restore");
+    expect(text.stdout + text.stderr).not.toContain("Restored");
     expect(await storeContent()).toContain("two");
     expect(await linkedContent()).toContain("two");
   });

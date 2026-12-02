@@ -461,7 +461,7 @@ export async function moveDir(src: string, dest: string): Promise<void> {
     return;
   }
   try {
-    await rename(src, dest);
+    await renameOverLockedTarget(src, dest);
   } catch (err) {
     if (isNodeError(err) && err.code === "EXDEV") {
       await cp(src, dest, { recursive: true });

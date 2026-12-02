@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- `knarr rollback --dry-run` previews the push of the build it would restore, and says "would restore". It previewed the current build, reported that build's ID in `pushSummary`, and printed "Restored".
+- `knarr rollback` takes the same store lock as `knarr publish` and swaps the whole entry the same way. The two could run at once; on Windows the publish then failed with `EPERM` and its build was lost. A rollback that was killed left a `.restore-old-*` directory that `knarr clean` never removed; `clean` now removes those too. A publish or rollback that was killed between the two renames of a swap is undone by the next one, so the current build and its history come back.
+- On Windows, publishing and rolling back retry when another process holds a file in the store entry open, instead of failing with `EPERM`. A build that cannot be kept in history now gives a warning; it was dropped silently.
+- `knarr publish` and `knarr push` store the package again when its store entry has no files. They said "already up to date", so an entry damaged by a failed rollback could not be repaired.
+- The current build no longer also appears in its own history after you republish an earlier build.
+
 ## 1.0.0-canary.8
 
 Ninth 1.0 release candidate, published under the `canary` dist-tag. It fixes what a battle test across stacks found in canary.7. Vite works through Astro, Nuxt, Vitest and SvelteKit configs, and SSR frameworks render pushed code without a restart. A push clears the Vite, Angular, Storybook and `next dev --webpack` caches that kept old code. Webpack and rspack watch mode pick up pushes. `add` installs knarr and missing dependencies at the right version without destroying other links, and leaves `vite.config.*` alone when that install fails. `dev --all` rebuilds dependents in dependency order. `migrate` restores the version yalc replaced. Deno projects get a warning when Deno will not read the linked package.

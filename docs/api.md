@@ -465,7 +465,7 @@ async function getHistoryEntry(
 
 ### `restoreHistoryEntry(name, version, buildId, historyLimit?)`
 
-Restore a history entry as the current store entry.
+Restore a history entry as the current store entry. The returned entry's `packageDir` is where its files are now: the store entry, or still `history/` under dry run. Returns `null` when the build is not in history.
 
 ```typescript
 async function restoreHistoryEntry(

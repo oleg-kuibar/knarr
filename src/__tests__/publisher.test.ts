@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { consola } from "../utils/console.js";
 import { getMutations, resetMutations } from "../utils/dry-run.js";
 import { initFlags } from "../utils/logger.js";
-import { getStoreEntryPath } from "../utils/paths.js";
+import { getStoreEntryPath, getStorePackagePath } from "../utils/paths.js";
 import { createWorkspace, workspacePackageDir } from "./helpers/workspace.js";
 
 const moveFailure = vi.hoisted(() => ({ into: null as string | null }));
@@ -204,6 +204,19 @@ describe("publish lifecycle hooks", () => {
       "preknarr", "prepack", "postpack", "postknarr",
       "preknarr", "prepack", "postpack", "postknarr",
     ]);
+  });
+
+  it("publishes again when the store entry has lost its package files", async () => {
+    await writeLib(libManifest);
+    const first = await publish(lib);
+    const packageDir = getStorePackagePath(first.name, first.version);
+    const shipped = await readdir(packageDir);
+    await rm(packageDir, { recursive: true });
+
+    const second = await publish(lib);
+
+    expect(second.unchanged).not.toBe(true);
+    expect(await readdir(packageDir)).toEqual(shipped);
   });
 
   describe("KNARR_HOOK_TIMEOUT", () => {

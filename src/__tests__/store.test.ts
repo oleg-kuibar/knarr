@@ -60,13 +60,27 @@ describe("clean", () => {
     const cleanCommand = await import("../commands/clean.js");
     const young = join(storeDir, `foo@1.0.0.tmp-1-${Date.now()}`);
     const old = join(storeDir, `foo@1.0.0.old-${Date.now() - 10 * 60_000}`);
+    const rollbackLeftover = join(storeDir, `foo@1.0.0.restore-old-1-${Date.now() - 10 * 60_000}`);
+    await writeEntry("foo@1.0.0", new Date());
     await mkdir(young, { recursive: true });
     await mkdir(old, { recursive: true });
+    await mkdir(rollbackLeftover, { recursive: true });
 
     await cleanCommand.default.run?.({ args: { yes: true } } as any);
 
     expect(await exists(young)).toBe(true);
     expect(await exists(old)).toBe(false);
+    expect(await exists(rollbackLeftover)).toBe(false);
+  });
+
+  it("keeps the only copy of an entry whose swap was killed midway", async () => {
+    const cleanCommand = await import("../commands/clean.js");
+    const onlyCopy = join(storeDir, `foo@1.0.0.old-${Date.now() - 10 * 60_000}`);
+    await mkdir(onlyCopy, { recursive: true });
+
+    await cleanCommand.default.run?.({ args: { yes: true } } as any);
+
+    expect(await exists(onlyCopy)).toBe(true);
   });
 
   it("judges a temp directory by its publish time, not its mtime", async () => {

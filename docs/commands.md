@@ -444,7 +444,7 @@ Performs three cleanup passes:
 
 1. **Stale consumers** — removes entries in `~/.knarr/consumers.json` that point to directories that no longer exist on disk.
 2. **Unreferenced store entries** — removes packages from `~/.knarr/store/` that are not linked by any active consumer.
-3. **Orphaned temp directories** — removes the `<entry>.tmp-<pid>-<ms>` and `<entry>.old-<ms>` directories an interrupted publish leaves in `~/.knarr/store/`, and the `<build-id>.tmp-<pid>-<ms>` directories it leaves in an entry's `history/`. The age comes from the timestamp in the name, and directories younger than 5 minutes are kept because their publish may still be running.
+3. **Orphaned temp directories** — removes the `<entry>.tmp-<pid>-<ms>` and `<entry>.old-<ms>` directories an interrupted publish or rollback leaves in `~/.knarr/store/` (and the `<entry>.restore-old-<pid>-<ms>` directories of older versions), and the `<build-id>.tmp-<pid>-<ms>` directories it leaves in an entry's `history/`. The age comes from the timestamp in the name, and directories younger than 5 minutes are kept because their publish may still be running. An `.old` directory whose entry is missing is the only copy of that build, so it is kept too; the next publish or rollback puts it back.
 
 Safe to run at any time. Does not affect packages that are actively linked. Reports reclaimed disk space after cleanup. If `~/.knarr/consumers.json` is corrupt, or a newer Knarr wrote its format, `clean` exits with an error and deletes nothing.
 

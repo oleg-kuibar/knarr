@@ -7,11 +7,12 @@ import { consola } from "../utils/console.js";
 import pLimit from "../utils/concurrency.js";
 import { availableParallelism } from "node:os";
 import type { PackageJson, KnarrMeta } from "../types.js";
-import { getKnarrHome, getStoreEntryPath, getStoreHistoryPath } from "../utils/paths.js";
+import { getKnarrHome, getStoreEntryPath } from "../utils/paths.js";
 import { resolvePackFiles } from "../utils/pack-list.js";
 import { computeContentHash } from "../utils/hash.js";
-import { copyWithCoW, ensureDir, ensurePrivateDir, removeDir, moveDir, exists, atomicWriteFile } from "../utils/fs.js";
-import { readMeta, publishTempDir } from "./store.js";
+import { copyWithCoW, ensureDir, ensurePrivateDir, removeDir, exists, atomicWriteFile } from "../utils/fs.js";
+import { swapStoreEntry, withStoreEntryLock } from "./history.js";
+import { getStoreEntry, publishTempDir } from "./store.js";
 import { withFileLock } from "../utils/lockfile.js";
 import type { Catalogs } from "../utils/workspace.js";
 import { isDryRun, verbose } from "../utils/logger.js";
@@ -206,8 +207,10 @@ async function storePackedFiles(
   const contentHash = await computeContentHash(hashFiles, publishDir, contentOverrides);
 
   const storeEntryDir = getStoreEntryPath(filePkg.name, filePkg.version);
-  const upToDate = (meta: KnarrMeta | null): PublishResult | null => {
-    if (options.force || meta?.contentHash !== contentHash) return null;
+  const upToDate = async (): Promise<PublishResult | null> => {
+    if (options.force) return null;
+    const meta = (await getStoreEntry(filePkg.name, filePkg.version))?.meta;
+    if (meta?.contentHash !== contentHash) return null;
     consola.info(`${filePkg.name}@${filePkg.version} already up to date (no changes since last publish)`);
     return {
       name: filePkg.name,
@@ -219,11 +222,11 @@ async function storePackedFiles(
     };
   };
 
-  return upToDate(await readMeta(filePkg.name, filePkg.version)) ?? await withFileLock(
-    storeEntryDir + ".lock",
+  return await upToDate() ?? await withStoreEntryLock(
+    filePkg.name,
+    filePkg.version,
     async () => {
-      const previousMeta = await readMeta(filePkg.name, filePkg.version);
-      const publishedMeanwhile = upToDate(previousMeta);
+      const publishedMeanwhile = await upToDate();
       if (publishedMeanwhile) return publishedMeanwhile;
 
       const tmpDir = publishTempDir(storeEntryDir, "tmp");
@@ -286,44 +289,8 @@ async function storePackedFiles(
           JSON.stringify(meta, null, 2)
         );
 
-        // Atomic swap: rename old aside, move temp to final, then capture history
-        const hadOld = await exists(storeEntryDir);
-        const oldDir = publishTempDir(storeEntryDir, "old");
-        let oldMoved = false;
-        try {
-          if (hadOld) {
-            await moveDir(storeEntryDir, oldDir);
-            oldMoved = !isDryRun();
-          }
-          await moveDir(tmpDir, storeEntryDir);
-        } catch (err) {
-          if (oldMoved && (await exists(oldDir))) {
-            if (await exists(storeEntryDir)) {
-              await removeDir(storeEntryDir);
-            }
-            await moveDir(oldDir, storeEntryDir);
-          }
-          throw err;
-        }
-
-        // Capture old build to history AFTER the new entry is safely in place.
-        // We read from `oldDir` (the renamed aside) so the live entry is never mutated.
-        if (hadOld && !isDryRun()) {
-          try {
-            const oldHistoryDir = join(oldDir, "history");
-            if (await exists(oldHistoryDir)) {
-              await moveDir(oldHistoryDir, getStoreHistoryPath(filePkg.name, filePkg.version));
-            }
-            if (previousMeta?.contentHash !== contentHash) {
-              const { captureHistory } = await import("./history.js");
-              const historyLimit = options.historyLimit ?? (await loadKnarrConfig(packageDir)).historyLimit;
-              await captureHistory(filePkg.name, filePkg.version, oldDir, historyLimit);
-            }
-          } catch (err) {
-            verbose(`[publish] History capture failed: ${err instanceof Error ? err.message : String(err)}`);
-          }
-          await removeDir(oldDir);
-        }
+        const historyLimit = options.historyLimit ?? (await loadKnarrConfig(packageDir)).historyLimit;
+        await swapStoreEntry(filePkg.name, filePkg.version, { dir: tmpDir, buildId }, historyLimit);
 
         verbose(`[publish] Stored at ${storeEntryDir}`);
       } catch (err) {
@@ -340,8 +307,7 @@ async function storePackedFiles(
         contentHash,
         buildId,
       } satisfies PublishResult;
-    },
-    { staleMs: 60000, waitMs: publishLockWaitMs() }
+    }
   );
 }
 
