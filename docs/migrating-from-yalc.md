@@ -41,10 +41,11 @@ This command:
 
 1. Reads `yalc.lock` to find which packages were linked via yalc
 2. Publishes and links the `--from` source, when one is given
-3. Removes `file:.yalc/` references from `package.json` (dependencies, devDependencies, peerDependencies)
-4. Deletes the `.yalc/` directory
-5. Deletes `yalc.lock`
-6. Prints next steps
+3. Restores the range yalc replaced (`yalc.lock` records it as `replaced`) in place of each `file:.yalc/` or `link:.yalc/` entry in `package.json` (dependencies, devDependencies, peerDependencies). With no recorded range, or one that is not a plain version range or dist-tag, it removes the entry and warns
+4. Removes `node_modules/<package>` links that point into `.yalc/`
+5. Deletes the `.yalc/` directory
+6. Deletes `yalc.lock`
+7. Prints next steps
 
 For a one-package migration, pass `--from` to publish the local package, link it, and clean up yalc in one pass:
 
@@ -54,7 +55,9 @@ npx knarr migrate --from ../my-lib
 
 The link comes before the cleanup, so a publish Knarr refuses, such as one that fails a [pre-flight check](commands.md#knarr-check), leaves your yalc setup in place. Fix the package and run the same command again, or pass `--no-check` to publish anyway.
 
-Without `--from`, `migrate` cleans up yalc artifacts and prints the exact `knarr add --from <path>` follow-up commands.
+Without `--from`, `migrate` cleans up yalc artifacts and prints the exact `knarr add --from <path>` follow-up commands. Run your package manager's install afterwards to put the registry versions back in `node_modules/`.
+
+`knarr migrate --dry-run` lists what it would do and needs no `--yes`.
 
 ## Manual migration
 

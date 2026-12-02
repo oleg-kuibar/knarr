@@ -1,8 +1,9 @@
 import { dirname, extname, join, normalize } from "node:path";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
-import type { Plugin, UserConfig } from "vite";
+import type { ModuleNode, Plugin, UserConfig, WatchOptions } from "vite";
 import { objectField, parseJsonObject } from "./utils/json.js";
 import type { JsonObject } from "./utils/json.js";
+import { normalizePath } from "./utils/paths.js";
 import { createLinkedPackagesReader, readStateContent } from "./utils/plugin-state.js";
 import { validatePackageName } from "./utils/validators.js";
 
@@ -24,6 +25,16 @@ function findInstalledPackageDir(fromDir: string, name: string): string | undefi
     dir = parent;
   }
 }
+
+function realpathOrSelf(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
+}
+
+const KNARR_DIR_EXCEPT_STATE = /[\\/]\.knarr[\\/](?!state\.json$)/;
 
 const ENTRY_CONDITIONS = ["import", "module", "browser", "default", "require"];
 const JS_EXTENSIONS = new Set([".js", ".mjs", ".cjs", ".jsx"]);
@@ -158,7 +169,8 @@ export default function knarrPlugin(options: KnarrVitePluginOptions = {}): Plugi
       const stateFile = join(root, ".knarr", "state.json");
       const linkedPackages = readLinkedPackages(stateFile);
 
-      const result: UserConfig = {};
+      const watch: WatchOptions = { ignored: [KNARR_DIR_EXCEPT_STATE] };
+      const result: UserConfig = config.server?.watch === null ? {} : { server: { watch } };
 
       if (linkedPackages.length > 0) {
         // Merge with existing optimizeDeps.exclude
@@ -187,15 +199,12 @@ export default function knarrPlugin(options: KnarrVitePluginOptions = {}): Plugi
       // never fires. Enable polling for file-watching to work.
       const isWebContainer = !!process.versions?.webcontainer;
       if (isWebContainer && !config.server?.watch?.usePolling) {
-        result.server = {
-          watch: { usePolling: true, interval: 1000 },
-        };
+        watch.usePolling = true;
+        watch.interval = 1000;
         console.log("[knarr] WebContainer detected, enabling filesystem polling");
       }
 
-      if (Object.keys(result).length === 0) return;
-
-      return result satisfies UserConfig;
+      return result;
     },
 
     configResolved(config) {
@@ -301,37 +310,32 @@ export default function knarrPlugin(options: KnarrVitePluginOptions = {}): Plugi
         }, 1500);
       }
 
-      /** Send a debounced full-reload to the browser */
       function scheduleReload() {
         if (timers.reload) clearTimeout(timers.reload);
         timers.reload = setTimeout(() => {
           timers.reload = undefined;
+          invalidateLinkedModules();
           console.log("[knarr] Linked package updated, reloading");
           server.hot.send({ type: "full-reload", path: "*" });
         }, 200);
       }
 
-      /** Invalidate changed module and send debounced full-reload */
-      function invalidateAndReload(changedPath: string) {
-        const normalized = normalize(changedPath);
-        const mods = server.moduleGraph.getModulesByFile(normalized);
-        if (mods) {
-          mods.forEach((m) => server.moduleGraph.invalidateModule(m));
-        }
-        scheduleReload();
+      function linkedPackageDirs(): string[] {
+        return [...watchedPackages].flatMap((pkg) => {
+          const linkPath = join(nodeModulesDir, pkg);
+          return [linkPath, realpathOrSelf(linkPath)].map((dir) => `${normalizePath(dir)}/`);
+        });
       }
 
-      /** Invalidate all cached modules for linked packages (polling fallback) */
       function invalidateLinkedModules() {
-        for (const [url, mod] of server.moduleGraph.urlToModuleMap) {
-          for (const pkg of watchedPackages) {
-            if (url.includes(pkg)) {
-              server.moduleGraph.invalidateModule(mod);
-              break;
-            }
-          }
+        const dirs = linkedPackageDirs();
+        const seen = new Set<ModuleNode>();
+        const timestamp = Date.now();
+        for (const [file, mods] of server.moduleGraph.fileToModulesMap) {
+          const normalizedFile = normalizePath(file);
+          if (!dirs.some((dir) => normalizedFile.startsWith(dir))) continue;
+          for (const mod of mods) server.moduleGraph.invalidateModule(mod, seen, timestamp, true);
         }
-        scheduleReload();
       }
 
       server.watcher.add(knarrStateFile);
@@ -354,7 +358,7 @@ export default function knarrPlugin(options: KnarrVitePluginOptions = {}): Plugi
           if (hasNew) {
             scheduleRestart("New package linked");
           } else {
-            invalidateLinkedModules();
+            scheduleReload();
           }
           return;
         }
@@ -363,7 +367,7 @@ export default function knarrPlugin(options: KnarrVitePluginOptions = {}): Plugi
           normalizedChanged.includes(normalize(join(nodeModulesDir, pkg)))
         );
         if (isLinkedPackage) {
-          invalidateAndReload(changedPath);
+          scheduleReload();
         }
       }
 
@@ -386,7 +390,7 @@ export default function knarrPlugin(options: KnarrVitePluginOptions = {}): Plugi
               if (hasNew) {
                 scheduleRestart("New package linked (polling fallback)");
               } else {
-                invalidateLinkedModules();
+                scheduleReload();
               }
             }
           } catch {

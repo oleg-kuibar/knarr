@@ -557,7 +557,7 @@ function topoSort(
 
 ### `CycleError`
 
-Error thrown when a dependency cycle is detected during topological sort.
+Error thrown when a dependency cycle is detected during topological sort. `cycle` is one dependency path around the cycle, starting and ending with the same node (`["a", "b", "a"]`), and the message joins it with arrows: `Dependency cycle detected: a → b → a`.
 
 ```typescript
 class CycleError extends Error {

@@ -9,7 +9,12 @@ import { writeConsumerState } from "./helpers/consumer-state.js";
 type ManagedPath = string | RegExp;
 type Compiler = Parameters<KnarrWebpackPlugin["apply"]>[0];
 
-function createFakeCompiler(options: { context?: string; snapshot?: { managedPaths?: ManagedPath[] } } = {}) {
+type WatchOptions = { ignored?: unknown };
+
+function createFakeCompiler(
+  options: { context?: string; snapshot?: { managedPaths?: ManagedPath[] } } = {},
+  bundler: "webpack" | "rspack" = "webpack",
+) {
   const taps = {
     afterEnvironment: [] as (() => void)[],
     watchRun: [] as ((compiler: Compiler) => Promise<void>)[],
@@ -17,9 +22,12 @@ function createFakeCompiler(options: { context?: string; snapshot?: { managedPat
     watchClose: [] as (() => void)[],
   };
   const invalidate = vi.fn();
+  const watch = vi.fn((_watchOptions: WatchOptions, _handler: never) => undefined);
   const warnings: string[] = [];
   const compiler: Compiler = {
     options,
+    watch,
+    ...(bundler === "rspack" && { rspack: {} }),
     watching: { invalidate },
     getInfrastructureLogger: () => ({
       warn: (message: string) => {
@@ -39,6 +47,7 @@ function createFakeCompiler(options: { context?: string; snapshot?: { managedPat
   return {
     compiler,
     invalidate,
+    watch,
     warnings,
     environment: () => taps.afterEnvironment.forEach((fn) => fn()),
     watchRun: () => Promise.all(taps.watchRun.map((fn) => fn(compiler))),
@@ -64,8 +73,12 @@ function isManaged(paths: ManagedPath[] | undefined, path: string): boolean {
 
 let fakes: ReturnType<typeof createFakeCompiler>[] = [];
 
-function applyPlugin(plugin: KnarrWebpackPlugin, options?: Parameters<typeof createFakeCompiler>[0]) {
-  const fake = createFakeCompiler(options);
+function applyPlugin(
+  plugin: KnarrWebpackPlugin,
+  options?: Parameters<typeof createFakeCompiler>[0],
+  bundler?: Parameters<typeof createFakeCompiler>[1],
+) {
+  const fake = createFakeCompiler(options, bundler);
   fakes.push(fake);
   plugin.apply(fake.compiler);
   return fake;
@@ -221,6 +234,56 @@ describe("KnarrWebpackPlugin snapshot", () => {
       join(root, "node_modules", "@scope/lib"),
       join(root, "node_modules", "other-linked"),
     ]);
+  });
+});
+
+describe("KnarrWebpackPlugin watchOptions.ignored", () => {
+  function startWatching(fake: ReturnType<typeof createFakeCompiler>, watchOptions: WatchOptions) {
+    fake.compiler.watch?.(watchOptions, undefined as never);
+    return fake.watch.mock.calls[0]?.[0];
+  }
+
+  it("lets rspack watch linked packages while it still ignores the rest of node_modules and .git", () => {
+    const fake = applyPlugin(new KnarrWebpackPlugin({ root }), {}, "rspack");
+    fake.environment();
+    const { ignored } = startWatching(fake, {}) ?? {};
+    if (typeof ignored !== "function") throw new Error(`expected an ignored function, got ${String(ignored)}`);
+
+    const cases: [string, boolean][] = [
+      ["/app/node_modules/react/index.js", true],
+      ["C:\\app\\node_modules\\react\\index.js", true],
+      ["/app/.git/HEAD", true],
+      ["/app/node_modules/@scope/lib/.git/HEAD", true],
+      ["/app/node_modules/other-linked-fork/index.js", true],
+      ["/app/src/index.js", false],
+      ["/app/node_modules", false],
+      ["/app/node_modules/@scope/lib", false],
+      ["/app/node_modules/@scope/lib/dist/index.js", false],
+      ["C:\\app\\node_modules\\other-linked\\index.js", false],
+      ["/app/node_modules/.pnpm/@scope+lib@1.0.0/node_modules/@scope/lib/index.js", false],
+    ];
+    for (const [path, expected] of cases) expect(ignored(path), path).toBe(expected);
+  });
+
+  it("ignores all of node_modules on rspack while nothing is linked", async () => {
+    await rm(stateFile());
+    const fake = applyPlugin(new KnarrWebpackPlugin({ root }), {}, "rspack");
+    fake.environment();
+    const { ignored } = startWatching(fake, {}) ?? {};
+    if (typeof ignored !== "function") throw new Error("expected an ignored function");
+    expect(ignored("/app/node_modules/")).toBe(true);
+    expect(ignored("/app/node_modules/@scope/lib/index.js")).toBe(true);
+  });
+
+  it("keeps a watchOptions.ignored the user set", () => {
+    const fake = applyPlugin(new KnarrWebpackPlugin({ root }), {}, "rspack");
+    const userOptions = { ignored: /dist/ };
+    expect(startWatching(fake, userOptions)).toBe(userOptions);
+  });
+
+  it("leaves webpack's watch alone, since webpack ignores nothing by default", () => {
+    const fake = applyPlugin(new KnarrWebpackPlugin({ root }));
+    expect(fake.compiler.watch).toBe(fake.watch);
   });
 });
 
