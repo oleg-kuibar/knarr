@@ -8,7 +8,7 @@ import {
   findTargetSharers,
   findUnrecordedCopy,
   handBackupToSharers,
-  mustKeepLinkTarget,
+  keepsInstalledCopy,
   linkedTargetIsKnarrCopy,
   listInterruptedLinks,
   removeInjected,
@@ -171,13 +171,12 @@ async function removeUnrecordedCopy(consumerPath: string, packageName: string): 
     await discardBackup(consumerPath, packageName);
     warnStillShared(packageName, sharers);
   } else if (kind === "restorable") {
-    const restored = await copyBackupIntoPlace(consumerPath, packageName, packageManager);
-    await discardBackup(consumerPath, packageName);
-    if (!restored) {
+    if (await copyBackupIntoPlace(consumerPath, packageName, packageManager)) {
+      consola.success(`Restored original ${packageName} after an interrupted link`);
+    } else {
       warnCopyLeftInPlace(packageName, packageManager);
-      return false;
     }
-    consola.success(`Restored original ${packageName} after an interrupted link`);
+    await discardBackup(consumerPath, packageName);
   } else {
     await removeInjected(consumerPath, packageName, packageManager);
   }
@@ -194,7 +193,7 @@ async function removeUnrecordedCopy(consumerPath: string, packageName: string): 
 
 function warnCopyLeftInPlace(packageName: string, packageManager: PackageManager): void {
   consola.warn(
-    `node_modules/${packageName} is a link to a copy Knarr injected, but this project has no record or backup of it. Another project may use that copy, so Knarr left it in place. To get the original back, delete the link's target and reinstall with ${packageManager}.`
+    `node_modules/${packageName} is a link to a copy Knarr injected, but this project has no record of it or no backup of the original. Another project may use that copy, so Knarr left it in place. To get the original back, delete the link's target and reinstall with ${packageManager}.`
   );
 }
 
@@ -254,7 +253,7 @@ async function removeLinkedPackage(consumerPath: string, packageName: string, li
   }
 
   if (!restored && !reinstalled && !keepsShared) {
-    if (await mustKeepLinkTarget(consumerPath, packageName, link.packageManager, link.version)) {
+    if (await keepsInstalledCopy(consumerPath, packageName, link.packageManager, link.version)) {
       warnCopyLeftInPlace(packageName, link.packageManager);
     } else {
       await removeInjected(consumerPath, packageName, link.packageManager, link.version);

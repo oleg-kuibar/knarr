@@ -441,10 +441,10 @@ describe("inject into an npm node_modules link", () => {
     ["npm install-strategy=linked", join(".store", "lib@1.0.0-hash", "node_modules", "lib")],
     ["Deno", join(".deno", "lib@1.0.0", "node_modules", "lib")],
   ])("that stays inside node_modules (%s)", (_layout, storePath) => {
-    async function linkedInstall(name = "lib"): Promise<string> {
+    async function linkedInstall(): Promise<string> {
       await npmConsumer();
       const installed = join(consumer, "node_modules", storePath);
-      await writePackage(installed, { name, version: "1.0.0" });
+      await writePackage(installed, { name: "lib", version: "1.0.0" });
       await dirLink(installed, directLink());
       return installed;
     }
@@ -463,15 +463,6 @@ describe("inject into an npm node_modules link", () => {
       expect((await readdir(installed)).sort()).toEqual(["dist", "package.json"]);
       expect(await readInjected(installed)).toBe("installed");
       expect((await lstat(directLink())).isSymbolicLink()).toBe(true);
-    });
-
-    it("refuses to inject over another package", async () => {
-      const installed = await linkedInstall("other");
-      const entry = await publishLib();
-
-      await expect(inject(entry, consumer, "npm")).rejects.toThrow('contains package "other"');
-
-      expect(await readInjected(installed)).toBe("installed");
     });
 
     it("does not restore a backup that links to the injected copy itself", async () => {

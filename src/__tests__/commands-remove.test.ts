@@ -411,9 +411,98 @@ describe("a backup that an older Knarr made from a link inside node_modules", ()
     const first = await removeLib();
     expect(first.stderr).toContain("left it in place");
     expect(await exists(backupDir())).toBe(false);
+  });
+
+  it("resets an unrecorded link and its registry entry in one run", async () => {
+    await linkedByOlderKnarr();
+    const state = await readJson(statePath());
+    await writeJson(statePath(), { ...state, links: {} });
 
     const reset = await runCli(resetCommand, ["--yes"], { cwd: sb.consumer, flags: [] });
+
     expect(reset.exitCode).toBeUndefined();
+    expect(reset.stderr).toContain("left it in place");
+    expect((await registry())["test-lib"]).toBeUndefined();
+    expect((await lstat(stored())).isDirectory()).toBe(true);
+  });
+
+  it("keeps a package first installed after a link made before markers", async () => {
+    await linkLib(sb);
+    await makeLinkPreMarker();
+    await mkdir(stored(), { recursive: true });
+    await writeJson(join(stored(), "package.json"), { name: "test-lib", version: "0.6.0" });
+    await linkTo(stored(), installed());
+
+    await removeLib();
+
+    expect(await installedVersion()).toBe("0.6.0");
+    expect((await lstat(stored())).isDirectory()).toBe(true);
+  });
+
+  it("does not write an old backup into the directory behind a newer link", async () => {
+    await installOriginal();
+    await linkLib(sb);
+    await makeLinkPreMarker();
+    await mkdir(stored(), { recursive: true });
+    await writeJson(join(stored(), "package.json"), { name: "test-lib", version: "0.6.0" });
+    await linkTo(stored(), installed());
+
+    await removeLib();
+
+    expect((await readJson(join(stored(), "package.json"))).version).toBe("0.6.0");
+  });
+
+  it("resets when the link now leads to another package", async () => {
+    await linkLib(sb);
+    const foreign = join(sb.consumer, "node_modules", ".store", "other");
+    await mkdir(foreign, { recursive: true });
+    await writeJson(join(foreign, "package.json"), { name: "other", version: "2.0.0" });
+    await linkTo(foreign, installed());
+
+    const reset = await runCli(resetCommand, ["--yes"], { cwd: sb.consumer, flags: [] });
+
+    expect(reset.exitCode).toBeUndefined();
+    expect((await readJson(join(foreign, "package.json"))).name).toBe("other");
+  });
+});
+
+describe("an npm linked workspace whose member links to the same installed copy", () => {
+  const stored = () => join(sb.consumer, "node_modules", ".store", "test-lib@0.5.0-hash", "node_modules", "test-lib");
+  const member = () => join(sb.consumer, "packages", "app");
+  const memberInstalled = () => join(member(), "node_modules", "test-lib");
+  const storedVersion = async () => (await readJson(join(stored(), "package.json"))).version;
+  const linkType = platform() === "win32" ? "junction" : "dir";
+
+  beforeEach(async () => {
+    await mkdir(stored(), { recursive: true });
+    await writeJson(join(stored(), "package.json"), { name: "test-lib", version: "0.5.0" });
+    await mkdir(join(member(), "node_modules"), { recursive: true });
+    await writeJson(join(member(), "package.json"), { name: "app", version: "1.0.0", dependencies: { "test-lib": "^0.5.0" } });
+    await writeJson(join(member(), "package-lock.json"), { lockfileVersion: 3 });
+    await symlink(stored(), installed(), linkType);
+    await symlink(stored(), memberInstalled(), linkType);
+    await linkLib(sb);
+    const use = await runCli(useCommand, [sb.lib, "--skip-build", "--yes"], { cwd: member() });
+    expect(use.exitCode).toBeUndefined();
+  });
+
+  it("gives both their links back and the store its original", async () => {
+    await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer });
+    await runCli(removeCommand, ["test-lib"], { cwd: member() });
+
+    expect(await storedVersion()).toBe("0.5.0");
+    expect((await lstat(installed())).isSymbolicLink()).toBe(true);
+    expect((await lstat(memberInstalled())).isSymbolicLink()).toBe(true);
+    expect(await realpath(memberInstalled())).toBe(await realpath(stored()));
+  });
+
+  it("restores the store when an install has linked the member again", async () => {
+    await rm(memberInstalled(), { recursive: true });
+    await symlink(stored(), memberInstalled(), linkType);
+
+    await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer });
+
+    expect(await storedVersion()).toBe("0.5.0");
   });
 });
 
