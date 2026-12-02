@@ -527,8 +527,8 @@ describe("atomicWriteFile", () => {
 
     await atomicWriteFile(path, '{"a":1}');
 
-    expect((await lstat(path)).mode & 0o777).toBe(mode);
     expect(await readFile(path, "utf-8")).toBe('{"a":1}');
+    expect((await lstat(path)).mode & 0o777).toBe(mode);
   });
 
   it("writes while another process holds the file open", async () => {
