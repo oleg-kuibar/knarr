@@ -502,7 +502,7 @@ async function configureBundler(
     const viteResult = await addKnarrVitePlugin(bundler.configFile);
     if (viteResult.modified) {
       consola.success(`Added knarr plugin to ${basename(bundler.configFile)}`);
-      await installKnarrDevDependency(packageManager);
+      await installKnarrDevDependency(consumerPath, packageManager);
     } else if (viteResult.error) {
       manual(`Add to ${basename(bundler.configFile)} manually: import knarr from "knarr/vite" and plugins: [knarr()]`);
     }
