@@ -8,7 +8,7 @@ import {
   findTargetSharers,
   findUnrecordedCopy,
   handBackupToSharers,
-  isVirtualStoreCopy,
+  mustKeepLinkTarget,
   linkedTargetIsKnarrCopy,
   listInterruptedLinks,
   removeInjected,
@@ -171,8 +171,12 @@ async function removeUnrecordedCopy(consumerPath: string, packageName: string): 
     await discardBackup(consumerPath, packageName);
     warnStillShared(packageName, sharers);
   } else if (kind === "restorable") {
-    if (!(await copyBackupIntoPlace(consumerPath, packageName, packageManager))) return false;
+    const restored = await copyBackupIntoPlace(consumerPath, packageName, packageManager);
     await discardBackup(consumerPath, packageName);
+    if (!restored) {
+      warnCopyLeftInPlace(packageName, packageManager);
+      return false;
+    }
     consola.success(`Restored original ${packageName} after an interrupted link`);
   } else {
     await removeInjected(consumerPath, packageName, packageManager);
@@ -250,7 +254,7 @@ async function removeLinkedPackage(consumerPath: string, packageName: string, li
   }
 
   if (!restored && !reinstalled && !keepsShared) {
-    if (await isVirtualStoreCopy(consumerPath, packageName, link.packageManager, link.version)) {
+    if (await mustKeepLinkTarget(consumerPath, packageName, link.packageManager, link.version)) {
       warnCopyLeftInPlace(packageName, link.packageManager);
     } else {
       await removeInjected(consumerPath, packageName, link.packageManager, link.version);
@@ -282,7 +286,7 @@ async function removeLinkedPackage(consumerPath: string, packageName: string, li
   }
 
   await removeLink(consumerPath, packageName);
-  if (restored || reinstalled || keepsShared) await discardBackup(consumerPath, packageName);
+  if (link.backupExists || reinstalled || keepsShared) await discardBackup(consumerPath, packageName);
   await unregisterConsumer(packageName, consumerPath).catch(warnOnRefusedRegistryWrite);
 
   await removeUnusedVitePlugin(consumerPath, bundler);

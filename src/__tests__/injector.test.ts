@@ -437,6 +437,57 @@ describe("inject into an npm node_modules link", () => {
     expect(await readFile(join(outside, "src", "index.ts"), "utf-8")).toBe("export {}");
   });
 
+  describe.each([
+    ["npm install-strategy=linked", join(".store", "lib@1.0.0-hash", "node_modules", "lib")],
+    ["Deno", join(".deno", "lib@1.0.0", "node_modules", "lib")],
+  ])("that stays inside node_modules (%s)", (_layout, storePath) => {
+    async function linkedInstall(name = "lib"): Promise<string> {
+      await npmConsumer();
+      const installed = join(consumer, "node_modules", storePath);
+      await writePackage(installed, { name, version: "1.0.0" });
+      await dirLink(installed, directLink());
+      return installed;
+    }
+
+    it("backs up the files behind the link and restores them", async () => {
+      const installed = await linkedInstall();
+      const entry = await publishLib({ bin: { lib: "dist/index.js" } });
+
+      expect(await backupExisting(consumer, "lib", "npm")).toBe(true);
+      await inject(entry, consumer, "npm");
+      expect(await readInjected(installed)).toBe("linked");
+      expect((await lstat(directLink())).isSymbolicLink()).toBe(true);
+
+      expect(await copyBackupIntoPlace(consumer, "lib", "npm", "1.0.0")).toBe(true);
+
+      expect((await readdir(installed)).sort()).toEqual(["dist", "package.json"]);
+      expect(await readInjected(installed)).toBe("installed");
+      expect((await lstat(directLink())).isSymbolicLink()).toBe(true);
+    });
+
+    it("refuses to inject over another package", async () => {
+      const installed = await linkedInstall("other");
+      const entry = await publishLib();
+
+      await expect(inject(entry, consumer, "npm")).rejects.toThrow('contains package "other"');
+
+      expect(await readInjected(installed)).toBe("installed");
+    });
+
+    it("does not restore a backup that links to the injected copy itself", async () => {
+      const installed = await linkedInstall();
+      const entry = await publishLib();
+      await inject(entry, consumer, "npm");
+      await mkdir(join(consumer, ".knarr", "backups"), { recursive: true });
+      await dirLink(installed, getConsumerBackupPath(consumer, "lib"));
+
+      expect(await copyBackupIntoPlace(consumer, "lib", "npm", "1.0.0")).toBe(false);
+
+      expect((await lstat(installed)).isSymbolicLink()).toBe(false);
+      expect(await readInjected(directLink())).toBe("linked");
+    });
+  });
+
   it("refuses a target whose scope directory links outside node_modules", async () => {
     await npmConsumer();
     await dirLink(outside, join(consumer, "node_modules", "@scope"));

@@ -524,11 +524,12 @@ export async function copyBackupIntoPlace(
 
   await assertPackageParentInNodeModules(consumerPath, packageName);
   const targetDir = await resolveInjectionTarget(consumerPath, packageName, pm, version);
+  const restoresDirectory = (await lstat(backupDir)).isDirectory();
+  if (!restoresDirectory && isBehindLink(consumerPath, packageName, targetDir)) return false;
   const currentPkg = await readPackageJson(targetDir);
   if (currentPkg) {
     await removeBinLinks(consumerPath, currentPkg);
   }
-  const restoresDirectory = (await lstat(backupDir)).isDirectory();
   if ((await entryKind(targetDir)) === "directory") {
     await ensureInjectedMarker(targetDir, packageName);
     await removeAllButMarker(targetDir);
@@ -550,6 +551,10 @@ export async function copyBackupIntoPlace(
   }
   if (restoresDirectory) await removeDir(join(targetDir, INJECTED_MARKER));
   return true;
+}
+
+function isBehindLink(consumerPath: string, packageName: string, targetDir: string): boolean {
+  return resolve(targetDir) !== resolve(getNodeModulesPackagePath(consumerPath, packageName));
 }
 
 export interface UnrecordedCopy {
@@ -583,17 +588,15 @@ export async function listInterruptedLinks(consumerPath: string, state: Consumer
   return interrupted;
 }
 
-export async function isVirtualStoreCopy(
+export async function mustKeepLinkTarget(
   consumerPath: string,
   packageName: string,
   pm: PackageManager,
   version: string
 ): Promise<boolean> {
   const targetDir = await resolveInjectionTarget(consumerPath, packageName, pm, version, { warnOnFallback: false });
-  return (
-    resolve(targetDir) !== resolve(getNodeModulesPackagePath(consumerPath, packageName)) &&
-    (await isInjectedCopy(targetDir))
-  );
+  if (!isBehindLink(consumerPath, packageName, targetDir)) return false;
+  return (await isInjectedCopy(targetDir)) || (await entryKind(await resolveBackupDir(consumerPath, packageName))) === "link";
 }
 
 async function classifyUnrecordedCopy(
@@ -632,7 +635,7 @@ export async function removeInjected(
   }
   if (!isDryRun() && (await entryKind(targetDir)) === "directory") await removeAllButMarker(targetDir);
   await removeDir(targetDir);
-  if (resolve(targetDir) !== resolve(directPath)) {
+  if (isBehindLink(consumerPath, packageName, targetDir)) {
     await removeDir(directPath);
   }
 }
@@ -751,7 +754,7 @@ export async function resolveInjectionTarget(
     if (resolvedPackageManager.layout === "bun") {
       return resolveBunTarget(consumerPath, directPath, packageName);
     }
-    return directPath;
+    return resolveLinkInsideNodeModules(consumerPath, directPath, packageName);
   }
 
   if ((await entryKind(directPath)) === "directory") return directPath;
@@ -778,7 +781,7 @@ export async function resolveInjectionTarget(
       // The consumer's own node_modules/<pkg> link: check the name only. A different
       // version here is expected after the library bumps its version mid-development.
       // Scanned virtual-store candidates (no direct link) still require the version.
-      await validateResolvedPackageIdentity(realPath, packageName, undefined, storeKind);
+      await validateResolvedPackageIdentity(realPath, packageName, undefined, storeKindLabel(storeKind));
       verbose(`[inject] ${storeKindLabel(storeKind)}: resolved symlink → ${realPath}`);
       return realPath;
     }
@@ -906,6 +909,19 @@ function storeKindLabel(kind: "pnpm" | "yarn-pnpm"): string {
   return kind === "pnpm" ? "pnpm" : "Yarn pnpm-linker";
 }
 
+async function resolveLinkInsideNodeModules(
+  consumerPath: string,
+  directPath: string,
+  packageName: string
+): Promise<string> {
+  if ((await entryKind(directPath)) !== "link" || !(await exists(directPath))) return directPath;
+  if (!(await resolvesInside(join(consumerPath, "node_modules"), directPath))) return directPath;
+  const realPath = await realpath(directPath);
+  await validateResolvedPackageIdentity(realPath, packageName, undefined, "node_modules link");
+  verbose(`[inject] node_modules link: resolved symlink → ${realPath}`);
+  return realPath;
+}
+
 async function resolveBunTarget(
   consumerPath: string,
   directPath: string,
@@ -957,9 +973,8 @@ async function validateResolvedPackageIdentity(
   targetDir: string,
   packageName: string,
   version: string | undefined,
-  storeKind: "pnpm" | "yarn-pnpm" | "Bun isolated"
+  label: string
 ): Promise<void> {
-  const label = storeKind === "Bun isolated" ? storeKind : storeKindLabel(storeKind);
   const pkg = await readPackageJson(targetDir);
   if (!pkg) return;
   if (pkg.name && pkg.name !== packageName) {

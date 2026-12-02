@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { chmod, cp, lstat, mkdir, readFile, readdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { platform } from "node:os";
 import removeCommand from "../commands/remove.js";
 import resetCommand from "../commands/reset.js";
@@ -326,6 +326,94 @@ describe("knarr remove", () => {
 
     await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer });
     expect(await readFile(css, "utf-8")).not.toContain("test-lib");
+  });
+});
+
+describe("a backup that an older Knarr made from a link inside node_modules", () => {
+  const stored = () => join(sb.consumer, "node_modules", ".store", "test-lib@0.5.0-hash", "node_modules", "test-lib");
+
+  async function linkTo(target: string, path: string): Promise<void> {
+    await rm(path, { recursive: true, force: true });
+    await symlink(target, path, platform() === "win32" ? "junction" : "dir");
+  }
+
+  async function linkedByOlderKnarr(): Promise<void> {
+    await mkdir(stored(), { recursive: true });
+    await writeJson(join(stored(), "package.json"), { name: "test-lib", version: "0.5.0" });
+    await linkTo(stored(), installed());
+    await linkLib(sb);
+    await linkTo(stored(), backupDir());
+  }
+
+  const removeLib = () => runCli(removeCommand, ["test-lib"], { cwd: sb.consumer, flags: [] });
+
+  it("leaves the linked copy, says so, and drops the backup", async () => {
+    await linkedByOlderKnarr();
+
+    const run = await removeLib();
+
+    expect(run.exitCode).toBeUndefined();
+    expect(run.stderr).toContain("left it in place");
+    expect(run.stdout).not.toContain("Restored");
+    expect((await lstat(stored())).isDirectory()).toBe(true);
+    expect((await lstat(installed())).isSymbolicLink()).toBe(true);
+    expect(await exists(backupDir())).toBe(false);
+  });
+
+  it("keeps a package reinstalled over a link made before markers", async () => {
+    await linkedByOlderKnarr();
+    await makeLinkPreMarker();
+    await rm(join(stored(), "dist"), { recursive: true });
+    await writeJson(join(stored(), "package.json"), { name: "test-lib", version: "0.5.0" });
+
+    await removeLib();
+
+    expect(await installedVersion()).toBe("0.5.0");
+    expect((await lstat(stored())).isDirectory()).toBe(true);
+  });
+
+  it("does not write the link over the package the install moved to", async () => {
+    await linkedByOlderKnarr();
+    await makeLinkPreMarker();
+    const moved = join(sb.consumer, "node_modules", ".store", "test-lib@0.6.0-hash", "node_modules", "test-lib");
+    await mkdir(moved, { recursive: true });
+    await writeJson(join(moved, "package.json"), { name: "test-lib", version: "0.6.0" });
+    await linkTo(moved, installed());
+    await rm(stored(), { recursive: true });
+
+    await removeLib();
+
+    expect(await installedVersion()).toBe("0.6.0");
+    expect((await lstat(moved)).isDirectory()).toBe(true);
+  });
+
+  it("keeps a link to a source directory outside the project", async () => {
+    const source = join(dirname(sb.consumer), "workspace-source");
+    await mkdir(source, { recursive: true });
+    await writeJson(join(source, "package.json"), { name: "test-lib", version: "0.5.0" });
+    await linkTo(source, installed());
+    await linkLib(sb);
+    await makeLinkPreMarker();
+    await linkTo(source, installed());
+
+    await removeLib();
+
+    expect(await installedVersion()).toBe("0.5.0");
+    expect((await lstat(installed())).isSymbolicLink()).toBe(true);
+    expect(await exists(join(source, "package.json"))).toBe(true);
+  });
+
+  it("drops the backup of an unrecorded link, so a later reset succeeds", async () => {
+    await linkedByOlderKnarr();
+    const state = await readJson(statePath());
+    await writeJson(statePath(), { ...state, links: {} });
+
+    const first = await removeLib();
+    expect(first.stderr).toContain("left it in place");
+    expect(await exists(backupDir())).toBe(false);
+
+    const reset = await runCli(resetCommand, ["--yes"], { cwd: sb.consumer, flags: [] });
+    expect(reset.exitCode).toBeUndefined();
   });
 });
 
