@@ -186,6 +186,10 @@ describe("pruneHistory", () => {
     expect(resolveHistoryLimit()).toBe(3);
     expect(resolveHistoryLimit(7)).toBe(7);
   });
+
+  it.each([Number.NaN, -1, 1.5, Number.POSITIVE_INFINITY])("refuses %s as a history limit", (limit) => {
+    expect(() => resolveHistoryLimit(limit)).toThrow("historyLimit must be a whole number of 0 or more");
+  });
 });
 
 describe("restoreHistoryEntry", () => {

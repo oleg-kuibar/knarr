@@ -48,7 +48,7 @@ export async function captureHistory(
   const historyDir = getStoreHistoryPath(name, version);
   const entryDir = getHistoryEntryPath(name, version, buildId);
 
-  const limit = historyLimit ?? DEFAULT_HISTORY_LIMIT;
+  const limit = resolveHistoryLimit(historyLimit);
   const historyMeta = JSON.stringify({ ...meta, replacedAt: new Date().toISOString() }, null, 2);
 
   if (await exists(entryDir)) {
@@ -196,6 +196,7 @@ export async function swapStoreEntry(
   staged: { dir: string; buildId: string },
   historyLimit?: number
 ): Promise<void> {
+  const limit = resolveHistoryLimit(historyLimit);
   const storeEntryDir = getStoreEntryPath(name, version);
   const oldDir = publishTempDir(storeEntryDir, "old");
   const oldHistoryDir = join(oldDir, "history");
@@ -217,7 +218,7 @@ export async function swapStoreEntry(
   try {
     await removeDir(getHistoryEntryPath(name, version, staged.buildId));
     const oldBuildId = (await readMetaFile(join(oldDir, ".knarr-meta.json")).catch(() => null))?.buildId;
-    if (oldBuildId !== staged.buildId) await captureHistory(name, version, oldDir, historyLimit);
+    if (oldBuildId !== staged.buildId) await captureHistory(name, version, oldDir, limit);
     await removeDir(oldDir);
   } catch (err) {
     consola.warn(
@@ -291,7 +292,11 @@ export async function pruneHistory(
   return removed;
 }
 
-/** Resolve the effective history limit from config or default */
+/** Resolve the effective history limit from config or default. Throws for anything but a whole number of 0 or more. */
 export function resolveHistoryLimit(configValue?: number): number {
-  return configValue ?? DEFAULT_HISTORY_LIMIT;
+  const limit = configValue ?? DEFAULT_HISTORY_LIMIT;
+  if (!Number.isInteger(limit) || limit < 0) {
+    throw new Error(`historyLimit must be a whole number of 0 or more, got ${String(limit)}`);
+  }
+  return limit;
 }

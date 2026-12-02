@@ -1,17 +1,21 @@
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { availableParallelism } from "node:os";
 import pLimit from "./concurrency.js";
 import { verbose } from "./logger.js";
+import { isExecutable } from "./fs.js";
 import { normalizePath } from "./paths.js";
 
 /** Concurrency limit for parallel file reads in computeContentHash */
 const limit = pLimit(Math.max(availableParallelism(), 8));
 
+const EXECUTABLE_MARK = Buffer.from([0, 0x78]);
+
 /**
  * Compute a SHA-256 content hash for a list of files.
- * The hash is deterministic: sorted by relative path, each entry is `path\0content`.
+ * The hash is deterministic: sorted by relative path, each entry is `path\0content`, with a mark after
+ * the path of an executable file.
  * Reads files in parallel (up to CPU count concurrent) then feeds into hash in sorted order.
  */
 export async function computeContentHash(
@@ -39,10 +43,11 @@ export async function computeContentHash(
         if (override !== undefined) {
           return {
             rel,
+            executable: false,
             content: Buffer.isBuffer(override) ? override : Buffer.from(override),
           };
         }
-        return { rel, content: await readFile(file) };
+        return { rel, content: await readFile(file), executable: isExecutable(await stat(file)) };
       })
     )
   );
@@ -55,8 +60,9 @@ export async function computeContentHash(
   // invalidate every existing store entry for no meaningful speedup.
   const hash = createHash("sha256");
   const lenBuf = Buffer.alloc(4);
-  for (const { rel, content } of contents) {
+  for (const { rel, content, executable } of contents) {
     hash.update(rel);
+    if (executable) hash.update(EXECUTABLE_MARK);
     hash.update("\0");
     // Length-prefix content to prevent ambiguity between consecutive entries
     // (without this, file A's content could blend into file B's path)

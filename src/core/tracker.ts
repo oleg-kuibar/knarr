@@ -26,6 +26,8 @@ import {
   CONSUMERS_REGISTRY_VERSION,
   parseConsumerState,
   parseConsumersRegistry,
+  validatePackageIdentity,
+  validatePackageName,
 } from "../utils/validators.js";
 import { isJsonObject, ownRecord, parseJson } from "../utils/json.js";
 
@@ -148,6 +150,7 @@ export async function addLink(
   packageName: string,
   entry: LinkEntry
 ): Promise<void> {
+  validatePackageIdentity(packageName, entry.version);
   await updateConsumerState(consumerPath, (state) => {
     state.links[packageName] = entry;
   });
@@ -298,6 +301,7 @@ export async function registerConsumer(
   packageName: string,
   consumerPath: string
 ): Promise<void> {
+  validatePackageName(packageName);
   const regPath = getConsumersPath();
   const normalized = normalizePath(consumerPath);
   if (await isRegistered(packageName, normalized)) return;

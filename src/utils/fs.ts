@@ -299,6 +299,10 @@ export interface TreeDiff {
   unchanged: number;
 }
 
+export function isExecutable({ mode }: { mode: number }): boolean {
+  return (mode & 0o111) !== 0;
+}
+
 async function compareFile(rel: string, srcFile: string, destFile: string): Promise<"same" | "missing" | "modified"> {
   try {
     const [srcStat, destStat] = await Promise.all([stat(srcFile), lstat(destFile)]);
@@ -308,6 +312,10 @@ async function compareFile(rel: string, srcFile: string, destFile: string): Prom
     }
     if (srcStat.size !== destStat.size) {
       verbose(`[copy] ${rel} (size differs: ${srcStat.size} vs ${destStat.size})`);
+      return "modified";
+    }
+    if (isExecutable(srcStat) && !isExecutable(destStat)) {
+      verbose(`[copy] ${rel} (became executable)`);
       return "modified";
     }
     if (await sameContent(srcFile, destFile, srcStat.size)) {

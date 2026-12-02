@@ -1,6 +1,6 @@
 import { readFile, realpath, stat } from "node:fs/promises";
 import { createHash } from "node:crypto";
-import { delimiter, join, relative, dirname, resolve } from "node:path";
+import { basename, delimiter, join, relative, dirname, resolve } from "node:path";
 import { killProcessTree, spawnShell } from "../utils/shell.js";
 import { platform } from "node:os";
 import { consola } from "../utils/console.js";
@@ -11,8 +11,8 @@ import { getKnarrHome, getStoreEntryPath, getStoreMetaPath } from "../utils/path
 import { resolvePackFiles } from "../utils/pack-list.js";
 import { computeContentHash } from "../utils/hash.js";
 import { copyWithCoW, ensureDir, ensurePrivateDir, removeDir, exists, atomicWriteFile } from "../utils/fs.js";
-import { swapStoreEntry, withStoreEntryLock } from "./history.js";
-import { getStoreEntry, publishTempDir } from "./store.js";
+import { resolveHistoryLimit, swapStoreEntry, withStoreEntryLock } from "./history.js";
+import { getStoreEntry, publishTempDir, publishTempDirStartedAt } from "./store.js";
 import { withFileLock } from "../utils/lockfile.js";
 import type { Catalogs } from "../utils/workspace.js";
 import { isDryRun, verbose } from "../utils/logger.js";
@@ -64,11 +64,12 @@ export async function publish(
   packageDir: string,
   options: PublishOptions = {}
 ): Promise<PublishResult> {
+  resolveHistoryLimit(options.historyLimit);
   const sourceDir = await realpath(packageDir).catch(() => resolve(packageDir));
   const sourceKey = createHash("sha256").update(sourceDir).digest("hex").slice(0, 16);
   return withFileLock(
     join(getKnarrHome(), "locks", `source-${sourceKey}`),
-    () => publishLocked(packageDir, options),
+    () => publishLocked(resolve(packageDir), options),
     { waitMs: publishLockWaitMs() }
   );
 }
@@ -207,6 +208,9 @@ async function storePackedFiles(
   const contentHash = await computeContentHash(hashFiles, publishDir, contentOverrides);
 
   const storeEntryDir = getStoreEntryPath(filePkg.name, filePkg.version);
+  if (publishTempDirStartedAt(basename(storeEntryDir)) !== null) {
+    throw new Error(`Cannot publish version ${filePkg.version}: it ends like a temporary directory of the Knarr store`);
+  }
   const upToDate = async (): Promise<PublishResult | null> => {
     if (options.force) return null;
     const meta = (await getStoreEntry(filePkg.name, filePkg.version))?.meta;
@@ -251,8 +255,7 @@ async function storePackedFiles(
         );
         await Promise.all([...uniqueDirs].map((d) => ensureDir(d)));
 
-        // Copy files in parallel
-        await Promise.all(
+        const copies = await Promise.allSettled(
           files.map((file) =>
             copyLimit(async () => {
               const rel = relative(publishDir, file);
@@ -272,6 +275,8 @@ async function storePackedFiles(
             })
           )
         );
+        const failed = copies.find((copy) => copy.status === "rejected");
+        if (failed) throw failed.reason;
 
         // If the manifest was generated or rewritten, ensure it lands in the store
         // even when the file list did not include package.json.
