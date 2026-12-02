@@ -358,7 +358,7 @@ export async function diffTrees(
   const srcRelPaths = new Set(srcFiles.map((f) => relative(srcDir, f)));
   for (const destFile of destFiles) {
     const rel = relative(destDir, destFile);
-    if (!srcRelPaths.has(rel) && rel !== INJECTED_MARKER &&!isInFlightCopyTemp(destFile)) {
+    if (!srcRelPaths.has(rel) && rel !== INJECTED_MARKER && !isInFlightCopyTemp(destFile)) {
       diff.extra.push(rel);
     }
   }
