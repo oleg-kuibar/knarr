@@ -1,7 +1,18 @@
 import { defineCommand } from "citty";
 import { resolve, basename } from "node:path";
 import { consola } from "../utils/console.js";
-import { copyBackupIntoPlace, discardBackup, findTargetSharers, findUnrecordedCopy, linkedTargetIsKnarrCopy, removeInjected } from "../core/injector.js";
+import {
+  copyBackupIntoPlace,
+  discardBackup,
+  findTargetSharers,
+  findUnrecordedCopy,
+  handBackupToSharers,
+  isVirtualStoreCopy,
+  linkedTargetIsKnarrCopy,
+  listInterruptedLinks,
+  removeInjected,
+} from "../core/injector.js";
+import type { TargetSharer } from "../core/injector.js";
 import { removeLink, readConsumerState, unreliableStateMessage, withLinkLock } from "../core/tracker.js";
 import { unregisterConsumer, warnOnRefusedRegistryWrite } from "../core/tracker.js";
 import { inspectProjectPackageManager } from "../utils/package-manager.js";
@@ -14,7 +25,7 @@ import { errorWithSuggestion } from "../utils/errors.js";
 import { UserError } from "../utils/user-error.js";
 import { isDryRun, verbose } from "../utils/logger.js";
 import { printDryRunReport } from "../utils/dry-run.js";
-import type { LinkEntry } from "../types.js";
+import type { LinkEntry, PackageManager } from "../types.js";
 
 export interface RemoveOutput {
   removedPackages: string[];
@@ -59,18 +70,20 @@ export default defineCommand({
     }
 
     if (args.all) {
-      const links = Object.entries(read.state.links);
+      const names = [
+        ...Object.keys(read.state.links),
+        ...(await listInterruptedLinks(consumerPath, read.state)),
+      ];
 
-      if (links.length === 0) {
+      if (names.length === 0) {
         consola.info("No linked packages to remove");
         output({ removedPackages: [], failedPackages: [], elapsed: timer.elapsedMs() } satisfies RemoveOutput);
         return;
       }
 
       if (!args.yes) {
-        const names = links.map(([name]) => name).join(", ");
         const confirmed = await consola.prompt(
-          `Remove ${links.length} linked package(s)? (${names})`,
+          `Remove ${names.length} linked package(s)? (${names.join(", ")})`,
           { type: "confirm" }
         );
         if (!confirmed || typeof confirmed === "symbol") {
@@ -82,10 +95,9 @@ export default defineCommand({
 
       const removedPackages: string[] = [];
       const failedPackages: string[] = [];
-      for (const [packageName] of links) {
+      for (const packageName of names) {
         try {
-          await removeSinglePackage(consumerPath, packageName);
-          removedPackages.push(packageName);
+          if (await removeSinglePackage(consumerPath, packageName)) removedPackages.push(packageName);
         } catch (err) {
           failedPackages.push(packageName);
           consola.warn(
@@ -146,13 +158,17 @@ async function removeUnrecordedCopy(consumerPath: string, packageName: string): 
   if (!nodeModulesCompatible) return false;
   const leftover = await findUnrecordedCopy(consumerPath, packageName);
   if (leftover === null) return false;
-  if (leftover === "shared") {
-    consola.warn(
-      `node_modules/${packageName} is a link to a copy Knarr injected, but this project has no record or backup of it. Another project may use that copy, so Knarr left it in place. To get the original back, delete the link's target and reinstall with ${packageManager}.`
-    );
+  const { kind, sharers } = leftover;
+  if (kind !== "restorable" && sharers.length > 0) return false;
+  if (kind === "linked") {
+    warnCopyLeftInPlace(packageName, packageManager);
     return false;
   }
-  if (leftover === "restorable") {
+  if (kind === "restorable" && sharers.length > 0) {
+    await handBackupToSharers(consumerPath, packageName, sharers);
+    await discardBackup(consumerPath, packageName);
+    warnStillShared(packageName, sharers);
+  } else if (kind === "restorable") {
     if (!(await copyBackupIntoPlace(consumerPath, packageName, packageManager))) return false;
     await discardBackup(consumerPath, packageName);
     consola.success(`Restored original ${packageName} after an interrupted link`);
@@ -168,6 +184,18 @@ async function removeUnrecordedCopy(consumerPath: string, packageName: string): 
   await unregisterConsumer(packageName, consumerPath).catch(warnOnRefusedRegistryWrite);
   await removeUnusedVitePlugin(consumerPath, bundler);
   return true;
+}
+
+function warnCopyLeftInPlace(packageName: string, packageManager: PackageManager): void {
+  consola.warn(
+    `node_modules/${packageName} is a link to a copy Knarr injected, but this project has no record or backup of it. Another project may use that copy, so Knarr left it in place. To get the original back, delete the link's target and reinstall with ${packageManager}.`
+  );
+}
+
+function warnStillShared(packageName: string, sharers: TargetSharer[]): void {
+  consola.warn(
+    `${packageName} is still linked in ${sharers.map((sharer) => sharer.consumerPath).join(", ")}, which uses the same installed copy, so Knarr left that copy in place. The original returns when it is removed there too.`
+  );
 }
 
 async function findEditedConfigs(
@@ -192,9 +220,7 @@ async function removeLinkedPackage(consumerPath: string, packageName: string, li
 
   let restored = false;
   if (keepsShared) {
-    consola.warn(
-      `${packageName} is still linked in ${sharers.map((sharer) => sharer.consumerPath).join(", ")}, which uses the same installed copy, so Knarr left that copy in place. The original returns when it is removed there too.`
-    );
+    warnStillShared(packageName, sharers);
   } else if (reinstalled) {
     consola.info(
       `${packageName} was reinstalled since it was linked, so Knarr kept the installed copy and dropped its older backup.`
@@ -220,7 +246,11 @@ async function removeLinkedPackage(consumerPath: string, packageName: string, li
   }
 
   if (!restored && !reinstalled && !keepsShared) {
-    await removeInjected(consumerPath, packageName, link.packageManager, link.version);
+    if (await isVirtualStoreCopy(consumerPath, packageName, link.packageManager, link.version)) {
+      warnCopyLeftInPlace(packageName, link.packageManager);
+    } else {
+      await removeInjected(consumerPath, packageName, link.packageManager, link.version);
+    }
   }
 
   const edits = link.configEdits;

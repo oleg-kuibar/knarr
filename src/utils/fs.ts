@@ -7,6 +7,7 @@ import {
   open,
   readdir,
   readFile,
+  readlink,
   realpath,
   rename,
   rm,
@@ -609,8 +610,9 @@ export async function copyDir(src: string, dest: string): Promise<void> {
     ) {
       throw err;
     }
-    const target = await realpath(src);
-    if (!(await stat(target)).isDirectory()) throw err;
+    const target = await realpath(src).catch(async () => resolve(dirname(src), await readlink(src)));
+    const info = await stat(target).catch(() => null);
+    if (info && !info.isDirectory()) throw err;
     await mkdir(dirname(dest), { recursive: true });
     await symlink(target, dest, "junction");
   }

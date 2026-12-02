@@ -1,9 +1,17 @@
-import { lstat, readFile, readdir, realpath, rm, symlink } from "node:fs/promises";
+import { lstat, readFile, readdir, readlink, realpath, rm, symlink } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { platform } from "node:os";
 import { consola } from "../utils/console.js";
 import type { ConsumerState, PackageJson, PackageManager, StoreEntry } from "../types.js";
-import { getNodeModulesPackagePath, getConsumerBackupPath, getStorePackagePath } from "../utils/paths.js";
+import {
+  decodePackageName,
+  getConsumerBackupPath,
+  getConsumerKnarrDir,
+  getNodeModulesPackagePath,
+  getStorePackagePath,
+} from "../utils/paths.js";
+import { UserError } from "../utils/user-error.js";
+import { isValidPackageIdentity } from "../utils/validators.js";
 import {
   INJECTED_MARKER,
   atomicWriteFile,
@@ -172,9 +180,9 @@ async function detachOutsideLink(
   targetDir: string,
   packageName: string
 ): Promise<boolean> {
-  if (resolve(targetDir) !== resolve(getNodeModulesPackagePath(consumerPath, packageName))) return false;
-  if (await resolvesInside(join(consumerPath, "node_modules"), targetDir)) return false;
-  const linkedTo = await realpath(targetDir);
+  const kind = await entryKind(targetDir);
+  if (kind !== "link" || !(await leadsOutsideNodeModules(consumerPath, packageName, targetDir))) return false;
+  const linkedTo = await realpath(targetDir).catch(() => readlink(targetDir));
   consola.warn(
     isDryRun()
       ? `node_modules/${packageName} is a link to ${linkedTo}. Knarr would replace the link with an injected copy and leave ${linkedTo} untouched.`
@@ -182,6 +190,11 @@ async function detachOutsideLink(
   );
   await removeDir(targetDir);
   return true;
+}
+
+async function leadsOutsideNodeModules(consumerPath: string, packageName: string, targetDir: string): Promise<boolean> {
+  if (resolve(targetDir) !== resolve(getNodeModulesPackagePath(consumerPath, packageName))) return false;
+  return !(await exists(targetDir)) || !(await resolvesInside(join(consumerPath, "node_modules"), targetDir));
 }
 
 async function ensureInjectedMarker(targetDir: string, packageName: string): Promise<void> {
@@ -209,13 +222,34 @@ async function isInjectedCopy(targetDir: string): Promise<boolean> {
   return exists(join(targetDir, INJECTED_MARKER));
 }
 
-async function entriesBesideMarker(targetDir: string): Promise<string[]> {
-  const entries = await readdir(targetDir).catch((): string[] => []);
-  return entries.filter((entry) => entry !== INJECTED_MARKER && !entry.startsWith(`${INJECTED_MARKER}.tmp-`));
+async function holdsFilesBesideMarker(dir: string): Promise<boolean> {
+  for (const entry of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
+    if (entry.name === INJECTED_MARKER || entry.name.startsWith(`${INJECTED_MARKER}.tmp-`)) continue;
+    if (!entry.isDirectory() || (await holdsFilesBesideMarker(join(dir, entry.name)))) return true;
+  }
+  return false;
 }
 
-async function holdsOwnPackage(targetDir: string): Promise<boolean> {
-  return !(await isInjectedCopy(targetDir)) && (await entriesBesideMarker(targetDir)).length > 0;
+async function holdsOwnPackage(consumerPath: string, packageName: string, targetDir: string): Promise<boolean> {
+  if ((await entryKind(targetDir)) === "other") return true;
+  if (!(await exists(targetDir)) || (await isInjectedCopy(targetDir))) return false;
+  return (
+    (await leadsOutsideNodeModules(consumerPath, packageName, targetDir)) ||
+    (await holdsFilesBesideMarker(targetDir))
+  );
+}
+
+async function assertNotAFile(targetDir: string): Promise<void> {
+  if ((await entryKind(targetDir)) !== "other") return;
+  throw new UserError(`Cannot create the directory ${targetDir}: ${targetDir} is a file.`, [
+    `Delete or rename ${targetDir}, then run the command again.`,
+  ]);
+}
+
+async function removeAllButMarker(targetDir: string): Promise<void> {
+  for (const entry of await readdir(targetDir)) {
+    if (entry !== INJECTED_MARKER) await removeDir(join(targetDir, entry));
+  }
 }
 
 function predatesMarker(link: { marked?: boolean }): boolean {
@@ -231,8 +265,8 @@ function predatesMarker(link: { marked?: boolean }): boolean {
  * The answer is the `.knarr-injected` marker `inject()` writes, so a reinstall reads as
  * fresh even when the registry ships the same bytes Knarr published. A link entry with
  * `marked` unset was made by a Knarr that wrote no marker, so its installed copy counts
- * as Knarr's until the next inject records one. An empty directory, or none at all, is
- * nobody's install, so it also counts as Knarr's and the backup is restored rather than
+ * as Knarr's until the next inject records one. A directory without files, or none at all,
+ * is nobody's install, so it also counts as Knarr's and the backup is restored rather than
  * dropped after `node_modules` was wiped.
  * `copyBackupIntoPlace` writes the marker before it deletes anything and removes it once
  * the restored copy is complete, so a restore that stopped partway is retried instead of kept.
@@ -250,7 +284,7 @@ export async function linkedTargetIsKnarrCopy(
     link.version,
     { warnOnFallback: false }
   );
-  return !(await holdsOwnPackage(installedDir));
+  return !(await holdsOwnPackage(consumerPath, packageName, installedDir));
 }
 
 const DRIFT_PATHS_SHOWN = 3;
@@ -299,7 +333,7 @@ function summarizeTreeDiff({ missing, modified, extra }: TreeDiff): string | nul
  *
  * A directory carrying the `.knarr-injected` marker is Knarr's own, so it is never backed
  * up and an existing backup is kept. That keeps the original through a retried link whose
- * first attempt copied only part of the package. An empty directory is what
+ * first attempt copied only part of the package. A directory without files is what
  * an interrupted run left behind, so an existing backup is kept too. Anything else is the
  * user's own package, and it replaces any existing backup, so an orphan backup from an
  * abandoned link never outranks what is installed now. With no `node_modules` entry at
@@ -307,42 +341,47 @@ function summarizeTreeDiff({ missing, modified, extra }: TreeDiff): string | nul
  * restoring it would put back a package the package manager never installed. A backup of
  * a link is the exception: `inject` removes the link before it writes the copy.
  *
+ * Pass the `version` you will inject. It lets Knarr find a declared package whose
+ * `node_modules` link is missing in the pnpm or Yarn virtual store, as `inject` does.
+ *
  * A backup left aside by a replacement that was interrupted partway is moved back into
  * place first, so a failed call never costs you the backup.
  */
 export async function backupExisting(
   consumerPath: string,
   packageName: string,
-  pm: PackageManager
+  pm: PackageManager,
+  version?: string
 ): Promise<boolean> {
   const backupDir = await resolveBackupDir(consumerPath, packageName);
-  const installedDir = await resolveInjectionTarget(consumerPath, packageName, pm, undefined, {
+  const installedDir = await resolveInjectionTarget(consumerPath, packageName, pm, version, {
     // inject() resolves the same target right after and owns the fallback warning.
     warnOnFallback: false,
   });
-  await recoverInterruptedBackup(backupDir);
-  if (await holdsOwnPackage(installedDir)) {
+  await assertNotAFile(installedDir);
+  const backup = await recoverInterruptedBackup(backupDir);
+  if (await holdsOwnPackage(consumerPath, packageName, installedDir)) {
     await writeBackup(installedDir, backupDir);
     return true;
   }
   const nothingInstalled =
     !(await exists(installedDir)) &&
     (await entryKind(getNodeModulesPackagePath(consumerPath, packageName))) === null;
-  if (nothingInstalled && (await entryKind(backupDir)) !== "link") {
+  if (nothingInstalled && (backup === null || (await entryKind(backup)) !== "link")) {
     await removeDir(backupDir);
     return false;
   }
   for (const sharer of await findTargetSharers(consumerPath, packageName)) {
     const sharedBackup = await resolveBackupDir(sharer.consumerPath, packageName);
-    if (!(await exists(sharedBackup))) continue;
+    if ((await entryKind(sharedBackup)) === null) continue;
     await writeBackup(sharedBackup, backupDir);
     return true;
   }
-  return exists(backupDir);
+  return backup !== null;
 }
 
 /** A consumer that links the same installed directory. `state` is null when it cannot be read. */
-interface TargetSharer {
+export interface TargetSharer {
   consumerPath: string;
   state: ConsumerState | null;
 }
@@ -386,18 +425,41 @@ export async function refreshBackupFromInstall(
   const installedDir = await resolveInjectionTarget(consumerPath, storeEntry.name, pm, storeEntry.version, {
     warnOnFallback: false,
   });
-  if (!(await holdsOwnPackage(installedDir))) return false;
+  await assertNotAFile(installedDir);
+  if (!(await holdsOwnPackage(consumerPath, storeEntry.name, installedDir))) return false;
   await writeBackup(installedDir, await resolveBackupDir(consumerPath, storeEntry.name));
   verbose(`[restore] Backed up the freshly installed ${storeEntry.name}`);
   for (const sharer of await findTargetSharers(consumerPath, storeEntry.name)) {
-    if (!sharer.state) continue;
-    await writeBackup(installedDir, await resolveBackupDir(sharer.consumerPath, storeEntry.name));
-    await updateConsumerState(sharer.consumerPath, (state) => {
-      const sharedLink = state.links[storeEntry.name];
-      if (sharedLink) sharedLink.backupExists = true;
-    });
+    if (sharer.state) await giveBackup(sharer.consumerPath, storeEntry.name, installedDir);
   }
   return true;
+}
+
+async function giveBackup(consumerPath: string, packageName: string, sourceDir: string): Promise<void> {
+  await writeBackup(sourceDir, await resolveBackupDir(consumerPath, packageName));
+  await updateConsumerState(consumerPath, (state) => {
+    const link = state.links[packageName];
+    if (link) link.backupExists = true;
+  });
+}
+
+export async function handBackupToSharers(
+  consumerPath: string,
+  packageName: string,
+  sharers: TargetSharer[]
+): Promise<void> {
+  const backup = await recoverInterruptedBackup(await resolveBackupDir(consumerPath, packageName));
+  if (backup === null) return;
+  for (const { consumerPath: sharer, state } of sharers) {
+    if (state === null) {
+      throw new Error(
+        `${sharer} may use the same copy of ${packageName}, but its .knarr/state.json cannot be read. Knarr kept the backup of the original. Fix that file, then run the command again.`
+      );
+    }
+    if ((await recoverInterruptedBackup(await resolveBackupDir(sharer, packageName))) === null) {
+      await giveBackup(sharer, packageName, backup);
+    }
+  }
 }
 
 export async function discardBackup(consumerPath: string, packageName: string): Promise<void> {
@@ -406,31 +468,36 @@ export async function discardBackup(consumerPath: string, packageName: string): 
   await removeDir(interruptedBackupPath(backupDir));
 }
 
+const PREVIOUS_PREFIX = ".previous-";
+const STAGING_PREFIX = ".staging-";
+
 function interruptedBackupPath(backupDir: string): string {
-  return join(dirname(backupDir), `.previous-${basename(backupDir)}`);
+  return join(dirname(backupDir), `${PREVIOUS_PREFIX}${basename(backupDir)}`);
 }
 
-async function recoverInterruptedBackup(backupDir: string): Promise<void> {
+async function recoverInterruptedBackup(backupDir: string): Promise<string | null> {
   const previousDir = interruptedBackupPath(backupDir);
-  if (!(await exists(previousDir))) return;
-  if (await exists(backupDir)) {
+  const hasBackup = (await entryKind(backupDir)) !== null;
+  if ((await entryKind(previousDir)) === null) return hasBackup ? backupDir : null;
+  if (hasBackup) {
     verbose(`[backup] Dropping ${previousDir}, superseded by the backup that replaced it`);
     await removeDir(previousDir);
-    return;
+    return backupDir;
   }
   verbose(`[backup] Restoring the backup left at ${previousDir} by an interrupted run`);
   await moveDir(previousDir, backupDir);
+  return isDryRun() ? previousDir : backupDir;
 }
 
 async function writeBackup(installedDir: string, backupDir: string): Promise<void> {
   await recoverInterruptedBackup(backupDir);
-  const stagingDir = join(dirname(backupDir), `.staging-${basename(backupDir)}`);
+  const stagingDir = join(dirname(backupDir), `${STAGING_PREFIX}${basename(backupDir)}`);
   const previousDir = interruptedBackupPath(backupDir);
   await removeDir(stagingDir);
   await ensureDir(dirname(backupDir));
   await copyDir(installedDir, stagingDir);
 
-  const hadBackup = await exists(backupDir);
+  const hadBackup = (await entryKind(backupDir)) !== null;
   if (hadBackup) await moveDir(backupDir, previousDir);
   try {
     await moveDir(stagingDir, backupDir);
@@ -452,9 +519,8 @@ export async function copyBackupIntoPlace(
   pm: PackageManager,
   version?: string
 ): Promise<boolean> {
-  const backupDir = await resolveBackupDir(consumerPath, packageName);
-  await recoverInterruptedBackup(backupDir);
-  if (!(await exists(backupDir))) return false;
+  const backupDir = await recoverInterruptedBackup(await resolveBackupDir(consumerPath, packageName));
+  if (backupDir === null) return false;
 
   await assertPackageParentInNodeModules(consumerPath, packageName);
   const targetDir = await resolveInjectionTarget(consumerPath, packageName, pm, version);
@@ -465,9 +531,7 @@ export async function copyBackupIntoPlace(
   const restoresDirectory = (await lstat(backupDir)).isDirectory();
   if ((await entryKind(targetDir)) === "directory") {
     await ensureInjectedMarker(targetDir, packageName);
-    for (const entry of await readdir(targetDir)) {
-      if (entry !== INJECTED_MARKER) await removeDir(join(targetDir, entry));
-    }
+    await removeAllButMarker(targetDir);
     if (!restoresDirectory) await removeDir(targetDir);
   } else {
     await removeDir(targetDir);
@@ -488,16 +552,54 @@ export async function copyBackupIntoPlace(
   return true;
 }
 
-export type UnrecordedCopy = "restorable" | "removable" | "shared";
-
-export async function findUnrecordedCopy(consumerPath: string, packageName: string): Promise<UnrecordedCopy | null> {
-  const leftover = await classifyUnrecordedCopy(consumerPath, packageName);
-  if (leftover === null) return null;
-  if ((await readConsumersRegistrySafe()).problem) return null;
-  return (await findTargetSharers(consumerPath, packageName)).length === 0 ? leftover : null;
+export interface UnrecordedCopy {
+  kind: "restorable" | "removable" | "linked";
+  sharers: TargetSharer[];
 }
 
-async function classifyUnrecordedCopy(consumerPath: string, packageName: string): Promise<UnrecordedCopy | null> {
+export async function findUnrecordedCopy(consumerPath: string, packageName: string): Promise<UnrecordedCopy | null> {
+  const kind = await classifyUnrecordedCopy(consumerPath, packageName);
+  if (kind === null) return null;
+  const { problem } = await readConsumersRegistrySafe();
+  if (problem) {
+    throw new Error(
+      `An interrupted link left Knarr's copy of ${packageName} in node_modules, and another project may use it, but consumers.json cannot be read. ${problem.hint}`
+    );
+  }
+  return { kind, sharers: await findTargetSharers(consumerPath, packageName) };
+}
+
+export async function listInterruptedLinks(consumerPath: string, state: ConsumerState): Promise<string[]> {
+  const entries = await readdir(join(getConsumerKnarrDir(consumerPath), "backups")).catch((): string[] => []);
+  const names = entries
+    .map((entry) => (entry.startsWith(PREVIOUS_PREFIX) ? entry.slice(PREVIOUS_PREFIX.length) : entry))
+    .filter((entry) => !entry.startsWith(STAGING_PREFIX))
+    .map(decodePackageName)
+    .filter((name) => isValidPackageIdentity(name, "0.0.0") && state.links[name] === undefined);
+  const interrupted: string[] = [];
+  for (const name of new Set(names)) {
+    if ((await classifyUnrecordedCopy(consumerPath, name)) === "restorable") interrupted.push(name);
+  }
+  return interrupted;
+}
+
+export async function isVirtualStoreCopy(
+  consumerPath: string,
+  packageName: string,
+  pm: PackageManager,
+  version: string
+): Promise<boolean> {
+  const targetDir = await resolveInjectionTarget(consumerPath, packageName, pm, version, { warnOnFallback: false });
+  return (
+    resolve(targetDir) !== resolve(getNodeModulesPackagePath(consumerPath, packageName)) &&
+    (await isInjectedCopy(targetDir))
+  );
+}
+
+async function classifyUnrecordedCopy(
+  consumerPath: string,
+  packageName: string
+): Promise<UnrecordedCopy["kind"] | null> {
   const directPath = getNodeModulesPackagePath(consumerPath, packageName);
   const installed = await entryKind(directPath);
   const injected = await isInjectedCopy(directPath);
@@ -505,11 +607,11 @@ async function classifyUnrecordedCopy(consumerPath: string, packageName: string)
   const backup = (await entryKind(backupDir)) ?? (await entryKind(interruptedBackupPath(backupDir)));
   if (backup !== null) {
     const detachedLink = installed === null && backup === "link";
-    const emptied = installed === "directory" && (await entriesBesideMarker(directPath)).length === 0;
+    const emptied = installed === "directory" && !(await holdsFilesBesideMarker(directPath));
     return injected || detachedLink || emptied ? "restorable" : null;
   }
   if (!injected) return null;
-  return installed === "directory" ? "removable" : "shared";
+  return installed === "directory" ? "removable" : "linked";
 }
 
 /**
@@ -528,6 +630,7 @@ export async function removeInjected(
   if (pkg) {
     await removeBinLinks(consumerPath, pkg);
   }
+  if (!isDryRun() && (await entryKind(targetDir)) === "directory") await removeAllButMarker(targetDir);
   await removeDir(targetDir);
   if (resolve(targetDir) !== resolve(directPath)) {
     await removeDir(directPath);
@@ -652,6 +755,8 @@ export async function resolveInjectionTarget(
     return directPath;
   }
 
+  if ((await entryKind(directPath)) === "directory") return directPath;
+
   const listStoreDirs = (ownerDir: string): Promise<string[]> =>
     storeKind === "pnpm"
       ? getPnpmVirtualStoreDirs(ownerDir)
@@ -689,9 +794,9 @@ export async function resolveInjectionTarget(
     }
   }
 
-  // If no direct symlink exists, try to find the package in known virtual stores.
+  // If no direct symlink exists, try to find this version in known virtual stores.
   const existingStoreDirs: string[] = [];
-  for (const storeDir of virtualStoreDirs) {
+  for (const storeDir of version === undefined ? [] : virtualStoreDirs) {
     if (await exists(storeDir)) {
       existingStoreDirs.push(storeDir);
     }
