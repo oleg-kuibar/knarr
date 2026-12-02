@@ -133,6 +133,50 @@ describe("publish manifest checks", () => {
   });
 });
 
+describe("publish workspace: paths", () => {
+  it("resolves them to the version of the package they point at, as pnpm does", async () => {
+    root = await createWorkspace([
+      { name: "lib", dependencies: { shared: "workspace:../shared", renamed: "workspace:../shared/" } },
+      { name: "shared" },
+    ]);
+
+    await publish(workspacePackageDir(root, "lib"));
+
+    const manifest = await storedFile("package.json");
+    expect(manifest).toContain('"shared": "1.0.0"');
+    expect(manifest).toContain('"renamed": "npm:shared@1.0.0"');
+    expect(consola.warn).not.toHaveBeenCalled();
+  });
+
+  it("keeps a path to nothing, with a warning", async () => {
+    root = await createWorkspace([{ name: "lib", dependencies: { gone: "workspace:../gone" } }]);
+
+    await publish(workspacePackageDir(root, "lib"));
+
+    expect(await storedFile("package.json")).toContain('"workspace:../gone"');
+    expect(consola.warn).toHaveBeenCalledWith(expect.stringContaining('workspace: specifier for "gone" could not be resolved'));
+  });
+
+  it("resolves each workspace's own versions when two publish at once", async () => {
+    root = await createWorkspace([{ name: "lib", dependencies: { shared: "workspace:*" } }, { name: "shared" }]);
+    const other = await createWorkspace([{ name: "other-lib", dependencies: { shared: "workspace:*" } }, { name: "shared" }]);
+    try {
+      await writeFile(
+        join(workspacePackageDir(other, "shared"), "package.json"),
+        JSON.stringify({ name: "shared", version: "9.0.0" })
+      );
+
+      await Promise.all([publish(workspacePackageDir(root, "lib")), publish(workspacePackageDir(other, "other-lib"))]);
+
+      expect(await storedFile("package.json")).toContain('"shared": "1.0.0"');
+      const stored = join(getStoreEntryPath("other-lib", "1.0.0"), "package", "package.json");
+      expect(await readFile(stored, "utf-8")).toContain('"shared": "9.0.0"');
+    } finally {
+      await rm(other, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("publish catalog: specifiers", () => {
   it("resolves default and named catalogs and keeps unknown ones with a warning", async () => {
     root = await createWorkspace([
