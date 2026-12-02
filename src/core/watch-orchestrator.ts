@@ -1,7 +1,8 @@
 import { consola } from "../utils/console.js";
 import { verbose } from "../utils/logger.js";
 import { loadKnarrConfig } from "../utils/config.js";
-import { doPush, parseWatchDelays, resolveWatchConfig } from "./push-engine.js";
+import type { Build } from "./watcher.js";
+import { doPush, parseWatchDelays, resolveWatchConfig, STOP_SIGNALS } from "./push-engine.js";
 import type { PushSummary, WatchArgs, PushOptions } from "./push-engine.js";
 
 type PackageState = "idle" | "building" | "queued";
@@ -10,6 +11,7 @@ interface PackageEntry {
   dir: string;
   buildCmd?: string;
   state: PackageState;
+  build?: Build;
   watcher: { close: () => Promise<void> };
 }
 
@@ -80,13 +82,8 @@ export class WatchOrchestrator {
       const { buildCmd, patterns } = await resolveWatchConfig(dir, args, config, name);
       const notify = args.notify ?? config.notify ?? false;
 
-      const wrappedOnChange = async () => {
-        await this.runExclusive(name, async () => {
-          const summary = await doPush(dir, pushOptions);
-          assertPushSucceeded(summary, name);
-          await this.onPackagePushed(name);
-          return true;
-        });
+      const onChange = async () => {
+        await this.buildAndPush(name, true);
       };
 
       const delays = parseWatchDelays(args);
@@ -103,13 +100,12 @@ export class WatchOrchestrator {
         dir,
         {
           patterns,
-          buildCmd,
           debounce: delays.debounce ?? config.debounce,
           cooldown: delays.cooldown ?? config.cooldown,
           notify,
           label: name,
         },
-        wrappedOnChange
+        onChange
       );
 
       entry.watcher = watcher;
@@ -127,8 +123,7 @@ export class WatchOrchestrator {
           })
           .finally(resolve);
       };
-      process.once("SIGINT", cleanup);
-      process.once("SIGTERM", cleanup);
+      for (const signal of STOP_SIGNALS) process.once(signal, cleanup);
     });
   }
 
@@ -195,25 +190,33 @@ export class WatchOrchestrator {
     }
   }
 
-  private async requestRebuild(name: string, cascade: boolean): Promise<boolean> {
-    try {
-      return await this.runExclusive(name, async (entry) => {
-        verbose(`[cascade] Rebuilding ${name}`);
-
-        if (entry.buildCmd) {
-          const { runBuildCommand } = await import("./watcher.js");
-          const success = await runBuildCommand(entry.buildCmd, entry.dir, name);
-          if (!success) {
-            consola.warn(`[cascade] Build failed for ${name}, skipping dependents`);
-            return false;
-          }
+  private async buildAndPush(name: string, cascade: boolean): Promise<boolean> {
+    return this.runExclusive(name, async (entry) => {
+      if (entry.buildCmd) {
+        const { startBuild } = await import("./watcher.js");
+        entry.build = startBuild(entry.buildCmd, entry.dir, name);
+        const success = await entry.build.succeeded;
+        if (!this.packages.has(name)) return false;
+        if (!success) {
+          consola.warn(
+            `${name}: Build failed (see output above), skipping its push${this.cascade ? " and its dependents" : ""}. ` +
+              "Consumers keep the last pushed build. Fix the error and save to retry."
+          );
+          return false;
         }
+      }
 
-        const summary = await doPush(entry.dir, this.pushOptions);
-        assertPushSucceeded(summary, name);
-        if (cascade) await this.onPackagePushed(name);
-        return true;
-      });
+      const summary = await doPush(entry.dir, this.pushOptions);
+      assertPushSucceeded(summary, name);
+      if (cascade) await this.onPackagePushed(name);
+      return true;
+    });
+  }
+
+  private async requestRebuild(name: string, cascade: boolean): Promise<boolean> {
+    verbose(`[cascade] Rebuilding ${name}`);
+    try {
+      return await this.buildAndPush(name, cascade);
     } catch (err) {
       consola.warn(
         `[cascade] Push failed for ${name}: ${err instanceof Error ? err.message : String(err)}`
@@ -223,10 +226,14 @@ export class WatchOrchestrator {
   }
 
   async close(): Promise<void> {
-    await Promise.all(
-      [...this.packages.values()].map((p) => p.watcher.close())
-    );
+    const entries = [...this.packages.values()];
     this.packages.clear();
+    await Promise.all(
+      entries.map(async (entry) => {
+        await entry.build?.stop();
+        await entry.watcher.close();
+      })
+    );
   }
 }
 

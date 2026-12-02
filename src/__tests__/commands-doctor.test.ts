@@ -337,6 +337,22 @@ describe("knarr doctor", () => {
     expect((await doctor()).find("Vite integration")).toMatchObject({ status: "pass" });
   });
 
+  it.each(["webpack.config.js", "rspack.config.js"])("asks for the webpack plugin in %s", async (file) => {
+    const config = join(sb.consumer, file);
+    await writeFile(config, "module.exports = {};\n");
+
+    const { find } = await doctor(["--fix"]);
+    expect(find("Webpack integration")).toMatchObject({
+      status: "warn",
+      fixable: false,
+      message: expect.stringContaining("new KnarrWebpackPlugin()"),
+      unfixableReason: expect.stringContaining(file),
+    });
+
+    await writeFile(config, 'require("knarr/webpack");\n');
+    expect((await doctor()).find("Webpack integration")).toMatchObject({ status: "pass" });
+  });
+
   it("adds linked packages to Next.js transpilePackages with --fix", async () => {
     await linkLib(sb);
     const config = join(sb.consumer, "next.config.js");

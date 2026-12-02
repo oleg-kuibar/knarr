@@ -19,6 +19,8 @@ import { consola } from "../utils/console.js";
 import { getMutations, resetMutations } from "../utils/dry-run.js";
 import { exists } from "../utils/fs.js";
 import { initFlags } from "../utils/logger.js";
+import { getConsumerBackupPath } from "../utils/paths.js";
+import { canCreateSymlinks } from "./helpers/symlinks.js";
 
 let home: string;
 let lib: string;
@@ -289,6 +291,16 @@ describe("checkMissingDeps", () => {
     ]);
   });
 
+  it.each([
+    ["a string", "left-pad"],
+    ["an array", ["left-pad"]],
+    ["ranges that are not strings", { "left-pad": 1, other: null, nested: { version: "1" } }],
+  ])("ignores dependency fields that are %s", async (_case, value) => {
+    const entry = await publishLib({ dependencies: value, peerDependencies: value });
+
+    expect(await findMissingDependencies(entry, consumer)).toEqual([]);
+  });
+
   it("reports nothing for a package without dependencies", async () => {
     const entry = await publishLib();
 
@@ -321,6 +333,17 @@ describe("inject into a Bun isolated store", () => {
 
     expect(await readInjected(installed)).toBe("linked");
     expect((await lstat(directLink())).isSymbolicLink()).toBe(true);
+  });
+
+  it("replaces a link whose target is gone", async () => {
+    const installed = await bunConsumer();
+    await dirLink(installed, directLink());
+    await rm(installed, { recursive: true });
+    const entry = await publishLib();
+
+    await inject(entry, consumer, "bun");
+
+    expect(await readInjected(directLink())).toBe("linked");
   });
 
   it("refuses a link that leaves .bun", async () => {
@@ -414,6 +437,48 @@ describe("inject into an npm node_modules link", () => {
     expect(await readFile(join(outside, "src", "index.ts"), "utf-8")).toBe("export {}");
   });
 
+  describe.each([
+    ["npm install-strategy=linked", join(".store", "lib@1.0.0-hash", "node_modules", "lib")],
+    ["Deno", join(".deno", "lib@1.0.0", "node_modules", "lib")],
+  ])("that stays inside node_modules (%s)", (_layout, storePath) => {
+    async function linkedInstall(): Promise<string> {
+      await npmConsumer();
+      const installed = join(consumer, "node_modules", storePath);
+      await writePackage(installed, { name: "lib", version: "1.0.0" });
+      await dirLink(installed, directLink());
+      return installed;
+    }
+
+    it("backs up the files behind the link and restores them", async () => {
+      const installed = await linkedInstall();
+      const entry = await publishLib({ bin: { lib: "dist/index.js" } });
+
+      expect(await backupExisting(consumer, "lib", "npm")).toBe(true);
+      await inject(entry, consumer, "npm");
+      expect(await readInjected(installed)).toBe("linked");
+      expect((await lstat(directLink())).isSymbolicLink()).toBe(true);
+
+      expect(await copyBackupIntoPlace(consumer, "lib", "npm", "1.0.0")).toBe(true);
+
+      expect((await readdir(installed)).sort()).toEqual(["dist", "package.json"]);
+      expect(await readInjected(installed)).toBe("installed");
+      expect((await lstat(directLink())).isSymbolicLink()).toBe(true);
+    });
+
+    it("does not restore a backup that links to the injected copy itself", async () => {
+      const installed = await linkedInstall();
+      const entry = await publishLib();
+      await inject(entry, consumer, "npm");
+      await mkdir(join(consumer, ".knarr", "backups"), { recursive: true });
+      await dirLink(installed, getConsumerBackupPath(consumer, "lib"));
+
+      expect(await copyBackupIntoPlace(consumer, "lib", "npm", "1.0.0")).toBe(false);
+
+      expect((await lstat(installed)).isSymbolicLink()).toBe(false);
+      expect(await readInjected(directLink())).toBe("linked");
+    });
+  });
+
   it("refuses a target whose scope directory links outside node_modules", async () => {
     await npmConsumer();
     await dirLink(outside, join(consumer, "node_modules", "@scope"));
@@ -423,7 +488,7 @@ describe("inject into an npm node_modules link", () => {
     const entry = await getStoreEntry("@scope/lib", "1.0.0");
     if (!entry) throw new Error("@scope/lib was not published");
 
-    await expect(inject(entry, consumer, "npm")).rejects.toThrow("through a linked parent directory");
+    await expect(inject(entry, consumer, "npm")).rejects.toThrow("is a linked parent directory");
 
     expect(await readFile(join(outside, "lib", "dist", "index.js"), "utf-8")).toBe("source");
   });
@@ -438,10 +503,80 @@ describe("inject into an npm node_modules link", () => {
     const entry = await getStoreEntry("@scope/lib", "1.0.0");
     if (!entry) throw new Error("@scope/lib was not published");
 
-    await expect(inject(entry, consumer, "npm")).rejects.toThrow("through a linked parent directory");
+    await expect(inject(entry, consumer, "npm")).rejects.toThrow("is a linked parent directory");
 
     expect((await lstat(join(outside, "lib"))).isSymbolicLink()).toBe(true);
     expect(await readFile(join(outside, "real-lib", "dist", "index.js"), "utf-8")).toBe("source");
+  });
+
+  it("replaces a linked directory inside the package instead of writing through it", async () => {
+    await npmConsumer();
+    const entry = await publishLib();
+    await writePackage(outside, { name: "source", version: "1.0.0" }, "source");
+    await writePackage(directLink(), { name: "lib", version: "1.0.0" });
+    await rm(join(directLink(), "dist"), { recursive: true });
+    await dirLink(join(outside, "dist"), join(directLink(), "dist"));
+
+    await inject(entry, consumer, "npm");
+
+    expect(await readFile(join(outside, "dist", "index.js"), "utf-8")).toBe("source");
+    expect((await lstat(join(directLink(), "dist"))).isSymbolicLink()).toBe(false);
+    expect(await readInjected(directLink())).toBe("linked");
+  });
+
+  it("replaces a linked directory whose files already match", async () => {
+    await npmConsumer();
+    const entry = await publishLib();
+    await writePackage(outside, { name: "source", version: "1.0.0" }, "linked");
+    await writePackage(directLink(), { name: "lib", version: "1.0.0" });
+    await rm(join(directLink(), "dist"), { recursive: true });
+    await dirLink(join(outside, "dist"), join(directLink(), "dist"));
+
+    await inject(entry, consumer, "npm");
+
+    expect((await lstat(join(directLink(), "dist"))).isSymbolicLink()).toBe(false);
+    expect(await readInjected(directLink())).toBe("linked");
+  });
+
+  it.skipIf(!canCreateSymlinks)("replaces a linked file inside the package instead of writing through it", async () => {
+    await npmConsumer();
+    const entry = await publishLib();
+    await writePackage(outside, { name: "source", version: "1.0.0" }, "linked");
+    await writePackage(directLink(), { name: "lib", version: "1.0.0" });
+    await rm(join(directLink(), "dist", "index.js"));
+    await symlink(join(outside, "dist", "index.js"), join(directLink(), "dist", "index.js"));
+
+    await inject(entry, consumer, "npm");
+
+    expect((await lstat(join(directLink(), "dist", "index.js"))).isSymbolicLink()).toBe(false);
+    expect(await readInjected(directLink())).toBe("linked");
+  });
+
+  it("refuses to remove or restore a package whose scope directory links outside node_modules", async () => {
+    await npmConsumer();
+    await dirLink(outside, join(consumer, "node_modules", "@scope"));
+    await writePackage(join(outside, "lib"), { name: "@scope/lib", version: "1.0.0" }, "source");
+    await writePackage(getConsumerBackupPath(consumer, "@scope/lib"), { name: "@scope/lib", version: "1.0.0" }, "backup");
+
+    await expect(removeInjected(consumer, "@scope/lib", "npm")).rejects.toThrow("is a linked parent directory");
+    await expect(copyBackupIntoPlace(consumer, "@scope/lib", "npm")).rejects.toThrow("is a linked parent directory");
+
+    expect(await readFile(join(outside, "lib", "dist", "index.js"), "utf-8")).toBe("source");
+  });
+
+  it("refuses a backups directory that links outside the project", async () => {
+    await npmConsumer();
+    await writePackage(directLink(), { name: "lib", version: "1.0.0" });
+    await writePackage(join(outside, "lib"), { name: "lib", version: "1.0.0" }, "source");
+    await mkdir(join(consumer, ".knarr"), { recursive: true });
+    await dirLink(outside, join(consumer, ".knarr", "backups"));
+
+    await expect(backupExisting(consumer, "lib", "npm")).rejects.toThrow("outside the project");
+    await expect(copyBackupIntoPlace(consumer, "lib", "npm")).rejects.toThrow("outside the project");
+    await expect(discardBackup(consumer, "lib")).rejects.toThrow("outside the project");
+
+    expect(await readFile(join(outside, "lib", "dist", "index.js"), "utf-8")).toBe("source");
+    expect(await readdir(outside)).toEqual(["lib"]);
   });
 
   it("reports a dry run over a link as a fresh copy without touching the linked source", async () => {

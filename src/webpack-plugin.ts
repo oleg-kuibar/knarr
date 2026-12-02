@@ -14,6 +14,8 @@ interface Compiler {
     snapshot?: {
       managedPaths?: (string | RegExp)[];
     };
+    module?: { unsafeCache?: unknown };
+    cache?: unknown;
     context?: string;
   };
   getInfrastructureLogger(name: string): { warn(message: string): void };
@@ -69,19 +71,51 @@ function filesInPackagesPattern(packages: ReadonlySet<string>): RegExp {
 const GIT_DIRECTORY = /[\\/]\.git[\\/]/;
 const NODE_MODULES_DIRECTORY = /[\\/]node_modules[\\/]/;
 
-function ignoredExceptLinked(linkedPackages: ReadonlySet<string>): (path: string) => boolean {
+function linkedFileMatcher(linkedPackages: ReadonlySet<string>): (path: string) => boolean {
   let linkedCount = -1;
   let linkedFile = filesInPackagesPattern(linkedPackages);
   return (path) => {
-    if (GIT_DIRECTORY.test(path)) return true;
-    if (!NODE_MODULES_DIRECTORY.test(path)) return false;
-    if (linkedPackages.size === 0) return true;
+    if (linkedPackages.size === 0) return false;
     if (linkedCount !== linkedPackages.size) {
       linkedCount = linkedPackages.size;
       linkedFile = filesInPackagesPattern(linkedPackages);
     }
-    return !linkedFile.test(path);
+    return linkedFile.test(path);
   };
+}
+
+function ignoredExceptLinked(isLinkedFile: (path: string) => boolean): (path: string) => boolean {
+  return (path) => GIT_DIRECTORY.test(path) || (NODE_MODULES_DIRECTORY.test(path) && !isLinkedFile(path));
+}
+
+interface WebpackModule {
+  nameForCondition(): string | null;
+}
+
+type UnsafeCachePredicate = (module: WebpackModule) => unknown;
+
+function isUnsafeCachePredicate(unsafeCache: unknown): unsafeCache is UnsafeCachePredicate {
+  return typeof unsafeCache === "function";
+}
+
+function unsafeCacheExceptLinked(
+  unsafeCache: unknown,
+  isLinkedFile: (path: string) => boolean,
+): UnsafeCachePredicate {
+  return (module) => {
+    const file = module.nameForCondition();
+    if (file !== null && isLinkedFile(file)) return false;
+    return isUnsafeCachePredicate(unsafeCache) ? unsafeCache(module) : true;
+  };
+}
+
+interface PersistentCache {
+  type: "persistent";
+  version?: string;
+}
+
+function isPersistentCache(cache: unknown): cache is PersistentCache {
+  return typeof cache === "object" && cache !== null && "type" in cache && cache.type === "persistent";
 }
 
 class LinkedAwareManagedPaths extends RegExp {
@@ -137,6 +171,7 @@ export class KnarrWebpackPlugin {
     let lastStateContent: string | null = null;
 
     const watchedPackages = new Set<string>();
+    const isLinkedFile = linkedFileMatcher(watchedPackages);
     const linkedSinceLastCompile = new Set<string>();
     const readLinkedPackages = createLinkedPackagesReader((message) => {
       compiler.getInfrastructureLogger("knarr").warn(message);
@@ -154,7 +189,7 @@ export class KnarrWebpackPlugin {
 
     const syncPackages = () => {
       let changed = false;
-      for (const pkg of readLinkedPackages(stateFile)) {
+      for (const pkg of readLinkedPackages(stateFile).keys()) {
         if (!watchedPackages.has(pkg)) {
           watchedPackages.add(pkg);
           linkedSinceLastCompile.add(pkg);
@@ -194,6 +229,17 @@ export class KnarrWebpackPlugin {
       });
       filtered.push(new LinkedAwareManagedPaths(watchedPackages));
       snapshot.managedPaths = filtered;
+
+      const { module, cache } = compiler.options;
+      if (compiler.rspack === undefined) {
+        // module.unsafeCache reuses the file a node_modules import resolved to without resolving it
+        // again, so a push that changes a package's entry file would not reach its importers.
+        if (module?.unsafeCache) module.unsafeCache = unsafeCacheExceptLinked(module.unsafeCache, isLinkedFile);
+      } else if (isPersistentCache(cache) && watchedPackages.size > 0) {
+        // rspack reuses modules it cached while a package was still managed, so a cache from before
+        // the link must not be read.
+        cache.version = [cache.version ?? "", "knarr", ...[...watchedPackages].sort()].join(" ");
+      }
     });
 
     // rspack's Watching sets watchOptions.ignored to /[\\/](?:\.git|node_modules)[\\/]/ when it is
@@ -201,7 +247,7 @@ export class KnarrWebpackPlugin {
     // the cached modules. webpack ignores nothing by default and needs no change.
     const watch = compiler.watch?.bind(compiler);
     if (compiler.rspack !== undefined && watch) {
-      const ignored = ignoredExceptLinked(watchedPackages);
+      const ignored = ignoredExceptLinked(isLinkedFile);
       compiler.watch = (watchOptions, handler) =>
         watch(watchOptions.ignored === undefined ? { ...watchOptions, ignored } : watchOptions, handler);
     }

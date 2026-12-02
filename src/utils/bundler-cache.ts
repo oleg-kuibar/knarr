@@ -1,5 +1,6 @@
 import { readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { consola } from "./console.js";
 import { removeDir, exists, resolvesInside } from "./fs.js";
 import { detectAllBundlers } from "./bundler-detect.js";
 import type { BundlerInfo, BundlerType } from "./bundler-detect.js";
@@ -10,6 +11,7 @@ import { objectField, readJsonObject } from "./json.js";
 const CACHE_DIRS: Partial<Record<NonNullable<BundlerType>, string[]>> = {
   next: [".next/cache", ".next/dev/cache/webpack"],
   webpack: ["node_modules/.cache"],
+  rspack: ["node_modules/.cache/rspack"],
 };
 
 const VITE_CACHE_ROOTS = [join("node_modules", ".vite"), join(".angular", "cache"), join("node_modules", ".cache", "storybook")];
@@ -43,7 +45,14 @@ export async function invalidateBundlerCache(
 
     for (const dir of dirs) {
       const cacheDir = join(consumerPath, dir);
-      if (await exists(cacheDir) && await removeCacheDir(cacheDir, bundler.type)) invalidated++;
+      if (!(await exists(cacheDir))) continue;
+      if (!(await staysInProject(consumerPath, dirname(cacheDir)))) {
+        consola.warn(
+          `${dir} is reached through a link that leaves the project, so Knarr is not clearing it. Delete it yourself if the app serves an old build.`
+        );
+        continue;
+      }
+      if (await removeCacheDir(cacheDir, bundler.type)) invalidated++;
     }
   }
 
@@ -51,6 +60,10 @@ export async function invalidateBundlerCache(
     if (await removeCacheDir(cacheDir, "vite")) invalidated++;
   }
   return invalidated;
+}
+
+async function staysInProject(consumerPath: string, dir: string): Promise<boolean> {
+  return (await resolvesInside(consumerPath, dir)) || resolvesInside(join(consumerPath, "node_modules"), dir);
 }
 
 async function removeCacheDir(cacheDir: string, bundler: string): Promise<boolean> {
@@ -73,7 +86,7 @@ async function findViteDepCaches(consumerPath: string, packageName: string): Pro
   const found: string[] = [];
   for (const root of VITE_CACHE_ROOTS) {
     const rootDir = join(consumerPath, root);
-    if (!(await exists(rootDir)) || !(await resolvesInside(consumerPath, rootDir))) continue;
+    if (!(await exists(rootDir)) || !(await staysInProject(consumerPath, rootDir))) continue;
     await collectViteDepCaches(rootDir, packageName, VITE_CACHE_MAX_DEPTH, found);
   }
   return found;

@@ -3,7 +3,10 @@ import { parseJson } from "./json.js";
 import { parseConsumerState } from "./validators.js";
 import type { ParsedConsumerState } from "./validators.js";
 
-export type LinkedPackagesReader = (stateFile: string) => string[];
+/** Linked package names with a value that changes whenever the package's linked build does. */
+export type LinkedBuilds = ReadonlyMap<string, string>;
+
+export type LinkedPackagesReader = (stateFile: string) => LinkedBuilds;
 
 function parseState(content: string): ParsedConsumerState | null {
   try {
@@ -22,11 +25,11 @@ export function readStateContent(stateFile: string): string | null {
 }
 
 export function createLinkedPackagesReader(warn: (message: string) => void): LinkedPackagesReader {
-  let lastTrusted: string[] = [];
+  let lastTrusted: LinkedBuilds = new Map();
   let warned = false;
   let warnedDropped = "";
 
-  const untrusted = (reason: string): string[] => {
+  const untrusted = (reason: string): LinkedBuilds => {
     if (!warned) {
       warned = true;
       warn(`${reason} Keeping the linked packages from the last good read; run \`knarr doctor\` to check it.`);
@@ -40,7 +43,7 @@ export function createLinkedPackagesReader(warn: (message: string) => void): Lin
       content = readFileSync(stateFile, "utf-8");
     } catch {
       if (existsSync(stateFile)) return untrusted(`Cannot read ${stateFile}.`);
-      lastTrusted = [];
+      lastTrusted = new Map();
       warned = false;
       return lastTrusted;
     }
@@ -61,7 +64,9 @@ export function createLinkedPackagesReader(warn: (message: string) => void): Lin
       }
     }
 
-    lastTrusted = Object.keys(parsed.state.links);
+    lastTrusted = new Map(
+      Object.entries(parsed.state.links).map(([name, link]) => [name, `${link.contentHash} ${link.buildId ?? ""}`]),
+    );
     warned = false;
     return lastTrusted;
   };

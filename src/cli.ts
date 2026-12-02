@@ -16,11 +16,17 @@ import { initFlags, isJsonOutput } from "./utils/logger.js";
 import { showBanner } from "./utils/banner.js";
 import { consola } from "./utils/console.js";
 import { reportCommandError } from "./utils/errors.js";
-import { findUnknownFlag, GLOBAL_ARGS, type UnknownFlag } from "./utils/flags.js";
+import { findUsageProblem, GLOBAL_ARGS, type UsageProblem } from "./utils/flags.js";
 import { output } from "./utils/output.js";
 import { KNARR_VERSION as VERSION } from "./utils/version.js";
 
 initFlags();
+
+for (const stream of [process.stdout, process.stderr]) {
+  stream.on("error", (err: NodeJS.ErrnoException) => {
+    if (err.code !== "EPIPE") throw err;
+  });
+}
 
 const subCommands: SubCommandsDef = {
   init: () => import("./commands/init.js").then((m) => m.default),
@@ -55,7 +61,7 @@ const main = defineCommand({
 });
 
 const startupArgs = process.argv.slice(2);
-const hasSubcommand = startupArgs.some((arg) => Object.hasOwn(subCommands, arg));
+const hasSubcommand = startupArgs.some((arg) => !arg.startsWith("-"));
 const wantsHelpOrVersion = startupArgs.some(
   (arg) => arg === "--help" || arg === "-h" || arg === "--version"
 );
@@ -129,12 +135,29 @@ async function reportRunError(err: unknown): Promise<void> {
   reportCommandError(err);
 }
 
-function reportUnknownFlag(unknown: UnknownFlag): void {
-  const scope = commandName ? `knarr ${commandName}` : "knarr";
-  const didYouMean = unknown.suggestion ? ` Did you mean "${unknown.suggestion}"?` : "";
-  consola.error(
-    `Unknown flag "${unknown.flag}" for '${scope}'.${didYouMean} Run '${scope} --help' for the flags it accepts.`
-  );
+function describeUsageProblem(problem: UsageProblem, scope: string): string {
+  switch (problem.kind) {
+    case "unknown-flag": {
+      const didYouMean = problem.suggestion ? ` Did you mean "${problem.suggestion}"?` : "";
+      return `Unknown flag "${problem.flag}" for '${scope}'.${didYouMean} Run '${scope} --help' for the flags it accepts.`;
+    }
+    case "missing-value":
+      return `"${problem.flag}" needs a value. Run '${scope} --help' for what it accepts.`;
+    case "empty-argument":
+      return `'${scope}' was given an empty argument. Run '${scope} --help' for the arguments it accepts.`;
+    case "extra-argument":
+      return `Unexpected argument "${problem.argument}" for '${scope}'. Run '${scope} --help' for the arguments it accepts.`;
+  }
+}
+
+function reportUsageProblem(problem: UsageProblem): void {
+  consola.error(describeUsageProblem(problem, commandName === undefined ? "knarr" : `knarr ${commandName}`));
+  process.exitCode = 1;
+}
+
+async function reportUnknownCommand(name: string): Promise<void> {
+  if (!isJsonOutput()) await printUsage();
+  consola.error(`Unknown command "${name}".`);
   process.exitCode = 1;
 }
 
@@ -149,12 +172,12 @@ if (rawArgs.includes("--version")) {
 } else if (rawArgs.includes("--help") || rawArgs.includes("-h")) {
   await printUsage();
   process.exit(0);
+} else if (commandName !== undefined && !command) {
+  await reportUnknownCommand(commandName);
 } else {
-  const unknown = commandName && !command
-    ? null
-    : findUnknownFlag(rawArgs, await commandArgs(command));
-  if (unknown) {
-    reportUnknownFlag(unknown);
+  const problem = findUsageProblem(rawArgs, await commandArgs(command));
+  if (problem) {
+    reportUsageProblem(problem);
   } else {
     try {
       await runCommand(main, { rawArgs });

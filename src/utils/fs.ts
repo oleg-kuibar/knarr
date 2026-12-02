@@ -7,6 +7,7 @@ import {
   open,
   readdir,
   readFile,
+  readlink,
   realpath,
   rename,
   rm,
@@ -16,6 +17,7 @@ import {
   writeFile,
   constants,
 } from "node:fs/promises";
+import type { Stats } from "node:fs";
 import { basename, isAbsolute, join, dirname, relative, resolve, parse as parsePath } from "node:path";
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -59,6 +61,14 @@ export async function resolvesInside(root: string, target: string): Promise<bool
     await realPathAllowingMissing(root),
     await realPathAllowingMissing(target)
   );
+}
+
+export async function assertInsideProject(projectDir: string, path: string): Promise<void> {
+  if (await resolvesInside(projectDir, path)) return;
+  const real = await realPathAllowingMissing(path);
+  throw new UserError(`Refusing to use ${path}: it is a link to ${real}, outside the project.`, [
+    "Replace the link with a real directory, then run the command again.",
+  ]);
 }
 
 // ── Reflink support cache ──
@@ -202,42 +212,41 @@ export interface IncrementalCopyOptions {
   emptyDest?: boolean;
 }
 
-async function removeDestinationConflicts(
-  destDir: string,
-  relPath: string
-): Promise<void> {
-  const parts = relPath.split(/[\\/]/).filter(Boolean);
-  let current = destDir;
-
-  for (const [i, part] of parts.entries()) {
-    current = join(current, part);
-    try {
-      const s = await stat(current);
-      const isLeaf = i === parts.length - 1;
-      if (s.isDirectory()) {
-        if (isLeaf) {
-          if (isDryRun()) {
-            recordMutation({ type: "remove", path: current });
-          } else {
-            await rm(current, { recursive: true, force: true });
-          }
-        }
-        continue;
-      }
-
-      if (!isLeaf) {
-        if (isDryRun()) {
-          recordMutation({ type: "remove", path: current });
-          return;
-        } else {
-          await rm(current, { force: true });
-        }
-      }
-    } catch (err) {
-      if (isNodeError(err) && err.code === "ENOENT") return;
-      throw err;
-    }
+function ancestorDirs(relPaths: string[]): string[] {
+  const dirs = new Set<string>();
+  for (const rel of relPaths) {
+    for (let dir = dirname(rel); dir !== "." && !dirs.has(dir); dir = dirname(dir)) dirs.add(dir);
   }
+  return [...dirs].sort((a, b) => a.length - b.length);
+}
+
+async function lstatIfExists(path: string): Promise<Stats | null> {
+  return lstat(path).catch((err: unknown) => {
+    if (isNodeError(err) && (err.code === "ENOENT" || err.code === "ENOTDIR")) return null;
+    throw err;
+  });
+}
+
+async function removeConflict(path: string, options: { recursive: boolean }): Promise<void> {
+  if (isDryRun()) recordMutation({ type: "remove", path });
+  else await rm(path, { recursive: options.recursive, force: true });
+}
+
+async function removeDestinationConflicts(destDir: string, relPaths: string[]): Promise<void> {
+  for (const dir of ancestorDirs(relPaths)) {
+    const path = join(destDir, dir);
+    const info = await lstatIfExists(path);
+    if (info && !info.isDirectory()) await removeConflict(path, { recursive: false });
+  }
+  await Promise.all(
+    relPaths.map((rel) =>
+      ioLimit(async () => {
+        const path = join(destDir, rel);
+        const info = await lstatIfExists(path);
+        if (info && !info.isFile()) await removeConflict(path, { recursive: info.isDirectory() });
+      })
+    )
+  );
 }
 
 async function collectFilesOutsideNodeModules(dir: string): Promise<string[]> {
@@ -291,15 +300,23 @@ export interface TreeDiff {
   unchanged: number;
 }
 
+export function isExecutable({ mode }: { mode: number }): boolean {
+  return (mode & 0o111) !== 0;
+}
+
 async function compareFile(rel: string, srcFile: string, destFile: string): Promise<"same" | "missing" | "modified"> {
   try {
-    const [srcStat, destStat] = await Promise.all([stat(srcFile), stat(destFile)]);
+    const [srcStat, destStat] = await Promise.all([stat(srcFile), lstat(destFile)]);
     if (!destStat.isFile()) {
       verbose(`[copy] ${rel} (destination is not a file)`);
       return "modified";
     }
     if (srcStat.size !== destStat.size) {
       verbose(`[copy] ${rel} (size differs: ${srcStat.size} vs ${destStat.size})`);
+      return "modified";
+    }
+    if (isExecutable(srcStat) && !isExecutable(destStat)) {
+      verbose(`[copy] ${rel} (became executable)`);
       return "modified";
     }
     if (await sameContent(srcFile, destFile, srcStat.size)) {
@@ -317,11 +334,20 @@ async function compareFile(rel: string, srcFile: string, destFile: string): Prom
   }
 }
 
+async function findLinkedDirs(destDir: string, relPaths: string[]): Promise<Set<string>> {
+  const dirs = ancestorDirs(relPaths);
+  const linked = await Promise.all(
+    dirs.map((dir) => ioLimit(async () => (await lstatIfExists(join(destDir, dir)))?.isSymbolicLink() ?? false))
+  );
+  return new Set(dirs.filter((_dir, i) => linked[i]));
+}
+
 /**
  * Compare destDir against srcDir by file list, size, then bytes. `missing` and `modified`
  * are what `incrementalCopy` would copy, `extra` is what it would remove, all relative to
  * their directory. A `node_modules` directory in destDir belongs to the package manager,
- * so it is never walked and its files are never `extra`.
+ * so it is never walked and its files are never `extra`. A symlink or junction in destDir
+ * is never followed, so the files under it are `missing`.
  */
 export async function diffTrees(
   srcDir: string,
@@ -336,20 +362,26 @@ export async function diffTrees(
     });
   const [srcFiles, destFiles] = await Promise.all([collectFiles(srcDir), destFilesPromise]);
 
+  const relPaths = srcFiles.map((f) => relative(srcDir, f));
+  const linkedDirs = options.emptyDest ? new Set<string>() : await findLinkedDirs(destDir, relPaths);
+  const isUnderLink = (rel: string): boolean => {
+    for (let dir = dirname(rel); dir !== "."; dir = dirname(dir)) if (linkedDirs.has(dir)) return true;
+    return false;
+  };
+
   const diff: TreeDiff = { missing: [], modified: [], extra: [], unchanged: 0 };
   await Promise.all(
-    srcFiles.map((srcFile) =>
+    relPaths.map((rel) =>
       ioLimit(async () => {
-        const rel = relative(srcDir, srcFile);
         let comparison: "same" | "missing" | "modified";
-        if (options.emptyDest) {
+        if (options.emptyDest || isUnderLink(rel)) {
           verbose(`[copy] ${rel} (new file)`);
           comparison = "missing";
         } else if (options.force) {
           verbose(`[copy] ${rel} (forced)`);
           comparison = "modified";
         } else {
-          comparison = await compareFile(rel, srcFile, join(destDir, rel));
+          comparison = await compareFile(rel, join(srcDir, rel), join(destDir, rel));
         }
         if (comparison === "same") diff.unchanged++;
         else diff[comparison].push(rel);
@@ -357,7 +389,7 @@ export async function diffTrees(
     )
   );
 
-  const srcRelPaths = new Set(srcFiles.map((f) => relative(srcDir, f)));
+  const srcRelPaths = new Set(relPaths);
   for (const destFile of destFiles) {
     const rel = relative(destDir, destFile);
     if (!srcRelPaths.has(rel) && rel !== INJECTED_MARKER && !isInFlightCopyTemp(destFile)) {
@@ -413,14 +445,9 @@ export async function incrementalCopy(
       ? { ...(await diffTrees(srcDir, destDir, options)), extra: found.extra }
       : found;
 
-  await Promise.all(
-    [...diff.missing, ...diff.modified].map((rel) =>
-      ioLimit(async () => {
-        if (!options.emptyDest) await removeDestinationConflicts(destDir, rel);
-        await copyWithCoW(join(srcDir, rel), join(destDir, rel));
-      })
-    )
-  );
+  const changed = [...diff.missing, ...diff.modified];
+  if (!options.emptyDest) await removeDestinationConflicts(destDir, changed);
+  await Promise.all(changed.map((rel) => ioLimit(() => copyWithCoW(join(srcDir, rel), join(destDir, rel)))));
 
   return {
     copied: diff.missing.length + diff.modified.length,
@@ -461,10 +488,10 @@ export async function moveDir(src: string, dest: string): Promise<void> {
     return;
   }
   try {
-    await rename(src, dest);
+    await renameOverLockedTarget(src, dest);
   } catch (err) {
     if (isNodeError(err) && err.code === "EXDEV") {
-      await cp(src, dest, { recursive: true });
+      await cp(src, dest, { recursive: true, verbatimSymlinks: true });
       await rm(src, { recursive: true, force: true });
     } else {
       throw err;
@@ -546,8 +573,10 @@ export async function atomicWriteFile(
     return;
   }
   const tmpPath = `${filePath}.tmp-${process.pid}-${randomUUID()}`;
+  const replaced = process.platform === "win32" ? null : await stat(filePath).catch(() => null);
   try {
-    await writeFile(tmpPath, data);
+    await writeFile(tmpPath, data, replaced ? { mode: replaced.mode & 0o777 } : {});
+    if (replaced) await chmod(tmpPath, replaced.mode & 0o777);
     await renameOverLockedTarget(tmpPath, filePath);
   } catch (err) {
     await rm(tmpPath, { force: true });
@@ -575,25 +604,29 @@ export async function copyDir(src: string, dest: string): Promise<void> {
     recordMutation({ type: "copy", path: src, dest });
     return;
   }
+  const isLink = (await lstat(src)).isSymbolicLink();
+  const isWindowsLink = process.platform === "win32" && isLink;
+  if (isWindowsLink && !(await stat(src).catch(() => null))) {
+    // Windows link types are fixed at creation, and fs.cp makes a file link
+    // when the target is missing. That link stays broken once it returns.
+    await copyLinkAsJunction(src, dest);
+    return;
+  }
   try {
-    await cp(src, dest, { recursive: true });
+    await cp(src, dest, { recursive: true, verbatimSymlinks: !isLink });
   } catch (err) {
     // Windows without symlink privilege (no Developer Mode, not elevated):
     // fs.cp recreates a top-level directory link with symlink(), which fails
     // with EPERM even when the source is a junction (npm `file:` deps are).
     // Junctions need no privilege, so recreate the link as one.
-    if (
-      process.platform !== "win32" ||
-      !isNodeError(err) ||
-      err.code !== "EPERM" ||
-      err.syscall !== "symlink" ||
-      !(await lstat(src)).isSymbolicLink()
-    ) {
-      throw err;
-    }
-    const target = await realpath(src);
-    if (!(await stat(target)).isDirectory()) throw err;
-    await mkdir(dirname(dest), { recursive: true });
-    await symlink(target, dest, "junction");
+    if (!isWindowsLink || !isNodeError(err) || err.code !== "EPERM" || err.syscall !== "symlink") throw err;
+    if (!(await stat(src)).isDirectory()) throw err;
+    await copyLinkAsJunction(src, dest);
   }
+}
+
+async function copyLinkAsJunction(src: string, dest: string): Promise<void> {
+  const target = await realpath(src).catch(async () => resolve(dirname(src), await readlink(src)));
+  await mkdir(dirname(dest), { recursive: true });
+  await symlink(target, dest, "junction");
 }

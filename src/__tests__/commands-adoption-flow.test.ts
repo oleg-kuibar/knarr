@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { chmod, lstat, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
-import { delimiter, join } from "node:path";
+import { basename, delimiter, join } from "node:path";
 import { platform } from "node:os";
 import { exists } from "../utils/fs.js";
 import { suppressHumanOutput } from "../utils/output.js";
@@ -268,7 +268,9 @@ describe("add --from: building the source", () => {
 
     expect(run.stderr).toContain("--skip-build was provided; ignoring --build");
     expect(run.value).toMatchObject({ buildCmd: null, buildRan: false, buildSkipped: true });
-    expect(run.value?.nextSteps).toEqual([`cd ${lib} && knarr dev`]);
+    expect(run.value?.nextSteps).toEqual([
+      expect.stringMatching(new RegExp(`^cd .*${basename(lib)} && (npx )?knarr dev$`)),
+    ]);
     expect(await linkedContent()).toContain("one");
   });
 
@@ -357,6 +359,28 @@ describe("add --from: building the source", () => {
 
     expect(run.exitCode).toBeUndefined();
     expect(run.stdout).toContain("Would link test-lib@1.0.0");
+  });
+
+  it("previews a build it would run instead of checking for that build's output", async () => {
+    await rm(join(lib, "dist"), { recursive: true });
+
+    const unbuilt = await add(["--dry-run"], { packageArg: "test-lib", from: lib, build: "node build.js" });
+    expect(unbuilt.exitCode).toBeUndefined();
+    expect(unbuilt.stdout).toContain("Would link test-lib@1.0.0");
+
+    const skipped = await add(["--dry-run"], { packageArg: "test-lib", from: lib, skipBuild: true });
+    expect(skipped.stderr).toContain("MISSING_PATH");
+    expect(skipped.exitCode).toBe(1);
+  });
+
+  it("does not preview the old build in the store as the one it would link", async () => {
+    await add([], { packageArg: "test-lib", from: lib });
+    await writeFile(join(lib, "dist", "added.js"), "export {};\n");
+
+    const run = await add(["--dry-run"], { packageArg: "test-lib", from: lib });
+
+    expect(run.stdout).toContain("not listed until this build is in the store");
+    expect(run.stdout).not.toContain("already up to date");
   });
 
   it.each([
@@ -465,11 +489,10 @@ describe("add: missing transitive dependencies", () => {
     expect((await add([], { packageArg: "test-lib" })).exitCode).toBeUndefined();
     await libWithDependency();
     const bin = await tempDir("fake-npm");
-    const lockDir = join(".knarr", "test-lib.link.lk");
     if (platform() === "win32") {
-      await writeFile(join(bin, "npm.cmd"), `@if exist "${lockDir}" exit /b 1\r\n@exit /b 0\r\n`);
+      await writeFile(join(bin, "npm.cmd"), `@dir /b "%KNARR_HOME%\\locks" 2>nul | findstr . >nul && exit /b 1\r\n@exit /b 0\r\n`);
     } else {
-      await writeFile(join(bin, "npm"), `#!/bin/sh\n[ -e "${lockDir}" ] && exit 1\nexit 0\n`);
+      await writeFile(join(bin, "npm"), `#!/bin/sh\n[ -n "$(ls "$KNARR_HOME/locks")" ] && exit 1\nexit 0\n`);
       await chmod(join(bin, "npm"), 0o755);
     }
     process.env.PATH = `${bin}${delimiter}${originalPath ?? ""}`;
@@ -741,6 +764,26 @@ describe("add: bundler and Tailwind config", () => {
     expect(await readFile(config, "utf-8")).toBe(content);
   });
 
+  it.each([
+    ["webpack.config.js", "module.exports = {};\n", 'const { KnarrWebpackPlugin } = require("knarr/webpack")'],
+    ["webpack.config.mjs", "export default {};\n", 'import { KnarrWebpackPlugin } from "knarr/webpack"'],
+    ["rspack.config.ts", "export default {};\n", 'import { KnarrWebpackPlugin } from "knarr/webpack"'],
+  ])("prints the webpack plugin edit for %s without rewriting it, until it is there", async (file, content, importLine) => {
+    const config = join(consumer, file);
+    await writeFile(config, content);
+
+    const run = await add([], { packageArg: "test-lib" });
+
+    expect(run.stdout).toContain(`Add the Knarr plugin to ${file} by hand`);
+    expect(run.stdout).toContain(importLine);
+    expect(run.stdout).toContain("plugins: [new KnarrWebpackPlugin()]");
+    expect(run.stdout).toContain("npm install -D knarr");
+    expect(await readFile(config, "utf-8")).toBe(content);
+
+    await writeFile(config, `${importLine};\n${content}`);
+    expect((await add([], { packageArg: "test-lib" })).stdout).not.toContain("by hand");
+  });
+
   it("adds an @source line to the Tailwind entry CSS", async () => {
     await mkdir(join(consumer, "src"), { recursive: true });
     const css = join(consumer, "src", "app.css");
@@ -852,6 +895,19 @@ describe("init", () => {
     expect(await readFile(config, "utf-8")).toBe(content);
   });
 
+  it.each([
+    ["vite.config.ts", "export default function config() {\n  return {};\n}\n", "plugins: [knarr()]"],
+    ["webpack.config.js", "module.exports = {};\n", "Add the Knarr plugin to webpack.config.js by hand"],
+    ["astro.config.mjs", "export default {};\n", "vite: { plugins: [knarr()] }"],
+  ])("lists the manual edit of %s in the JSON nextSteps", async (file, content, step) => {
+    await writeFile(join(consumer, file), content);
+    await installFakeNpm(0);
+
+    const run = await runCli(initCommand, ["--yes", "--role", "consumer"], { cwd: consumer });
+
+    expect(run.json.nextSteps).toContainEqual(expect.stringContaining(step));
+  });
+
   it("previews a Vite consumer under --dry-run without writing", async () => {
     const config = join(consumer, "vite.config.ts");
     const content = "export default {\n  plugins: [],\n};\n";
@@ -873,7 +929,9 @@ describe("init", () => {
     ["astro.config.mjs", "export default {};\n", "vite: { plugins: [knarr()] }"],
     ["nuxt.config.ts", "export default {};\n", "Nuxt runs on Vite. Add the Knarr plugin to nuxt.config.ts by hand"],
     ["next.config.js", "module.exports = {};\n", "Next.js transpilePackages will be auto-configured"],
-    ["webpack.config.js", "module.exports = {};\n", "Detected bundler: Webpack - no config needed"],
+    ["webpack.config.js", "module.exports = {};\n", "Add the Knarr plugin to webpack.config.js by hand"],
+    ["webpack.config.js", 'require("knarr/webpack");\n', "The Knarr plugin is already in webpack.config.js"],
+    ["rspack.config.js", "module.exports = {};\n", "rspack does not watch node_modules"],
     ["turbo.json", "{}", "Detected bundler: Turbopack"],
   ])("explains what to do for %s", async (file, content, message) => {
     await writeFile(join(consumer, file), content);
@@ -981,8 +1039,9 @@ describe("migrate", () => {
   it("removes the entry when yalc.lock has no replaced range", async () => {
     await writeYalc(["test-lib"]);
 
-    await migrate([], { yes: true });
+    const run = await migrate([], { yes: true });
 
+    expect(run.stderr).toContain("Not restoring test-lib: yalc.lock records no version range for it.");
     expect((await readJson(join(consumer, "package.json"))).dependencies).toEqual({ react: "^18.0.0" });
   });
 
@@ -1183,25 +1242,26 @@ describe("migrate", () => {
     expect(run.value?.linkedPackages).toEqual(["test-lib"]);
   });
 
-  it("continues past a corrupt yalc.lock", async () => {
-    await mkdir(join(consumer, ".yalc"), { recursive: true });
-    await writeFile(join(consumer, "yalc.lock"), "{corrupt");
+  it.each(["yalc.lock", "package.json"])("changes nothing when %s cannot be parsed", async (file) => {
+    await writeYalc(["test-lib"], 2, { "test-lib": "^1.0.0" });
+    const manifest = await readFile(join(consumer, "package.json"), "utf-8");
+    await writeFile(join(consumer, file), "{corrupt");
 
-    const run = await migrate([], { yes: true });
+    const run = await runCli(migrateCommand, ["--yes", "--from", lib], { cwd: consumer });
 
-    expect(run.stderr).toContain("Could not parse yalc.lock");
-    expect(run.value).toMatchObject({ migrated: true, packages: [] });
-    expect(run.stdout).toContain("knarr add <package> --from <path-to-<package>>");
-    expect(await exists(join(consumer, "yalc.lock"))).toBe(false);
+    expect(run.exitCode).toBe(1);
+    expect(run.stderr).toContain(`Could not read ${file}`);
+    expect(await exists(join(consumer, ".yalc"))).toBe(true);
+    expect(await exists(join(consumer, "yalc.lock"))).toBe(true);
+    if (file === "yalc.lock") expect(await readFile(join(consumer, "package.json"), "utf-8")).toBe(manifest);
+    expect(await exists(join(consumer, "node_modules", "test-lib"))).toBe(false);
   });
 
-  it("warns and still removes .yalc when package.json is unreadable", async () => {
-    await mkdir(join(consumer, ".yalc"), { recursive: true });
-    await writeFile(join(consumer, "package.json"), "{broken");
+  it("tells you to install the restored dependencies before linking again", async () => {
+    await writeYalc(["test-lib"], 2, { "test-lib": "^1.0.0" });
 
     const run = await migrate([], { yes: true });
 
-    expect(run.stderr).toContain("Could not clean package.json");
-    expect(await exists(join(consumer, ".yalc"))).toBe(false);
+    expect(run.stdout).toMatch(/1\. npm install\s+2\. knarr init\s+3\. knarr add test-lib --from/);
   });
 });

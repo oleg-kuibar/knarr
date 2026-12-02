@@ -1,87 +1,116 @@
 import { describe, expect, it } from "vitest";
 import type { ArgsDef, CommandDef } from "citty";
-import { booleanFlag, findUnknownFlag } from "../flags.js";
+import { booleanFlag, findUsageProblem } from "../flags.js";
 import addCommand from "../../commands/add.js";
 import devCommand from "../../commands/dev.js";
 import publishCommand from "../../commands/publish.js";
+import resetCommand from "../../commands/reset.js";
+import rollbackCommand from "../../commands/rollback.js";
 import statusCommand from "../../commands/status.js";
+import updateCommand from "../../commands/update.js";
 
 const argsOf = (command: CommandDef<any>): ArgsDef => (command.args ?? {}) as ArgsDef;
 
-describe("findUnknownFlag", () => {
+describe("findUsageProblem", () => {
   it("accepts a command's own flags", () => {
-    expect(findUnknownFlag(["publish", "--recursive", "--private"], argsOf(publishCommand))).toBeNull();
+    expect(findUsageProblem(["publish", "--recursive", "--private"], argsOf(publishCommand))).toBeNull();
   });
 
   it("accepts the global flags on a command that declares none", () => {
-    expect(findUnknownFlag(["status", "--verbose", "--dry-run", "--json"], argsOf(statusCommand))).toBeNull();
+    expect(findUsageProblem(["status", "--verbose", "--dry-run", "--json"], argsOf(statusCommand))).toBeNull();
   });
 
   it("accepts citty negation of a boolean flag", () => {
-    expect(findUnknownFlag(["publish", "--no-scripts", "--no-check"], argsOf(publishCommand))).toBeNull();
-    expect(findUnknownFlag(["dev", "--no-cascade"], argsOf(devCommand))).toBeNull();
+    expect(findUsageProblem(["publish", "--no-scripts", "--no-check"], argsOf(publishCommand))).toBeNull();
+    expect(findUsageProblem(["dev", "--no-cascade"], argsOf(devCommand))).toBeNull();
   });
 
   it("accepts short aliases and inline values", () => {
-    expect(findUnknownFlag(["publish", "-r"], argsOf(publishCommand))).toBeNull();
-    expect(findUnknownFlag(["dev", "--debounce=250"], argsOf(devCommand))).toBeNull();
-    expect(findUnknownFlag(["add", "pkg", "-y"], argsOf(addCommand))).toBeNull();
+    expect(findUsageProblem(["publish", "-r"], argsOf(publishCommand))).toBeNull();
+    expect(findUsageProblem(["dev", "--debounce=250"], argsOf(devCommand))).toBeNull();
+    expect(findUsageProblem(["add", "pkg", "-y"], argsOf(addCommand))).toBeNull();
   });
 
   it("accepts the builtin help and version flags", () => {
-    expect(findUnknownFlag(["publish", "--help"], argsOf(publishCommand))).toBeNull();
-    expect(findUnknownFlag(["publish", "-h"], argsOf(publishCommand))).toBeNull();
-    expect(findUnknownFlag(["publish", "--version"], argsOf(publishCommand))).toBeNull();
+    expect(findUsageProblem(["publish", "--help"], argsOf(publishCommand))).toBeNull();
+    expect(findUsageProblem(["publish", "-h"], argsOf(publishCommand))).toBeNull();
+    expect(findUsageProblem(["publish", "--version"], argsOf(publishCommand))).toBeNull();
   });
 
   it("treats the next token as the value of a string flag", () => {
-    expect(findUnknownFlag(["add", "pkg", "--from", "--odd-dir-name"], argsOf(addCommand))).toBeNull();
+    expect(findUsageProblem(["add", "pkg", "--from", "--odd-dir-name"], argsOf(addCommand))).toBeNull();
   });
 
   it("rejects a command flag placed before the command name, which citty would drop", () => {
-    expect(findUnknownFlag(["--no-scripts", "publish"], argsOf(publishCommand))).toMatchObject({
+    expect(findUsageProblem(["--no-scripts", "publish"], argsOf(publishCommand))).toMatchObject({
       flag: "--no-scripts",
     });
-    expect(findUnknownFlag(["--verbose", "--json", "publish", "--no-scripts"], argsOf(publishCommand))).toBeNull();
+    expect(findUsageProblem(["--verbose", "--json", "publish", "--no-scripts"], argsOf(publishCommand))).toBeNull();
   });
 
   it("ignores positionals and everything after --", () => {
-    expect(findUnknownFlag(["publish", "./some-dir"], argsOf(publishCommand))).toBeNull();
-    expect(findUnknownFlag(["publish", "--", "--dryrun"], argsOf(publishCommand))).toBeNull();
+    expect(findUsageProblem(["publish", "./some-dir"], argsOf(publishCommand))).toBeNull();
+    expect(findUsageProblem(["publish", "--", "--dryrun"], argsOf(publishCommand))).toBeNull();
   });
 
   it("rejects a typo and names the closest known flag", () => {
-    expect(findUnknownFlag(["publish", "--dryrun"], argsOf(publishCommand))).toEqual({
+    expect(findUsageProblem(["publish", "--dryrun"], argsOf(publishCommand))).toMatchObject({
       flag: "--dryrun",
       suggestion: "--dry-run",
     });
-    expect(findUnknownFlag(["publish", "--recursiv"], argsOf(publishCommand))).toEqual({
+    expect(findUsageProblem(["publish", "--recursiv"], argsOf(publishCommand))).toMatchObject({
       flag: "--recursiv",
       suggestion: "--recursive",
     });
   });
 
   it("rejects an unknown flag with no close match and suggests nothing", () => {
-    expect(findUnknownFlag(["publish", "--totally-made-up"], argsOf(publishCommand))).toEqual({
+    expect(findUsageProblem(["publish", "--totally-made-up"], argsOf(publishCommand))).toMatchObject({
       flag: "--totally-made-up",
       suggestion: null,
     });
   });
 
   it("rejects a flag that belongs to another command", () => {
-    expect(findUnknownFlag(["publish", "--cascade"], argsOf(publishCommand))).toMatchObject({
+    expect(findUsageProblem(["publish", "--cascade"], argsOf(publishCommand))).toMatchObject({
       flag: "--cascade",
     });
   });
 
   it("rejects negation of a flag that takes a value", () => {
-    expect(findUnknownFlag(["add", "pkg", "--no-from"], argsOf(addCommand))).toMatchObject({
+    expect(findUsageProblem(["add", "pkg", "--no-from"], argsOf(addCommand))).toMatchObject({
       flag: "--no-from",
     });
   });
 
+  it.each([
+    [["rollback", "--build-id="]],
+    [["rollback", "--build-id", ""]],
+    [["rollback", "--build-id"]],
+  ])("rejects a value flag without a value in %j", (rawArgs) => {
+    expect(findUsageProblem(rawArgs, argsOf(rollbackCommand))).toEqual({ kind: "missing-value", flag: "--build-id" });
+  });
+
+  it("reads an inline value up to the end, not to the next =", () => {
+    expect(findUsageProblem(["add", "pkg", "--from=a=b"], argsOf(addCommand))).toBeNull();
+    expect(findUsageProblem(["add", "pkg", "--from=="], argsOf(addCommand))).toBeNull();
+  });
+
+  it("rejects arguments the command does not take", () => {
+    const extra = { kind: "extra-argument", argument: "b" };
+    expect(findUsageProblem(["reset", "b", "--yes"], argsOf(resetCommand))).toEqual(extra);
+    expect(findUsageProblem(["add", "a", "--yes", "b"], argsOf(addCommand))).toEqual(extra);
+    expect(findUsageProblem(["add", "a", "--", "b"], argsOf(addCommand))).toEqual(extra);
+    expect(findUsageProblem(["add", "a", "--from", "b"], argsOf(addCommand))).toBeNull();
+  });
+
+  it("rejects an empty argument, which the command would read as none", () => {
+    expect(findUsageProblem(["update", ""], argsOf(updateCommand))).toEqual({ kind: "empty-argument" });
+    expect(findUsageProblem(["update", "--", ""], argsOf(updateCommand))).toEqual({ kind: "empty-argument" });
+  });
+
   it("reports the flag without its inline value", () => {
-    expect(findUnknownFlag(["dev", "--debounc=250"], argsOf(devCommand))).toMatchObject({
+    expect(findUsageProblem(["dev", "--debounc=250"], argsOf(devCommand))).toMatchObject({
       flag: "--debounc",
       suggestion: "--debounce",
     });
@@ -89,7 +118,7 @@ describe("findUnknownFlag", () => {
 });
 
 describe("booleanFlag", () => {
-  it("reads every spelling findUnknownFlag accepts", () => {
+  it("reads every spelling findUsageProblem accepts", () => {
     expect(booleanFlag(["publish", "--dry-run"], "dry-run")).toBe(true);
     expect(booleanFlag(["publish", "--dryRun"], "dry-run")).toBe(true);
     expect(booleanFlag(["publish", "--dry-run=true"], "dry-run")).toBe(true);

@@ -3,8 +3,15 @@ import pLimit from "../utils/concurrency.js";
 import { publish } from "./publisher.js";
 import { getStoreEntry } from "./store.js";
 import { inject, refreshBackupFromInstall } from "./injector.js";
-import { addLink, getConsumers, readConsumerState, unreliableStateMessage, withLinkLock } from "./tracker.js";
+import {
+  addLink,
+  readConsumersRegistrySafe,
+  readConsumerState,
+  unreliableStateMessage,
+  withLinkLock,
+} from "./tracker.js";
 import { detectBuildCommand } from "../utils/build-detect.js";
+import { writeRestoreScript } from "../utils/init-helpers.js";
 import { inspectProjectPackageManager } from "../utils/package-manager.js";
 import { loadKnarrConfig } from "../utils/config.js";
 import type { KnarrConfig } from "../utils/config.js";
@@ -112,7 +119,7 @@ export async function doPush(
   }
 
   if (isDryRun()) {
-    const consumers = await getConsumers(result.name);
+    const consumers = await consumersToPushTo(result.name);
     const summary = createEmptySummary(result.name, result.version, result.buildId, timer.elapsedMs());
     summary.skippedReason = "dry-run";
     summary.consumerCount = consumers.length;
@@ -196,7 +203,7 @@ export async function pushStoreEntry(
   const timer = options.timer ?? new Timer();
 
   // Push to all consumers in parallel
-  const consumers = await getConsumers(entry.name);
+  const consumers = await consumersToPushTo(entry.name);
   if (consumers.length === 0) {
     const status = options.noConsumersStatus ?? "available";
     consola.success(`${entry.name}@${entry.version} ${status} in store`);
@@ -299,6 +306,14 @@ export async function pushStoreEntry(
   return summary;
 }
 
+async function consumersToPushTo(packageName: string): Promise<string[]> {
+  const { registry, problem } = await readConsumersRegistrySafe();
+  if (problem) {
+    throw new UserError(`Cannot push ${packageName} to its consumers. ${problem.message}`, [problem.hint]);
+  }
+  return registry[packageName] ?? [];
+}
+
 type LinkToPush = { link: LinkEntry } | { result: PushConsumerResult };
 
 function linkToPush(consumerPath: string, packageName: string, read: ConsumerStateRead): LinkToPush {
@@ -349,15 +364,16 @@ async function pushToConsumer(
       const projectPackageManager = await inspectProjectPackageManager(consumerPath);
       const packageManager = projectPackageManager.resolve(link.packageManager).packageManager;
       const backedUp = await refreshBackupFromInstall(consumerPath, entry, packageManager, link);
+      if (!link.marked) await writeRestoreScript(consumerPath);
       const injectResult = await inject(entry, consumerPath, packageManager, { force });
 
       await addLink(consumerPath, entry.name, {
         ...link,
         backupExists: link.backupExists || backedUp,
         version: entry.version,
-        contentHash: entry.meta.contentHash,
+        contentHash: injectResult.entry.meta.contentHash,
         linkedAt: new Date().toISOString(),
-        buildId: entry.meta.buildId ?? "",
+        buildId: injectResult.entry.meta.buildId ?? "",
         packageManager,
         marked: true,
       });
@@ -443,6 +459,8 @@ export function parseWatchDelays(args: WatchArgs): { debounce?: number; cooldown
   };
 }
 
+export const STOP_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+
 /**
  * Start watch mode: resolve config, start watcher, wait for signal.
  * Shared by both `push --watch` and `dev` commands.
@@ -484,8 +502,7 @@ export async function startWatchMode(
         })
         .finally(resolve);
     };
-    process.once("SIGINT", cleanup);
-    process.once("SIGTERM", cleanup);
+    for (const signal of STOP_SIGNALS) process.once(signal, cleanup);
   });
 }
 
@@ -527,7 +544,7 @@ export async function runInitialWatchPush(
   try {
     await push();
   } catch (err) {
-    if (err instanceof PrivatePackageError) throw err;
+    if (isDryRun() || err instanceof PrivatePackageError) throw err;
     consola.warn(
       `Initial push failed: ${(err instanceof Error ? err.message : String(err)).replace(/[.\s]+$/, "")}. ` +
         "Watching anyway. Fix the error and save to retry."

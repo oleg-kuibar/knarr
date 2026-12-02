@@ -2,7 +2,7 @@ import { defineCommand } from "citty";
 import { resolve } from "node:path";
 import { consola } from "../utils/console.js";
 import pLimit from "../utils/concurrency.js";
-import { readConsumerState, addLink, unreliableStateMessage, withLinkLock } from "../core/tracker.js";
+import { readConsumerState, addLink, registerLinkedConsumer, unreliableStateMessage, withLinkLock } from "../core/tracker.js";
 import { findStoreEntry } from "../core/store.js";
 import { inject, refreshBackupFromInstall } from "../core/injector.js";
 import { Timer } from "../utils/timer.js";
@@ -12,6 +12,7 @@ import { UserError } from "../utils/user-error.js";
 import { isDryRun, verbose } from "../utils/logger.js";
 import { printDryRunReport } from "../utils/dry-run.js";
 import { warnVersionMismatch } from "../utils/validators.js";
+import { writeRestoreScript } from "../utils/init-helpers.js";
 import { inspectProjectPackageManager } from "../utils/package-manager.js";
 import type { LinkEntry } from "../types.js";
 
@@ -115,6 +116,7 @@ export default defineCommand({
               packageManager,
               link
             );
+            if (!link.marked) await writeRestoreScript(consumerPath);
             // Inject the updated version
             const result = await inject(entry, consumerPath, packageManager);
 
@@ -123,13 +125,14 @@ export default defineCommand({
               ...link,
               backupExists: link.backupExists || backedUp,
               version: entry.version,
-              contentHash: entry.meta.contentHash,
-              buildId: entry.meta.buildId ?? "",
+              contentHash: result.entry.meta.contentHash,
+              buildId: result.entry.meta.buildId ?? "",
               linkedAt: new Date().toISOString(),
               packageManager,
               marked: true,
             };
             await addLink(consumerPath, packageName, updatedLink);
+            await registerLinkedConsumer(packageName, consumerPath);
 
             await warnVersionMismatch(consumerPath, packageName, entry.version);
 

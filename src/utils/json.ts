@@ -29,7 +29,7 @@ const JSON_ERROR_POSITION_RE = /at position \d+(?: \(line \d+ column \d+\))?|Une
 
 /** Parse JSON to `unknown`; callers must validate before use. */
 export function parseJson(text: string): unknown {
-  return JSON.parse(text) as unknown;
+  return JSON.parse(text.startsWith("\uFEFF") ? text.slice(1) : text) as unknown;
 }
 
 /** Parse JSON that must be an object (package.json, state files). Throws otherwise. */

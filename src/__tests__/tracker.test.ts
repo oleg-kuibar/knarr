@@ -1,7 +1,8 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { consola } from "../utils/console.js";
 import { exists } from "../utils/fs.js";
 import { normalizePath } from "../utils/paths.js";
 
@@ -31,6 +32,19 @@ describe("corrupt consumers registry", () => {
 
     await expect(registerConsumer("foo", consumer)).rejects.toThrow(/corrupt/);
     expect(await readFile(registryPath, "utf-8")).toBe(corrupt);
+  });
+
+  it("does not print the content of an unreadable registry", async () => {
+    const { readConsumersRegistrySafe } = await import("../core/tracker.js");
+    const warn = vi.spyOn(consola, "warn").mockImplementation(() => {});
+    await writeFile(registryPath, "secret-token-value");
+
+    await readConsumersRegistrySafe();
+
+    const printed = warn.mock.calls.flat().join(" ");
+    warn.mockRestore();
+    expect(printed).toContain("consumers.json is not valid JSON");
+    expect(printed).not.toContain("secret");
   });
 
   it("treats an array registry as corrupt", async () => {
@@ -78,6 +92,18 @@ describe("consumers registry keys", () => {
     await registerConsumer("constructor", consumer);
 
     expect(await getConsumers("constructor")).toEqual([normalizePath(consumer)]);
+  });
+
+  it("refuses names and versions that are not a package's, which would make both files unreadable", async () => {
+    const { addLink, registerConsumer } = await import("../core/tracker.js");
+    const link = { version: "1.0.0", contentHash: "sha256v2:a", linkedAt: "", sourcePath: "", backupExists: false, packageManager: "npm" as const };
+
+    await expect(registerConsumer("../x", consumer)).rejects.toThrow("Invalid package name");
+    await expect(addLink(consumer, "../x", link)).rejects.toThrow("Invalid package name");
+    await expect(addLink(consumer, "lib", { ...link, version: "latest" })).rejects.toThrow("Invalid package version");
+
+    expect(await exists(registryPath)).toBe(false);
+    expect(await exists(join(consumer, ".knarr"))).toBe(false);
   });
 });
 
@@ -331,5 +357,23 @@ describe("corrupt consumer state", () => {
 
     await ensureConsumerInit(consumer, "npm");
     expect(await readFile(statePath, "utf-8")).toBe(state);
+  });
+});
+
+describe("a .knarr directory that links outside the project", () => {
+  it("is refused and left as it was", async () => {
+    const { updateConsumerState } = await import("../core/tracker.js");
+    const { writeRestoreScript } = await import("../utils/init-helpers.js");
+    const outside = await mkdtemp(join(tmpdir(), "knarr-tracker-outside-"));
+    try {
+      await symlink(outside, join(consumer, ".knarr"), process.platform === "win32" ? "junction" : "dir");
+
+      await expect(updateConsumerState(consumer, () => {})).rejects.toThrow("outside the project");
+      await expect(writeRestoreScript(consumer)).rejects.toThrow("outside the project");
+
+      expect(await readdir(outside)).toEqual([]);
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
   });
 });

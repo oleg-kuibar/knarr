@@ -6,7 +6,7 @@ import { pc } from "../utils/colors.js";
 import { exists, atomicWriteFile } from "../utils/fs.js";
 import { inspectProjectPackageManager } from "../utils/package-manager.js";
 import { installKnarrDevDependency } from "../utils/knarr-install.js";
-import { detectBundler, viteFrameworkInstructions } from "../utils/bundler-detect.js";
+import { detectBundler, manualPluginSetup } from "../utils/bundler-detect.js";
 import { detectBuildCommand as detectBuildCmd } from "../utils/build-detect.js";
 import {
   ensureGitignore,
@@ -182,7 +182,7 @@ export default defineCommand({
     // 6. Detect bundler and auto-configure (consumers only)
     if (role === "consumer") {
       const bundler = await detectBundler(projectDir);
-      const frameworkInstructions = viteFrameworkInstructions(
+      const pluginSetup = await manualPluginSetup(
         bundler,
         resolvedPackageManager.formatCommand(resolvedPackageManager.installCommand(["knarr"], { dev: true }))
       );
@@ -197,11 +197,12 @@ export default defineCommand({
         if (viteResult.modified) {
           consola.success(`Added knarr plugin to ${basename(bundler.configFile)}`);
         } else if (viteResult.error) {
-          consola.info(
+          const manualStep =
             `Could not edit ${basename(bundler.configFile)} (${viteResult.error}). Add the Vite plugin for automatic dev server restarts:\n` +
-              `  ${pc.cyan('import knarr from "knarr/vite"')}\n` +
-              `  ${pc.cyan("plugins: [knarr()]")}`
-          );
+            '  import knarr from "knarr/vite"\n' +
+            "  plugins: [knarr()]";
+          consola.info(manualStep);
+          nextSteps.push(manualStep);
         }
       } else if (bundler.type === "next" && bundler.configFile) {
         consola.success(
@@ -210,11 +211,15 @@ export default defineCommand({
         consola.info(
           `Next.js transpilePackages will be auto-configured when you run ${pc.cyan("knarr add")}`
         );
-      } else if (frameworkInstructions) {
-        consola.info(frameworkInstructions);
+      } else if (pluginSetup) {
+        if (pluginSetup.configured) {
+          consola.success(`The Knarr plugin is already in ${basename(pluginSetup.configFile)}`);
+        } else {
+          consola.info(pluginSetup.instructions);
+          nextSteps.push(pluginSetup.instructions);
+        }
       } else if (bundler.type) {
         const names: Record<string, string> = {
-          webpack: "Webpack",
           turbo: "Turbopack",
           rollup: "Rollup",
         };

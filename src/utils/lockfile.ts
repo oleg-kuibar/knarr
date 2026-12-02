@@ -1,6 +1,7 @@
 import { mkdir, stat, rm, utimes } from "node:fs/promises";
 import { dirname } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { consola } from "./console.js";
 import { ensureDir, isNodeError } from "./fs.js";
 import { isDryRun } from "./logger.js";
 import { recordMutation } from "./dry-run.js";
@@ -12,6 +13,10 @@ const DEFAULTS = {
   factor: 2,
   stale: 30000,
 };
+
+const WAIT_NOTICE_MS = 2000;
+
+const DELETE_PENDING_DELAYS_MS = [1, 5, 10, 20, 40, 80, 160, 300, 400];
 
 interface FileLockOptions {
   staleMs?: number;
@@ -38,7 +43,9 @@ export async function withFileLock<T>(
   const lockDir = filePath + ".lk";
   const stale = lockOptions?.staleMs ?? DEFAULTS.stale;
   const wait = lockOptions?.waitMs ?? DEFAULTS.wait;
-  const deadline = Date.now() + wait;
+  const startedAt = Date.now();
+  const deadline = startedAt + wait;
+  let noticed = false;
 
   for (let attempt = 0; !(await tryLock(lockDir, stale)); attempt++) {
     const remaining = deadline - Date.now();
@@ -46,6 +53,10 @@ export async function withFileLock<T>(
       throw new Error(
         `Failed to acquire lock after waiting ${Math.round(wait / 1000)}s. Another Knarr process may be running. If this persists, delete ${lockDir} and retry.`,
       );
+    }
+    if (!noticed && Date.now() - startedAt >= WAIT_NOTICE_MS) {
+      noticed = true;
+      consola.warn(`Waiting for another Knarr process, or one that was stopped, to release ${lockDir}`);
     }
     await sleep(Math.min(DEFAULTS.minTimeout * DEFAULTS.factor ** attempt, DEFAULTS.maxTimeout, remaining));
   }
@@ -82,12 +93,18 @@ async function tryLock(lockDir: string, stale: number): Promise<boolean> {
 }
 
 async function makeDir(dir: string): Promise<boolean> {
-  try {
-    await mkdir(dir);
-    return true;
-  } catch (err) {
-    if (isNodeError(err) && err.code === "EEXIST") return false;
-    throw err;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await mkdir(dir);
+      return true;
+    } catch (err) {
+      if (!isNodeError(err)) throw err;
+      if (err.code === "EEXIST") return false;
+      // Windows refuses to create a directory while another process is still deleting it.
+      const retryDelay = DELETE_PENDING_DELAYS_MS[attempt];
+      if (process.platform !== "win32" || err.code !== "EPERM" || retryDelay === undefined) throw err;
+      await sleep(retryDelay);
+    }
   }
 }
 

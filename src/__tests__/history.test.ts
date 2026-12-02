@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { setTimeout as sleep } from "node:timers/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
@@ -9,10 +10,24 @@ import {
   pruneHistory,
   resolveHistoryLimit,
   restoreHistoryEntry,
+  withStoreEntryLock,
 } from "../core/history.js";
 import { getStoreEntryPath, getStoreHistoryPath } from "../utils/paths.js";
 import { publishTempDir } from "../core/store.js";
 import { exists } from "../utils/fs.js";
+
+const moveFault = vi.hoisted(() => ({ failsOn: (_from: string, _to: string): boolean => false }));
+
+vi.mock(import("../utils/fs.js"), async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    moveDir: async (from: string, to: string) => {
+      if (moveFault.failsOn(from, to)) throw new Error("disk error");
+      await actual.moveDir(from, to);
+    },
+  };
+});
 
 let home: string;
 
@@ -22,6 +37,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  moveFault.failsOn = () => false;
   delete process.env.KNARR_HOME;
   await rm(home, { recursive: true, force: true });
 });
@@ -170,6 +186,10 @@ describe("pruneHistory", () => {
     expect(resolveHistoryLimit()).toBe(3);
     expect(resolveHistoryLimit(7)).toBe(7);
   });
+
+  it.each([Number.NaN, -1, 1.5, Number.POSITIVE_INFINITY])("refuses %s as a history limit", (limit) => {
+    expect(() => resolveHistoryLimit(limit)).toThrow("historyLimit must be a whole number of 0 or more");
+  });
 });
 
 describe("restoreHistoryEntry", () => {
@@ -186,7 +206,7 @@ describe("restoreHistoryEntry", () => {
     expect((await listHistory("lib", "1.0.0")).map((e) => e.buildId)).toEqual(["eeee0002"]);
     const historyEntry = await getHistoryEntry("lib", "1.0.0", "eeee0002");
     expect(await readFile(join(historyEntry?.packageDir ?? "", "index.js"), "utf-8")).toBe("new");
-    expect((await readdir(join(home, "store"))).filter((n) => n.includes(".restore-old-"))).toEqual([]);
+    expect(await readdir(join(home, "store"))).toEqual(["lib@1.0.0"]);
   });
 
   it("restores into an empty store entry", async () => {
@@ -215,18 +235,58 @@ describe("restoreHistoryEntry", () => {
     expect(await readFile(join(current, "package", "index.js"), "utf-8")).toBe("live");
   });
 
-  it("puts both builds back when the swap fails midway", async () => {
+  it.each([
+    ["the restored build", (from: string, to: string) => /\.tmp-/.test(from) && to === getStoreEntryPath("lib", "1.0.0")],
+    ["the history", (from: string) => /\.old-\d+.history$/.test(from)],
+  ])("keeps both builds when moving %s into place fails", async (_what, failsOn) => {
+    await writeCurrent({ buildId: "acac0002", publishedAt: "2026-08-02T00:00:00.000Z", content: "live" });
     await captureBuild({ buildId: "acac0001", publishedAt: "2026-08-01T00:00:00.000Z", content: "history" });
+    moveFault.failsOn = failsOn;
+
+    await expect(restoreHistoryEntry("lib", "1.0.0", "acac0001")).rejects.toThrow("disk error");
+
     const current = getStoreEntryPath("lib", "1.0.0");
-    await mkdir(join(current, "package"), { recursive: true });
-    await writeFile(join(current, "package", "index.js"), "live");
-    await mkdir(join(current, ".knarr-meta.json"), { recursive: true });
-
-    await expect(restoreHistoryEntry("lib", "1.0.0", "acac0001")).rejects.toThrow();
-
     expect(await readFile(join(current, "package", "index.js"), "utf-8")).toBe("live");
     const entry = await getHistoryEntry("lib", "1.0.0", "acac0001");
     expect(await readFile(join(entry?.packageDir ?? "", "index.js"), "utf-8")).toBe("history");
-    expect((await readdir(join(home, "store"))).filter((n) => n.includes(".restore-old-"))).toEqual([]);
+    expect(await readdir(join(home, "store"))).toEqual(["lib@1.0.0"]);
+  });
+
+  it("waits for a publish that holds the store entry", async () => {
+    await writeCurrent({ buildId: "bcbc0002", publishedAt: "2026-08-02T00:00:00.000Z", content: "live" });
+    await captureBuild({ buildId: "bcbc0001", publishedAt: "2026-08-01T00:00:00.000Z", content: "history" });
+    const order: string[] = [];
+    let restoring: Promise<unknown> = Promise.resolve();
+
+    await withStoreEntryLock("lib", "1.0.0", async () => {
+      restoring = restoreHistoryEntry("lib", "1.0.0", "bcbc0001").then(() => order.push("restored"));
+      await sleep(300);
+      order.push("published");
+    });
+    await restoring;
+
+    expect(order).toEqual(["published", "restored"]);
+  });
+
+  it("restores after a process was killed between the two moves of a swap", async () => {
+    const current = await writeCurrent({ buildId: "cdcd0002", publishedAt: "2026-08-02T00:00:00.000Z", content: "live" });
+    await captureBuild({ buildId: "cdcd0001", publishedAt: "2026-08-01T00:00:00.000Z", content: "history" });
+    await rename(current, publishTempDir(current, "old"));
+
+    await restoreHistoryEntry("lib", "1.0.0", "cdcd0001");
+
+    expect(await readFile(join(current, "package", "index.js"), "utf-8")).toBe("history");
+    expect((await listHistory("lib", "1.0.0")).map((e) => e.buildId)).toEqual(["cdcd0002"]);
+    expect(await readdir(join(home, "store"))).toEqual(["lib@1.0.0"]);
+  });
+
+  it("prunes the oldest build, not the one it restores", async () => {
+    await writeCurrent({ buildId: "dede0003", publishedAt: "2026-08-03T00:00:00.000Z", content: "three" });
+    await captureBuild({ buildId: "dede0001", publishedAt: "2026-08-01T00:00:00.000Z", content: "one" }, 2);
+    await captureBuild({ buildId: "dede0002", publishedAt: "2026-08-02T00:00:00.000Z", content: "two" }, 2);
+
+    await restoreHistoryEntry("lib", "1.0.0", "dede0002", 2);
+
+    expect((await listHistory("lib", "1.0.0")).map((e) => e.buildId)).toEqual(["dede0003", "dede0001"]);
   });
 });

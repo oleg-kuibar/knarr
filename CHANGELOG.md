@@ -2,7 +2,7 @@
 
 ## 1.0.0
 
-First stable release. It is 1.0.0-canary.8 promoted to the `latest` dist-tag with no code changes. From here on, the [stability policy](docs/adr/0005-stability-policy-for-1-0.md) applies, so breaking changes need a major release. Upgrading from 0.3.x, read the Breaking list below.
+First stable release. It is 1.0.0-canary.9 promoted to the `latest` dist-tag with no code changes. From here on, the [stability policy](docs/adr/0005-stability-policy-for-1-0.md) applies, so breaking changes need a major release. Upgrading from 0.3.x, read the Breaking list below.
 
 ### Breaking
 
@@ -205,6 +205,67 @@ After 1.0 the `--json` output of every command is a stability contract (`docs/ad
 - `knarr status`, `knarr explain` and `knarr doctor` now report files deleted from or edited in a linked package's installed copy, instead of reporting it healthy. They compare the copy with the store entry the link records, the same way `knarr restore` does, and name the first few paths. Extra files that `knarr restore` would remove are reported too, but a nested `node_modules` is never read. A file that cannot be read is reported as `cannot compare with the store` instead of stopping the command.
 - A file renamed only by case, such as `Button.js` to `button.js`, no longer disappears from the consumer's copy on Windows and macOS. Push and restore now remove files that left the package before they copy, so the copy keeps the new name.
 - `knarr add`, `knarr use`, `knarr update` and `knarr restore` take the same per-package lock, so none of them copies a package back over the original that a concurrent `remove` restored, or interleaves its copy with a push. `update` and `restore` skip a package whose link `remove` dropped while they waited.
+- `knarr rollback --dry-run` previews the push of the build it would restore, and says "would restore". It previewed the current build, reported that build's ID in `pushSummary`, and printed "Restored".
+- `knarr rollback` takes the same store lock as `knarr publish` and swaps the whole entry the same way. The two could run at once; on Windows the publish then failed with `EPERM` and its build was lost. A rollback that was killed left a `.restore-old-*` directory that `knarr clean` never removed; `clean` now removes those too. A publish or rollback that was killed between the two renames of a swap is undone by the next one, so the current build and its history come back.
+- On Windows, publishing and rolling back retry when another process holds a file in the store entry open, instead of failing with `EPERM`. A build that cannot be kept in history now gives a warning; it was dropped silently.
+- `knarr publish` and `knarr push` store the package again when its store entry has no files. They said "already up to date", so an entry damaged by a failed rollback could not be repaired.
+- Knarr works in workspace members whose `node_modules/<package>` links into the workspace root's store, as isolated pnpm and Bun installs and Yarn's `pnpm` linker set up. `add` refused them. Members that share one installed copy share the linked build: the original returns when the last linked member removes it, and `remove` warns when another member still links the copy. Two members can no longer change one installed copy at the same time.
+- `knarr add` registers the project before it records the link, so an `add` that is killed in between no longer leaves a link that pushes never reach.
+- `knarr dev --all` no longer runs two builds of one package at the same time, which could push a half-written build, when a save lands while a cascade builds that package.
+- `knarr dev --all` and `push --all` follow `optionalDependencies`, `peerDependencies` and dependencies through private workspace packages, so dependents reached that way are rebuilt and pushed after what they depend on. A package that lists itself no longer counts as a dependency cycle.
+- Closing one `startWatcher()` watcher no longer kills builds it did not start, and Ctrl+C during a watch build no longer reports that build as failed.
+- On Windows, two Knarr commands that touch the same package or project at once no longer fail now and then with `EPERM: operation not permitted, mkdir ...lk`.
+- `knarr update` and `knarr add` use the version that was last published or rolled back. They compared the original publish times, so `update` undid a rollback of an older version, and publishing an older version again unchanged had no effect.
+- A publish or rollback during `add`, `update`, `restore` or `push` no longer leaves a mix of two builds in `node_modules`. The copy starts over, and the link records the build that was copied.
+- `knarr clean` keeps an entry that is published or linked while it runs, and a `clean` that is killed partway no longer leaves half an entry in the store.
+- `knarr remove` cleans up after a `knarr add` that was killed before it recorded the link, and puts the original package back. It said there was nothing to remove. Config entries such an `add` wrote are not recorded, so `remove` asks you to check them.
+- A package directory left empty by a killed `add`, `restore` or `remove` no longer replaces the backup of the original package, also when the original was a link. Files you put in such a directory without a `package.json` still count as yours and are backed up. A `remove` that was killed before it recreated the original package's bins finishes the job on the next run.
+- `knarr remove` and `knarr reset` no longer delete a package they did not link, or the only copy of the original. In a pnpm or Yarn `pnpm`-linker project, `remove` could delete another version that a transitive dependency uses. `reset` after a killed `add` deleted the backup. `remove` in one workspace member deleted the copy another member still used. `remove` deleted a file you put in the package's place.
+- `knarr remove` puts the original back when the package directory holds only empty directories, when the original was a link to an empty or deleted directory, and after a delete that stopped partway. `add` works over a link whose target is gone.
+- `knarr remove --all` and `knarr reset` also clean up after a `knarr add` that was killed.
+- `knarr remove --dry-run` previews the restore of a backup that an interrupted replacement left aside.
+- `knarr restore` and `knarr update` register the project for pushes again, once they have re-injected a package, when `consumers.json` was lost or the project was moved or copied. A registry that cannot be written gives a warning.
+- `knarr push` and `knarr update` rewrite `.knarr/restore.cjs` when they first update a link made by 0.3.x. The old script ran the old Knarr on the next install, which did not know the new marker and backed up its own copy over the original.
+- The current build no longer also appears in its own history after you republish an earlier build.
+- Knarr no longer follows links out of the project when it writes or deletes. A linked directory or file inside an injected package is replaced by a real copy; a push used to write the build into whatever it pointed at. `remove` and `restore` refuse a package whose scope directory links outside `node_modules`, as `add` already did. A `.knarr` or `.knarr/backups` that links outside the project is refused, a Next.js or webpack cache reached through such a link is left alone with a warning, and a bin that links outside its package keeps its file mode.
+- A bin entry that is not a path, or whose file is missing, no longer makes `add` and `push` fail.
+- A linked CommonJS package works in the Vite dev server. The Vite plugin excluded it from pre-bundling, so the browser got raw `exports` and the app did not load.
+- The Vite plugin leaves a linked package that `optimizeDeps.include` names pre-bundled, and a push to a pre-bundled package restarts the dev server with a fresh pre-bundle. Pushes to such packages were not picked up.
+- A push that changes a linked package's entry file reaches the page in a running Vite dev server. Importers kept the old path until a restart.
+- The Vite plugin picks up a `knarr add` that runs while the dev server starts, and a first `knarr add` in a project without `.knarr/`. The file watcher could miss both.
+- A file watcher error, such as Windows `EBUSY` during a push, is logged instead of ending the Vite dev server.
+- A push that changes a linked package's entry file reaches a running webpack with the Knarr plugin. webpack kept the old entry file until a restart.
+- rspack 2 with its persistent cache builds the linked package after `knarr add`. It kept serving the original package, which it had cached before the link, also after a restart.
+- `knarr push` clears rspack's persistent cache, and recognises `webpack.config.mjs`, `.cjs`, `.mts` and `.cts`.
+- `knarr add`, `knarr use`, `knarr init` and `knarr doctor` ask for the Knarr plugin in webpack and rspack projects. `init` said no config was needed. `add` no longer prints the Astro or Nuxt lines when the plugin is already there, and lists manual plugin lines in `--json` output.
+- `pnpm-workspace.yaml` is read as YAML. Lists at the key's indent, comments after keys, quoted keys, flow collections, anchors, `catalogs.default`, and package globs with braces, classes or a trailing slash are followed as pnpm follows them. Knarr skipped those packages and catalogs, and said `push --all` was done.
+- `workspace:../path` dependencies are published with the version of the package at that path. The store copy kept `../path`, which installs cannot resolve.
+- `knarr push`, `knarr rollback` and `knarr dev --dry-run` exit 1 when `consumers.json` is corrupt or a newer Knarr wrote it. `push` and `rollback` said no consumers were registered and exited 0, so linked projects silently kept the old build. A failed push under `--watch --dry-run` or `dev --dry-run` now exits 1 too.
+- `knarr migrate` changes nothing and exits 1 when `yalc.lock` or `package.json` cannot be parsed. It deleted `.yalc/` and `yalc.lock`, and with them the version ranges to restore. It also warns when `yalc.lock` records no range for a package, and its next steps start with the install that puts restored ranges back in `node_modules/`.
+- A flag without its value (`--build-id=`), an empty argument and an argument a command does not take are usage errors and exit 1. They were ignored, so `knarr reset my-lib --yes` reset every link and `rollback --build-id="$UNSET"` ran the default. `knarr toString` is an unknown command; it exited 0.
+- Prompts and `--verbose` logs go to stderr, also under `--json`, where verbose logs were dropped and stacks and prompts landed on stdout.
+- `knarr list | head -1` no longer ends in an `EPIPE` crash.
+- `--dry-run` on a library that is not built yet previews the build and the link. `add`, `use` and `publish` failed on entry points the skipped build would create, and `add --from` previewed the files of the old build in the store.
+- `knarr init --json` lists the bundler config lines it could not add in `nextSteps`. The `cd` command in the `nextSteps` of `add` and `use` runs as printed: it is quoted where a shell needs it, uses `npx knarr` when `knarr` is not on PATH, and points at the workspace root for a workspace package.
+- A command that waits more than two seconds for another Knarr process says so.
+- A file that becomes executable without a content change is published and pushed.
+- JSON files that start with a byte order mark are read. Publishing such a `package.json` failed.
+- The API's `historyLimit` must be a whole number of 0 or more. `NaN` deleted every earlier build, and `-1` turned pruning off.
+- `publish()` with a relative directory records the absolute source path, so a later `add` or `status` run elsewhere finds the source.
+- `addLink()` and `registerConsumer()` refuse names and versions that no package can have. They wrote a `state.json` or `consumers.json` that Knarr then refused to read.
+- Publishing fails when the version ends like a temporary store directory, such as `1.0.0-beta.old-1700000000000`. The entry was hidden, and `clean` could delete it.
+- A publish that fails while it copies, such as on a full disk, reports that error and removes what it copied.
+- `knarr add`, `init` and `doctor --fix` leave a Vite config that already uses the name `knarr` alone and say so. They added a second `knarr` import, and Vite no longer started.
+- A library whose `dependencies` or `peerDependencies` is not an object of strings no longer crashes `add` or `publish`, or makes `add` install a package named `0`.
+- Knarr keeps the file mode of a `package.json`, `.gitignore` or config file it edits. It reset the mode to the default.
+- Relative symlinks inside an installed package stay relative in its backup and after `knarr remove`. They became absolute links to the place the package was copied from.
+- Closing the terminal stops the builds of `knarr dev` and `push --watch`, as Ctrl+C does.
+- A `consumers.json` that is not JSON is reported without printing part of its content.
+- `knarr remove` restores the installed package when npm's `install-strategy=linked` or Deno links `node_modules/<pkg>` into its own store. The backup was a copy of the link, so the linked build stayed and the installed files were lost.
+
+## 1.0.0-canary.9
+
+Release candidate for 1.0.0, published under the `canary` dist-tag. Its changes are listed under 1.0.0.
 
 ## 1.0.0-canary.8
 

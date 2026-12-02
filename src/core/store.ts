@@ -8,9 +8,10 @@ import {
   getStoreMetaPath,
   decodePackageName,
 } from "../utils/paths.js";
-import { exists, removeDir, isNodeError } from "../utils/fs.js";
+import { exists, moveDir, removeDir, isNodeError } from "../utils/fs.js";
 import { isKnarrMeta, validatePackageIdentity } from "../utils/validators.js";
 import { parseJson } from "../utils/json.js";
+import { isDryRun } from "../utils/logger.js";
 
 /** Read the .knarr-meta.json for a store entry */
 export async function readMeta(
@@ -46,19 +47,23 @@ export async function getStoreEntry(
   return { name, version, packageDir, meta };
 }
 
-/** Find a store entry by name (any version). Returns the latest by publishedAt. */
+/** When a build last became the current one of its version. Entries written by older versions only know when it was published. */
+export function activatedAt(meta: KnarrMeta): number {
+  return new Date(meta.activatedAt ?? meta.publishedAt).getTime();
+}
+
+/** Find a store entry by name (any version). Returns the version last published or rolled back. */
 export async function findStoreEntry(
   name: string
 ): Promise<StoreEntry | null> {
   const matching = (await listStoreEntries()).filter((e) => e.name === name);
   if (matching.length === 0) return null;
   return matching.reduce((latest, entry) =>
-    new Date(entry.meta.publishedAt).getTime() > new Date(latest.meta.publishedAt).getTime()
-      ? entry : latest
+    activatedAt(entry.meta) > activatedAt(latest.meta) ? entry : latest
   );
 }
 
-const PUBLISH_TEMP_SUFFIX = /\.(?:tmp-\d+|old)-(\d{13})$/;
+const PUBLISH_TEMP_SUFFIX = /\.(?:tmp-\d+|old|restore-old-\d+)-(\d{13})$/;
 
 export function publishTempDir(finalDir: string, kind: "tmp" | "old"): string {
   const owner = kind === "tmp" ? `tmp-${process.pid}` : "old";
@@ -68,6 +73,11 @@ export function publishTempDir(finalDir: string, kind: "tmp" | "old"): string {
 export function publishTempDirStartedAt(dirName: string): number | null {
   const startedAt = PUBLISH_TEMP_SUFFIX.exec(dirName)?.[1];
   return startedAt === undefined ? null : Number(startedAt);
+}
+
+export async function isOnlyCopyOfEntry(storeDirPath: string): Promise<boolean> {
+  const entryDir = storeDirPath.replace(/\.old-\d{13}$/, "");
+  return entryDir !== storeDirPath && !(await exists(entryDir));
 }
 
 function parseStoreDirName(dirName: string): { name: string; version: string } | null {
@@ -109,10 +119,15 @@ export async function listStoreEntries(): Promise<StoreEntry[]> {
   return results.filter((r): r is StoreEntry => r !== null);
 }
 
-/** Remove a store entry */
+/** Remove a store entry. Call it inside `withStoreEntryLock`. A kill partway leaves a temp directory, never half an entry. */
 export async function removeStoreEntry(
   name: string,
   version: string
 ): Promise<void> {
-  await removeDir(getStoreEntryPath(name, version));
+  const entryDir = getStoreEntryPath(name, version);
+  if (isDryRun()) return removeDir(entryDir);
+  if (!(await exists(entryDir))) return;
+  const discarded = publishTempDir(entryDir, "tmp");
+  await moveDir(entryDir, discarded);
+  await removeDir(discarded);
 }

@@ -14,7 +14,7 @@ import { inspectProjectPackageManager } from "../utils/package-manager.js";
 import { denoIgnoresNodeModules } from "../utils/pm-detect.js";
 import type { ProjectPackageManager, ResolvedPackageManager } from "../utils/package-manager.js";
 import { detectBuildCommand } from "../utils/build-detect.js";
-import { detectBundler, viteFrameworkInstructions } from "../utils/bundler-detect.js";
+import { detectBundler, manualPluginSetup } from "../utils/bundler-detect.js";
 import { ensureConsumerInit, ensureRestoreHook } from "../utils/init-helpers.js";
 import { addToTranspilePackages } from "../utils/nextjs-config.js";
 import { getConsumerStatePath } from "../utils/paths.js";
@@ -143,7 +143,7 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
     buildSkipped = buildResult.skipped;
     consola.info(`Publishing from ${fromPath}...`);
     published = await publish(fromPath, {
-      preflight: preflightMode(options.check !== false, false),
+      preflight: isDryRun() && buildRan ? undefined : preflightMode(options.check !== false, false),
     });
   }
 
@@ -153,9 +153,9 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
     : await findStoreEntry(packageName);
   const previewable =
     published?.name === packageName && (!pinnedVersion || published.version === pinnedVersion);
-  if (!entry && published && previewable && isDryRun()) {
+  if (published && previewable && isDryRun() && (!entry || !published.unchanged)) {
     consola.info(
-      `[dry-run] Would link ${published.name}@${published.version} -> node_modules/${packageName} (consumer changes are not listed until the package is in the store)`
+      `[dry-run] Would link ${published.name}@${published.version} -> node_modules/${packageName} (consumer changes are not listed until this build is in the store)`
     );
     return finish(published.version, { copied: 0, skipped: 0, binLinkCount: 0 }, []);
   }
@@ -187,7 +187,7 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
     const hasBackup = existingLink
       ? (await refreshBackupFromInstall(consumerPath, entry, pm, existingLink)) ||
         existingLink.backupExists
-      : await backupExisting(consumerPath, packageName, pm);
+      : await backupExisting(consumerPath, packageName, pm, entry.version);
     if (!existingLink && hasBackup) {
       consola.info(`Backed up existing ${packageName} installation`);
     }
@@ -211,28 +211,30 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
 
     const linkEntry: LinkEntry = {
       version: entry.version,
-      contentHash: entry.meta.contentHash,
+      contentHash: result.entry.meta.contentHash,
       linkedAt: new Date().toISOString(),
-      sourcePath: entry.meta.sourcePath,
+      sourcePath: result.entry.meta.sourcePath,
       backupExists: hasBackup,
       packageManager: pm,
-      buildId: entry.meta.buildId ?? "",
+      buildId: result.entry.meta.buildId ?? "",
       marked: true,
       configEdits,
     };
+    await registerConsumer(packageName, consumerPath).catch(warnOnRefusedRegistryWrite);
     await addLink(consumerPath, packageName, linkEntry);
     return { result, manualSteps };
   });
-  await registerConsumer(packageName, consumerPath).catch(warnOnRefusedRegistryWrite);
   if (installRan && !isDryRun()) {
     await relinkAfterInstall(consumerPath, projectPackageManager, packageName);
   }
   if (!needsInit) await ensureRestoreHook(consumerPath);
   await warnIfUndeclared(consumerPath, packageName);
 
-  const nextSteps = sourcePath ? [...manualSteps, `cd ${sourcePath} && knarr dev`] : manualSteps;
+  const nextSteps = [...manualSteps];
   if (sourcePath) {
-    consola.info(`Next: ${devLoopHint(sourcePath, process.cwd(), await workspaceRootFor(sourcePath))}`);
+    const devStep = devLoopHint(sourcePath, process.cwd(), await workspaceRootFor(sourcePath));
+    consola.info(`Next: ${devStep}`);
+    nextSteps.push(devStep);
   }
 
   const { copied, skipped, binLinkCount } = result;
@@ -517,8 +519,11 @@ async function configureBundler(
     }
   } else {
     const installCmd = packageManager.installCommand(["knarr"], { dev: true });
-    const instructions = viteFrameworkInstructions(bundler, packageManager.formatCommand(installCmd));
-    if (instructions) consola.info(instructions);
+    const setup = await manualPluginSetup(bundler, packageManager.formatCommand(installCmd));
+    if (setup && !setup.configured) {
+      manualSteps.push(setup.instructions);
+      consola.info(setup.instructions);
+    }
   }
 
   const { findTailwindCss, addTailwindSource } = await import("../utils/tailwind-source.js");

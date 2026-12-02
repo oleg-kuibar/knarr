@@ -8,7 +8,16 @@ import {
   cleanStaleConsumers,
   RegistryWriteRefusedError,
 } from "../core/tracker.js";
-import { listStoreEntries, removeStoreEntry, publishTempDirStartedAt } from "../core/store.js";
+import { withStoreEntryLock } from "../core/history.js";
+import {
+  activatedAt,
+  getStoreEntry,
+  isOnlyCopyOfEntry,
+  listStoreEntries,
+  publishTempDirStartedAt,
+  removeStoreEntry,
+} from "../core/store.js";
+import type { StoreEntry } from "../types.js";
 import { exists, removeDir, dirSize } from "../utils/fs.js";
 import { formatBytes } from "../utils/format.js";
 import { isDryRun, verbose } from "../utils/logger.js";
@@ -26,6 +35,36 @@ export interface CleanOutput {
   removedOrphanCount: number;
   reclaimedBytes: number;
   elapsed: number;
+}
+
+interface References {
+  entries: Set<string>;
+  /** Packages registered to a consumer whose state cannot be read, so any version may be linked. */
+  packages: Set<string>;
+  unreadableConsumerCount: number;
+}
+
+async function findReferences(): Promise<References> {
+  const { registry, problem } = await readConsumersRegistrySafe();
+  if (problem) throw new RegistryWriteRefusedError(problem);
+
+  const states = await Promise.all(
+    [...new Set(Object.values(registry).flat())].map(async (path) => ({ path, ...(await readConsumerState(path)) }))
+  );
+  const entries = states
+    .filter(({ reliable }) => reliable)
+    .flatMap(({ state }) => Object.entries(state.links).map(([name, link]) => `${name}@${link.version}`));
+  const unreadable = states.filter(({ reliable }) => !reliable).map(({ path }) => normalizePath(path));
+  const packages = Object.entries(registry)
+    .filter(([, consumers]) => consumers.some((c) => unreadable.some((path) => samePath(path, normalizePath(c)))))
+    .map(([name]) => name);
+  return { entries: new Set(entries), packages: new Set(packages), unreadableConsumerCount: unreadable.length };
+}
+
+function reasonToKeep(entry: StoreEntry, references: References): string | null {
+  if (references.entries.has(`${entry.name}@${entry.version}`)) return "linked";
+  if (references.packages.has(entry.name)) return "registered to a consumer with unreadable state";
+  return Date.now() - activatedAt(entry.meta) < RECENT_MS ? "published" : null;
 }
 
 export default defineCommand({
@@ -56,62 +95,24 @@ export default defineCommand({
     }
 
     // 2. Collect all referenced name@version pairs from live consumers
-    const { registry, problem } = await readConsumersRegistrySafe();
-    if (problem) throw new RegistryWriteRefusedError(problem);
-    const referenced = new Set<string>();
-
-    const allConsumerPaths = [...new Set(Object.values(registry).flat())];
-    const states = await Promise.all(
-      allConsumerPaths.map(async (p) => {
-        const { state, reliable } = await readConsumerState(p);
-        return { path: p, state, reliable };
-      })
-    );
-    for (const { state, reliable } of states) {
-      if (reliable) {
-        for (const [pkgName, link] of Object.entries(state.links)) {
-          referenced.add(`${pkgName}@${link.version}`);
-        }
-      }
-    }
-
-    // Protect ALL packages registered to consumers with corrupt state files.
-    // We can't read their links, so we must preserve any store entry they might reference.
-    const protectedPackages = new Set<string>();
-    const unreliableConsumers = states.filter((s) => !s.reliable);
-    if (unreliableConsumers.length > 0) {
+    const references = await findReferences();
+    if (references.unreadableConsumerCount > 0) {
       consola.warn(
-        `${unreliableConsumers.length} consumer(s) have corrupt state; their store entries will be preserved`
+        `${references.unreadableConsumerCount} consumer(s) have corrupt state; their store entries will be preserved`
       );
-      const unreliablePaths = unreliableConsumers.map((s) => normalizePath(s.path));
-      for (const [pkgName, consumers] of Object.entries(registry)) {
-        if (consumers.some((c) => unreliablePaths.some((p) => samePath(p, normalizePath(c))))) {
-          protectedPackages.add(pkgName);
-        }
-      }
-      verbose(`[clean] Protected packages (corrupt state): ${[...protectedPackages].join(", ")}`);
+      verbose(`[clean] Protected packages (corrupt state): ${[...references.packages].join(", ")}`);
     }
 
-    verbose(`[clean] Referenced entries: ${[...referenced].join(", ") || "(none)"}`);
+    verbose(`[clean] Referenced entries: ${[...references.entries].join(", ") || "(none)"}`);
 
     // 3. Find unreferenced store entries
     const storeEntries = await listStoreEntries();
     const entriesToRemove: typeof storeEntries = [];
 
     for (const entry of storeEntries) {
-      const key = `${entry.name}@${entry.version}`;
-      if (!referenced.has(key)) {
-        if (protectedPackages.has(entry.name)) {
-          verbose(`[clean] Preserving ${key} (consumer state unreadable)`);
-          continue;
-        }
-        const age = Date.now() - new Date(entry.meta.publishedAt).getTime();
-        if (age < RECENT_MS) {
-          verbose(`[clean] Skipping recently published entry: ${key} (${Math.round(age / 1000)}s old)`);
-          continue;
-        }
-        entriesToRemove.push(entry);
-      }
+      const reason = reasonToKeep(entry, references);
+      if (reason === null) entriesToRemove.push(entry);
+      else verbose(`[clean] Keeping ${entry.name}@${entry.version}: ${reason}`);
     }
 
     // 4. Find orphaned temp/old directories
@@ -125,6 +126,10 @@ export default defineCommand({
         const age = Date.now() - startedAt;
         if (age < RECENT_MS) {
           verbose(`[clean] Skipping recent temp directory: ${dir.name} (${Math.round(age / 1000)}s old)`);
+          continue;
+        }
+        if (await isOnlyCopyOfEntry(join(parent, dir.name))) {
+          verbose(`[clean] Keeping ${dir.name}: the next publish or rollback puts this build back`);
           continue;
         }
         orphanDirs.push(join(parent, dir.name));
@@ -175,8 +180,18 @@ export default defineCommand({
     // Remove unreferenced entries
     let removedEntryCount = 0;
     for (const [i, entry] of entriesToRemove.entries()) {
-      verbose(`[clean] Removing unreferenced store entry: ${entry.name}@${entry.version}`);
-      await removeStoreEntry(entry.name, entry.version);
+      const key = `${entry.name}@${entry.version}`;
+      const reason = await withStoreEntryLock(entry.name, entry.version, async () => {
+        const current = await getStoreEntry(entry.name, entry.version);
+        const keep = current && reasonToKeep(current, await findReferences());
+        if (!keep) await removeStoreEntry(entry.name, entry.version);
+        return keep;
+      });
+      if (reason) {
+        consola.info(`Kept ${key}: ${reason} while clean ran`);
+        continue;
+      }
+      verbose(`[clean] Removed unreferenced store entry: ${key}`);
       reclaimedBytes += entrySizes[i] ?? 0;
       removedEntryCount++;
     }

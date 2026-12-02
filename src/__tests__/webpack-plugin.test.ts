@@ -12,7 +12,7 @@ type Compiler = Parameters<KnarrWebpackPlugin["apply"]>[0];
 type WatchOptions = { ignored?: unknown };
 
 function createFakeCompiler(
-  options: { context?: string; snapshot?: { managedPaths?: ManagedPath[] } } = {},
+  options: Compiler["options"] = {},
   bundler: "webpack" | "rspack" = "webpack",
 ) {
   const taps = {
@@ -237,6 +237,72 @@ describe("KnarrWebpackPlugin snapshot", () => {
   });
 });
 
+describe("KnarrWebpackPlugin module.unsafeCache", () => {
+  const moduleIn = (file: string | null) => ({ nameForCondition: () => file });
+
+  function unsafeCacheOf(fake: ReturnType<typeof createFakeCompiler>) {
+    fake.environment();
+    return fake.compiler.options.module?.unsafeCache as (module: ReturnType<typeof moduleIn>) => unknown;
+  }
+
+  it("re-resolves linked packages and keeps the configured answer for the rest", () => {
+    const inNodeModules = (module: ReturnType<typeof moduleIn>) =>
+      module.nameForCondition()?.includes("node_modules") ?? false;
+    const unsafeCache = unsafeCacheOf(
+      applyPlugin(new KnarrWebpackPlugin({ root }), { module: { unsafeCache: inNodeModules } }),
+    );
+    expect(unsafeCache(moduleIn("/app/node_modules/@scope/lib/index.js"))).toBe(false);
+    expect(unsafeCache(moduleIn("C:\\app\\node_modules\\other-linked\\index.js"))).toBe(false);
+    expect(unsafeCache(moduleIn("/app/node_modules/react/index.js"))).toBe(true);
+    expect(unsafeCache(moduleIn("/app/src/index.js"))).toBe(false);
+    expect(unsafeCache(moduleIn(null))).toBe(false);
+  });
+
+  it("treats true as every module but the linked ones", () => {
+    const unsafeCache = unsafeCacheOf(applyPlugin(new KnarrWebpackPlugin({ root }), { module: { unsafeCache: true } }));
+    expect(unsafeCache(moduleIn("/app/node_modules/@scope/lib/index.js"))).toBe(false);
+    expect(unsafeCache(moduleIn("/app/src/index.js"))).toBe(true);
+  });
+
+  it.each([[false], [undefined]])("leaves %s off", (value) => {
+    const fake = applyPlugin(new KnarrWebpackPlugin({ root }), { module: { unsafeCache: value } });
+    expect(unsafeCacheOf(fake)).toBe(value);
+  });
+
+  it("leaves rspack's alone", () => {
+    const fake = applyPlugin(new KnarrWebpackPlugin({ root }), { module: { unsafeCache: true } }, "rspack");
+    expect(unsafeCacheOf(fake)).toBe(true);
+  });
+});
+
+describe("KnarrWebpackPlugin rspack persistent cache", () => {
+  function cacheVersion(cache: unknown, bundler: "webpack" | "rspack" = "rspack"): unknown {
+    const fake = applyPlugin(new KnarrWebpackPlugin({ root }), { cache }, bundler);
+    fake.environment();
+    const { cache: after } = fake.compiler.options;
+    return typeof after === "object" && after !== null && "version" in after ? after.version : undefined;
+  }
+
+  it("does not read a cache written with other packages linked", async () => {
+    const before = cacheVersion({ type: "persistent", version: "mine" });
+    expect(before).toContain("mine");
+
+    await linkPackages("other-linked", "@scope/lib");
+    expect(cacheVersion({ type: "persistent", version: "mine" })).toBe(before);
+
+    await linkPackages("@scope/lib");
+    expect(cacheVersion({ type: "persistent", version: "mine" })).not.toBe(before);
+  });
+
+  it("keeps the version while nothing is linked, and other cache kinds and webpack as they are", async () => {
+    expect(cacheVersion({ type: "memory" })).toBeUndefined();
+    expect(cacheVersion(true)).toBeUndefined();
+    expect(cacheVersion({ type: "persistent", version: "mine" }, "webpack")).toBe("mine");
+    await linkPackages();
+    expect(cacheVersion({ type: "persistent", version: "mine" })).toBe("mine");
+  });
+});
+
 describe("KnarrWebpackPlugin watchOptions.ignored", () => {
   function startWatching(fake: ReturnType<typeof createFakeCompiler>, watchOptions: WatchOptions) {
     fake.compiler.watch?.(watchOptions, undefined as never);
@@ -452,6 +518,48 @@ describe("KnarrWebpackPlugin with real webpack", () => {
     expect(logged.filter((line) => line.startsWith("Managed item "))).toEqual([]);
     expect(await readFile(join(root, "dist", "bundle.js"), "utf8")).toContain("LINKED_MARKER");
   }, 60_000);
+
+  it("follows a push that changes a linked package's entry file", async () => {
+    await writeConsumerState(root, ["moving-lib"]);
+    await writePackage("moving-lib", "FIRST_ENTRY");
+    await mkdir(join(root, "src"), { recursive: true });
+    await writeFile(join(root, "src", "index.js"), "const lib = require('moving-lib');\nconsole.log(lib.value);\n");
+
+    const bundle = () => readFile(join(root, "dist", "bundle.js"), "utf8");
+    const { default: webpack } = await import("webpack");
+    const watching = webpack({
+      mode: "development",
+      devtool: false,
+      context: root,
+      entry: join(root, "src", "index.js"),
+      output: { path: join(root, "dist"), filename: "bundle.js" },
+      cache: { type: "memory" },
+      plugins: [new KnarrWebpackPlugin({ root })],
+      infrastructureLogging: { level: "error" },
+    }).watch({ aggregateTimeout: 50, poll: 100 }, () => {});
+    if (!watching) throw new Error("webpack did not start watching");
+
+    try {
+      await vi.waitFor(async () => expect(await bundle()).toContain("FIRST_ENTRY"), {
+        timeout: 30_000,
+        interval: 250,
+      });
+
+      const dir = join(root, "node_modules", "moving-lib");
+      await writeFile(join(dir, "next.js"), 'module.exports = { value: "SECOND_ENTRY" };\n');
+      await writeFile(
+        join(dir, "package.json"),
+        JSON.stringify({ name: "moving-lib", version: "1.0.0", main: "next.js" }),
+      );
+
+      await vi.waitFor(async () => expect(await bundle()).toContain("SECOND_ENTRY"), {
+        timeout: 30_000,
+        interval: 250,
+      });
+    } finally {
+      await new Promise<void>((resolve) => watching.close(() => resolve()));
+    }
+  }, 90_000);
 
   it("rebuilds a package linked after the first compile, with its version unchanged", async () => {
     await writeConsumerState(root, []);

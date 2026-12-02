@@ -114,6 +114,35 @@ describe("knarr vite plugin optimizeDeps", () => {
     ]);
   });
 
+  it("leaves CommonJS packages and packages the user includes to the pre-bundler", async () => {
+    const nm = join(root, "node_modules");
+    await linkPackages("cjs-lib", "esm-lib", "included", "esm-in-cjs", "user-excluded");
+    const write = async (name: string, manifest: object, source: string) => {
+      await writePackage(join(nm, name), { name, ...manifest });
+      await writeFile(join(nm, name, "index.js"), source);
+    };
+    await write("cjs-lib", { main: "index.js" }, "exports.v = 1;");
+    await write("esm-lib", { dependencies: { "cjs-lib": "1" } }, "export const v = require.main;");
+    await write("included", { type: "module", main: "index.js" }, "export const v = 1;");
+    await write("esm-in-cjs", { type: "module", main: "index.js" }, "export const v = 'module.exports';");
+    await write("user-excluded", { main: "index.js" }, "module.exports = 1;");
+
+    const result = runConfigHook({ optimizeDeps: { include: ["included/sub.js"], exclude: ["user-excluded"] } });
+
+    expect(result?.optimizeDeps?.exclude).toEqual(["user-excluded", "esm-lib", "esm-in-cjs"]);
+    expect(result?.optimizeDeps?.include).toEqual(["esm-lib > cjs-lib"]);
+  });
+
+  it("rebuilds the pre-bundle of a linked package in a custom cacheDir, which knarr push does not clear", async () => {
+    await linkPackages("cjs-lib");
+    const lib = join(root, "node_modules", "cjs-lib");
+    await writePackage(lib, { name: "cjs-lib" });
+    await writeFile(join(lib, "index.js"), "module.exports = 1;");
+
+    expect(runConfigHook({ cacheDir: ".vc" })?.optimizeDeps?.force).toBe(true);
+    expect(runConfigHook()?.optimizeDeps?.force).toBeUndefined();
+  });
+
   it("does not repeat entries the user already includes", () => {
     const result = runConfigHook({ optimizeDeps: { include: ["@scope/lib > cjs-dep"] } });
     expect(result?.optimizeDeps?.include).not.toContain("@scope/lib > cjs-dep");
@@ -123,10 +152,16 @@ describe("knarr vite plugin optimizeDeps", () => {
 interface FakeModule {
   url: string;
   file: string;
+  importers: Set<FakeModule>;
+}
+
+function fakeModule(url: string, file: string, importers: FakeModule[] = []): FakeModule {
+  return { url, file, importers: new Set(importers) };
 }
 
 function createFakeServer(restart: () => Promise<void> = () => Promise.resolve()) {
   const added: string[] = [];
+  const errors: string[] = [];
   const reloads: unknown[] = [];
   const invalidated: FakeModule[] = [];
   const modules: FakeModule[] = [];
@@ -143,6 +178,10 @@ function createFakeServer(restart: () => Promise<void> = () => Promise.resolve()
     watcher,
     httpServer,
     environments,
+    config: {
+      optimizeDeps: { exclude: ["@scope/lib", "other-linked"] },
+      logger: { error: (msg: string) => errors.push(msg) },
+    },
     hot: { send: (payload: unknown) => reloads.push(payload) },
     restart: vi.fn(restart),
     moduleGraph: {
@@ -156,7 +195,7 @@ function createFakeServer(restart: () => Promise<void> = () => Promise.resolve()
       },
     },
   };
-  return { server, watcher, httpServer, environments, added, reloads, invalidated, modules };
+  return { server, watcher, httpServer, environments, added, errors, reloads, invalidated, modules };
 }
 
 type FakeServer = ReturnType<typeof createFakeServer>;
@@ -370,7 +409,7 @@ describe("knarr vite plugin dev server", () => {
 
   it("invalidates a changed linked file and sends one debounced full reload", async () => {
     const fake = createFakeServer();
-    const mod = { url: "/node_modules/@scope/lib/index.js", file: linkedFile("@scope/lib") };
+    const mod = fakeModule("/node_modules/@scope/lib/index.js", linkedFile("@scope/lib"));
     fake.modules.push(mod);
     startDevServer(fake);
 
@@ -396,17 +435,85 @@ describe("knarr vite plugin dev server", () => {
 
   it("reloads linked modules when state.json changes without new packages", async () => {
     const fake = createFakeServer();
-    const linked = { url: "/node_modules/other-linked/index.js", file: linkedFile("other-linked") };
-    const unrelated = { url: "/src/main.ts", file: normalize(join(root, "src", "main.ts")) };
-    fake.modules.push(linked, unrelated);
+    const importer = fakeModule("/src/main.ts", normalize(join(root, "src", "main.ts")));
+    const linked = fakeModule("/node_modules/other-linked/index.js", linkedFile("other-linked"), [importer]);
+    const unrelated = fakeModule("/src/other.ts", normalize(join(root, "src", "other.ts")));
+    fake.modules.push(linked, importer, unrelated);
     startDevServer(fake);
 
+    await writeConsumerState(root, ["@scope/lib", "other-linked"], "feedfeed");
     fake.watcher.emit("change", stateFile());
     await vi.advanceTimersByTimeAsync(200);
 
-    expect(fake.invalidated).toEqual([linked]);
+    expect(fake.invalidated).toEqual([linked, importer]);
     expect(fake.reloads).toHaveLength(1);
     expect(fake.server.restart).not.toHaveBeenCalled();
+  });
+
+  it("restarts with a fresh pre-bundle when a package that Vite pre-bundles is pushed", async () => {
+    const fake = createFakeServer();
+    fake.server.config.optimizeDeps.exclude = ["@scope/lib"];
+    startDevServer(fake);
+
+    await writeConsumerState(root, ["@scope/lib", "other-linked"], "feedfeed");
+    fake.watcher.emit("change", stateFile());
+    await vi.advanceTimersByTimeAsync(1500);
+
+    expect(fake.server.restart).toHaveBeenCalledTimes(1);
+    expect(fake.server.restart).toHaveBeenCalledWith(true);
+  });
+
+  it("restarts instead of reloading when a served package becomes CommonJS", async () => {
+    await writePackage(join(root, "node_modules", "other-linked"), { name: "other-linked", main: "index.js" });
+    const fake = createFakeServer();
+    const harness = createPlugin();
+    harness.config();
+    harness.resolve();
+    harness.serve(fake.server);
+
+    await writeFile(linkedFile("other-linked"), "exports.value = 2;");
+    await writeConsumerState(root, ["@scope/lib", "other-linked"], "feedfeed");
+    fake.watcher.emit("change", stateFile());
+    await vi.advanceTimersByTimeAsync(200 + 1500);
+
+    expect(fake.reloads).toEqual([]);
+    expect(fake.server.restart).toHaveBeenCalledTimes(1);
+    harness.close();
+  });
+
+  it("notices a first link the watcher never reported", async () => {
+    await rm(join(root, ".knarr"), { recursive: true });
+    const fake = createFakeServer();
+    const harness = startDevServer(fake);
+
+    await linkPackages("@scope/lib");
+    await vi.advanceTimersByTimeAsync(1000 + 1500);
+
+    expect(fake.server.restart).toHaveBeenCalledTimes(1);
+    harness.close();
+  });
+
+  it("notices a package linked between the config hook and the server start", async () => {
+    const fake = createFakeServer();
+    const harness = createPlugin();
+    harness.config();
+    harness.resolve();
+    await linkPackages("@scope/lib", "other-linked", "new-pkg");
+    harness.serve(fake.server);
+
+    await vi.advanceTimersByTimeAsync(1000 + 1500);
+
+    expect(fake.server.restart).toHaveBeenCalledTimes(1);
+    harness.close();
+  });
+
+  it("reports a watcher error instead of letting it end the dev server", () => {
+    const fake = createFakeServer();
+    startDevServer(fake);
+
+    fake.watcher.emit("error", new Error("EBUSY: resource busy or locked"));
+
+    expect(fake.errors.join(" ")).toContain("EBUSY");
   });
 
   it("restarts once when state.json gains a package and starts watching it", async () => {
@@ -516,7 +623,7 @@ describe("knarr vite plugin dev server", () => {
   it("polls state.json in WebContainers and reacts like a watcher event", async () => {
     Object.defineProperty(process.versions, "webcontainer", { value: "1", configurable: true });
     const fake = createFakeServer();
-    const linked = { url: "/node_modules/@scope/lib/index.js", file: linkedFile("@scope/lib") };
+    const linked = fakeModule("/node_modules/@scope/lib/index.js", linkedFile("@scope/lib"));
     fake.modules.push(linked);
     const harness = startDevServer(fake);
 

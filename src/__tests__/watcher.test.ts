@@ -294,6 +294,20 @@ describe("startWatcher (real filesystem)", () => {
 
     expect(await marker("build-outlived-close")).toBeNull();
   }, 30_000);
+
+  it("leaves another build running when a watcher closes", async () => {
+    const other = await mkdtemp(join(tmpdir(), "KNARR-watcher-other-"));
+    await writeFile(join(dir, "slow.cjs"), "setTimeout(() => {}, 1500);");
+    try {
+      const build = runBuildCommand("node slow.cjs", dir);
+      const watcher = await startWatcher(other, { patterns: ["src"] }, async () => {});
+      await watcher.close();
+
+      expect(await build).toBe(true);
+    } finally {
+      await rm(other, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("runBuildCommand", () => {

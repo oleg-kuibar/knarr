@@ -21,8 +21,8 @@ it("names the links it cannot use once, and keeps the rest", async () => {
   const stateFile = consumerStatePath(root);
 
   await writeConsumerState(root, ["@scope/lib", "My-Lib"]);
-  expect(read(stateFile)).toEqual(["@scope/lib"]);
-  expect(read(stateFile)).toEqual(["@scope/lib"]);
+  expect([...read(stateFile).keys()]).toEqual(["@scope/lib"]);
+  expect([...read(stateFile).keys()]).toEqual(["@scope/lib"]);
 
   expect(warnings).toHaveLength(1);
   expect(warnings[0]).toContain('"My-Lib"');
@@ -30,7 +30,7 @@ it("names the links it cannot use once, and keeps the rest", async () => {
   expect(warnings[0]).toContain("knarr doctor");
 
   await writeConsumerState(root, ["@scope/lib"]);
-  expect(read(stateFile)).toEqual(["@scope/lib"]);
+  expect([...read(stateFile).keys()]).toEqual(["@scope/lib"]);
   expect(warnings).toHaveLength(1);
 });
 
@@ -65,7 +65,7 @@ it("names a link whose version is not a version", async () => {
     }),
   );
 
-  expect(read(stateFile)).toEqual(["@scope/lib"]);
+  expect([...read(stateFile).keys()]).toEqual(["@scope/lib"]);
   expect(warnings).toHaveLength(1);
   expect(warnings[0]).toContain('"latest-lib"');
 });

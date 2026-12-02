@@ -85,11 +85,15 @@ if (entry) {
 }
 ```
 
-### `backupExisting(consumerPath, packageName, pm)`
+### `backupExisting(consumerPath, packageName, pm, version?)`
 
 Back up the currently installed version before overwriting it, for a package that is not linked yet.
 
 What is installed decides what happens. A directory carrying the `.knarr-injected` marker is Knarr's own, so it is never backed up and an existing backup is kept, which keeps the original through a link retried after a failed one. Anything else is what your package manager installed, and it replaces any existing backup, so an orphan backup from an abandoned link never outranks what is installed now. With nothing installed at all, a leftover backup is dropped rather than carried into the new link, because restoring it would put back a package your package manager never installed.
+
+A directory that holds no files counts as nothing installed. A file in the package's place is an error, and so is never replaced.
+
+Pass the `version` you will inject. With it, Knarr also finds a declared package whose `node_modules` link is missing in the pnpm or Yarn virtual store, as `inject` does. Without it, no virtual store is scanned.
 
 A backup left aside by a replacement that was interrupted partway is moved back into place first, so a failed call never costs you the backup.
 
@@ -99,7 +103,8 @@ Putting the backup back is not part of this API. Run `knarr remove`, which resto
 async function backupExisting(
   consumerPath: string,
   packageName: string,
-  pm: PackageManager
+  pm: PackageManager,
+  version?: string
 ): Promise<boolean>  // true if a backup exists afterwards
 ```
 
@@ -128,6 +133,7 @@ interface InjectOptions {
 
 ```typescript
 interface InjectResult {
+  entry: StoreEntry;     // the build that was copied; newer than the one passed in when a publish replaced it meanwhile
   copied: number;        // files that were copied
   removed: number;       // files that were removed
   skipped: number;       // files that were unchanged
@@ -243,7 +249,7 @@ if (entry) {
 
 ### `findStoreEntry(name)`
 
-Find a store entry by name (any version). Returns the most recently published version.
+Find a store entry by name (any version). Returns the version that was last published or rolled back. Publishing an older version again counts, also when nothing in it changed.
 
 ```typescript
 async function findStoreEntry(
@@ -465,7 +471,7 @@ async function getHistoryEntry(
 
 ### `restoreHistoryEntry(name, version, buildId, historyLimit?)`
 
-Restore a history entry as the current store entry.
+Restore a history entry as the current store entry. The returned entry's `packageDir` is where its files are now: the store entry, or still `history/` under dry run. Returns `null` when the build is not in history.
 
 ```typescript
 async function restoreHistoryEntry(
@@ -478,7 +484,7 @@ async function restoreHistoryEntry(
 
 ### `resolveHistoryLimit(configValue?)`
 
-Resolve the effective history limit from config or default (3).
+Resolve the effective history limit from config or default (3). Throws unless it is a whole number of 0 or more.
 
 ```typescript
 function resolveHistoryLimit(configValue?: number): number
@@ -660,6 +666,7 @@ interface KnarrMeta {
   schemaVersion?: number;    // internal: store format version
   contentHash: string;
   publishedAt: string;
+  activatedAt?: string;      // last publish or rollback that made this build current, unchanged publishes included
   sourcePath: string;
   buildId?: string;          // 8-char hex ID; missing in pre-buildId store entries
   replacedAt?: string;       // set on history entries: when the build stopped being live

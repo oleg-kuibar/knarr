@@ -66,6 +66,8 @@ knarr add my-lib
 
 Now `knarr push` from `packages/my-lib/` will update both apps.
 
+When both apps resolve the package to one installed copy (pnpm and Bun isolated installs, or Yarn's `pnpm` linker, with the same version and peers), they share the linked build too. Linking in one app changes what the other app loads, and the original package returns when the last linked app runs `knarr remove`.
+
 ### workspace:* protocol
 
 When knarr publishes a package, it rewrites `workspace:*`, `workspace:^`, and `workspace:~` version specifiers to the actual resolved workspace package versions in the store copy. If a dependency cannot be found in the workspace, Knarr leaves the specifier unchanged and warns instead of guessing a version. Your source `package.json` is never modified.

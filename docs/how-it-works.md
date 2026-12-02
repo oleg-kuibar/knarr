@@ -65,6 +65,7 @@ A few things to note about the store:
   "schemaVersion": 1,
   "contentHash": "sha256v2:a1b2c3d4...",
   "publishedAt": "2026-02-17T10:30:00.000Z",
+  "activatedAt": "2026-02-17T10:30:00.000Z",
   "sourcePath": "/home/user/projects/my-lib",
   "buildId": "a1b2c3d4"
 }
@@ -105,7 +106,7 @@ File resolution is `npm pack`'s: npm's own `npm-packlist` produces the list, so 
 - `.npmrc`, `node_modules` and lockfiles at the root, `.git`, `npm-debug.log`, `*.orig` and `.DS_Store` are never included, whatever `files` says
 - Symlinks and Windows junctions are not followed, so a `files` entry cannot pull a file in from outside the package
 
-If a dependency uses `workspace:*` (or `workspace:^`, `workspace:~`), Knarr rewrites it to the actual workspace package version in the store copy. If the dependency cannot be found in the workspace, Knarr leaves the specifier unchanged and warns instead of guessing a version. The `catalog:` protocol (pnpm's shared version definitions in `pnpm-workspace.yaml`) is also resolved — both `catalog:` (default catalog) and `catalog:<name>` (named catalog) specifiers get replaced with the actual version string. Your source `package.json` is never touched.
+If a dependency uses `workspace:*` (or `workspace:^`, `workspace:~`), Knarr rewrites it to the actual workspace package version in the store copy. `workspace:../path` becomes the version of the package at that path. If the dependency cannot be found in the workspace, Knarr leaves the specifier unchanged and warns instead of guessing a version. The `catalog:` protocol (pnpm's shared version definitions in `pnpm-workspace.yaml`) is also resolved — both `catalog:` (default catalog) and `catalog:<name>` (named catalog) specifiers get replaced with the actual version string. Your source `package.json` is never touched.
 
 When `publishConfig.directory` is set in `package.json`, Knarr reads files from that subdirectory instead of the package root. This matches how npm/pnpm handle `publishConfig.directory` at pack time.
 

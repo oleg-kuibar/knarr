@@ -17,7 +17,8 @@ interface FakeWatcher {
 
 const mocks = vi.hoisted(() => ({
   doPush: vi.fn<(dir: string) => Promise<PushSummary>>(),
-  runBuildCommand: vi.fn<(cmd: string, cwd: string, label?: string) => Promise<boolean>>(),
+  runBuild: vi.fn<(cwd: string) => Promise<boolean>>(),
+  stopBuild: vi.fn<(cwd: string) => void>(),
   watchers: new Map<string, FakeWatcher>(),
 }));
 
@@ -30,7 +31,10 @@ vi.mock("../core/watcher.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../core/watcher.js")>();
   return {
     ...actual,
-    runBuildCommand: mocks.runBuildCommand,
+    startBuild: (_cmd: string, cwd: string) => ({
+      succeeded: mocks.runBuild(cwd),
+      stop: async () => mocks.stopBuild(cwd),
+    }),
     startWatcher: async (dir: string, options: WatchOptions, onChange: () => Promise<void>) => {
       const watcher: FakeWatcher = { dir, options, onChange, closed: false };
       mocks.watchers.set(options.label ?? basename(dir), watcher);
@@ -51,7 +55,7 @@ let root: string | null = null;
 let pushed: string[];
 let built: string[];
 let signalBaseline: Map<NodeJS.Signals, Function[]>;
-const signals: NodeJS.Signals[] = ["SIGINT", "SIGTERM"];
+const signals: NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGHUP"];
 
 beforeEach(() => {
   signalBaseline = new Map(signals.map((signal) => [signal, process.rawListeners(signal)]));
@@ -63,8 +67,8 @@ beforeEach(() => {
     pushed.push(basename(dir));
     return pushSummary(basename(dir));
   });
-  mocks.runBuildCommand.mockReset();
-  mocks.runBuildCommand.mockImplementation(async (_cmd, cwd) => {
+  mocks.runBuild.mockReset();
+  mocks.runBuild.mockImplementation(async (cwd) => {
     built.push(basename(cwd));
     return true;
   });
@@ -119,7 +123,7 @@ describe("WatchOrchestrator", () => {
     await watcherFor("a").onChange();
 
     expect(pushed).toEqual(["a", "b", "c"]);
-    expect(built).toEqual(["b", "c"]);
+    expect(built).toEqual(["a", "b", "c"]);
   });
 
   it("rebuilds every transitive dependent once, in topological order", async () => {
@@ -132,7 +136,7 @@ describe("WatchOrchestrator", () => {
     await watcherFor("core").onChange();
 
     expect(pushed).toEqual(["core", "utils", "ui"]);
-    expect(built).toEqual(["utils", "ui"]);
+    expect(built).toEqual(["core", "utils", "ui"]);
   });
 
   it("leaves a busy dependent's dependents to that dependent's own follow-up rebuild", async () => {
@@ -155,7 +159,7 @@ describe("WatchOrchestrator", () => {
     await busyB;
 
     expect(pushed).toEqual(["b", "a", "c", "b", "c"]);
-    expect(built).toEqual(["c", "b", "c"]);
+    expect(built).toEqual(["b", "a", "c", "b", "c"]);
   });
 
   it("pushes only the changed package when cascade is off", async () => {
@@ -167,12 +171,12 @@ describe("WatchOrchestrator", () => {
     await watcherFor("a").onChange();
 
     expect(pushed).toEqual(["a"]);
-    expect(built).toEqual([]);
+    expect(built).toEqual(["a"]);
   });
 
   it("stops the cascade at a dependent whose build fails", async () => {
     await startWatching(chain);
-    mocks.runBuildCommand.mockImplementation(async (_cmd, cwd) => {
+    mocks.runBuild.mockImplementation(async (cwd) => {
       built.push(basename(cwd));
       return basename(cwd) !== "b";
     });
@@ -180,7 +184,68 @@ describe("WatchOrchestrator", () => {
     await watcherFor("a").onChange();
 
     expect(pushed).toEqual(["a"]);
-    expect(built).toEqual(["b"]);
+    expect(built).toEqual(["a", "b"]);
+  });
+
+  it("keeps the last push of a package whose own build fails, and its dependents", async () => {
+    await startWatching(chain);
+    mocks.runBuild.mockResolvedValue(false);
+
+    await watcherFor("a").onChange();
+
+    expect(pushed).toEqual([]);
+    expect(consola.warn).toHaveBeenCalledWith(expect.stringContaining("Consumers keep the last pushed build"));
+  });
+
+  it("does not build a package again while the cascade builds it", async () => {
+    await startWatching(chain);
+    let release: () => void = () => {};
+    let building = 0;
+    let concurrent = 0;
+    mocks.runBuild.mockImplementation(async (cwd) => {
+      built.push(basename(cwd));
+      if (basename(cwd) !== "b") return true;
+      building += 1;
+      concurrent = Math.max(concurrent, building);
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      building -= 1;
+      return true;
+    });
+
+    const cascade = watcherFor("a").onChange();
+    await vi.waitFor(() => expect(built).toEqual(["a", "b"]));
+    await watcherFor("b").onChange();
+    release();
+    await vi.waitFor(() => expect(built).toEqual(["a", "b", "b"]));
+    release();
+    await cascade;
+
+    expect(concurrent).toBe(1);
+    expect(pushed.at(-1)).toBe("c");
+  });
+
+  it.each(["SIGINT", "SIGTERM", "SIGHUP"] as const)("stops a running build on %s and does not push it", async (signal) => {
+    const { running } = await startWatching(chain);
+    let finish: (success: boolean) => void = () => {};
+    mocks.runBuild.mockImplementation((cwd) => {
+      built.push(basename(cwd));
+      return new Promise((resolve) => {
+        finish = resolve;
+      });
+    });
+    mocks.stopBuild.mockImplementation(() => finish(false));
+
+    const change = watcherFor("a").onChange();
+    await vi.waitFor(() => expect(built).toEqual(["a"]));
+    expect(process.listenerCount(signal)).toBeGreaterThan(signalBaseline.get(signal)?.length ?? 0);
+    process.emit(signal);
+    await running;
+    await change;
+
+    expect(pushed).toEqual([]);
+    expect(consola.warn).not.toHaveBeenCalled();
   });
 
   it("does not cascade after a push that failed for some consumers", async () => {
@@ -193,7 +258,7 @@ describe("WatchOrchestrator", () => {
     await expect(watcherFor("a").onChange()).rejects.toThrow("Push for a failed for 1 consumer(s)");
 
     expect(pushed).toEqual(["a"]);
-    expect(built).toEqual([]);
+    expect(built).toEqual(["a"]);
   });
 
   it("reports a dependent's push error without rebuilding further dependents", async () => {
@@ -231,7 +296,34 @@ describe("WatchOrchestrator", () => {
     await first;
 
     expect(pushed).toEqual(["a", "a"]);
-    expect(built).toEqual(["a"]);
+    expect(built).toEqual(["a", "a"]);
+  });
+
+  it("cascades through optional, peer and private dependencies", async () => {
+    await startWatching([
+      { name: "core" },
+      { name: "opt", optionalDependencies: { core: "workspace:*" } },
+      { name: "peer", peerDependencies: { core: "workspace:*" } },
+      { name: "glue", private: true, dependencies: { core: "workspace:*" } },
+      { name: "via-glue", dependencies: { glue: "workspace:*" } },
+      { name: "unrelated" },
+    ]);
+
+    await watcherFor("core").onChange();
+
+    expect(pushed[0]).toBe("core");
+    expect([...pushed].sort()).toEqual(["core", "opt", "peer", "via-glue"]);
+  });
+
+  it("watches packages whose peer dependency points back at a dependent, or that list themselves", async () => {
+    await startWatching([
+      { name: "host", devDependencies: { plugin: "workspace:*", host: "workspace:*" } },
+      { name: "plugin", peerDependencies: { host: "workspace:*" } },
+    ]);
+
+    await watcherFor("plugin").onChange();
+
+    expect(pushed).toEqual(["plugin", "host"]);
   });
 
   it("passes each package's watch settings to its watcher", async () => {
@@ -245,7 +337,6 @@ describe("WatchOrchestrator", () => {
     );
 
     expect(watcherFor("a").options).toMatchObject({
-      buildCmd: "node build.cjs",
       debounce: 250,
       cooldown: 600,
       notify: true,

@@ -4,7 +4,7 @@
 
 Every command prints exactly one JSON document on stdout under `--json`, including when there is nothing to do and when a confirmation is declined. Watch modes (`knarr push --watch` and `knarr dev`) print one compact JSON line per push, so their stdout is NDJSON. Every NDJSON line carries an `event` key naming what it reports, `"push"` today, so a reader switches on it instead of guessing from the other keys. Everything else goes to stderr: child-process output from build commands, installs and lifecycle hooks, and every warning and error. Progress lines are dropped. When a command exits non-zero, stdout holds either the one document that reports the failure or nothing at all, never a partial document.
 
-Usage errors are the second case. With `--json`, an unknown flag, an invalid flag value, two flags that contradict each other, an unknown command and a missing command all print nothing on stdout and report on stderr, so the banner and the usage text never land in a pipe. `--version --json` prints `{ version }` and `--help --json` prints `{ usage }`, each the one document for that run.
+Usage errors are the second case. With `--json`, an unknown flag, a missing or invalid flag value, two flags that contradict each other, an empty or extra argument, an unknown command and a missing command all print nothing on stdout and report on stderr, so the banner and the usage text never land in a pipe. `--version --json` prints `{ version }` and `--help --json` prints `{ usage }`, each the one document for that run.
 
 ## When `.knarr/state.json` cannot be read
 
@@ -37,7 +37,7 @@ Flags:
 | `-y, --yes` | Skip confirmation prompts, use detected defaults |
 | `--role <role>` | Project role: `"consumer"` or `"library"`. Any other value exits 1. |
 
-JSON output: `{ packageManager, role, buildCmd, configUpdated, nextSteps, elapsed }`.
+JSON output: `{ packageManager, role, buildCmd, configUpdated, nextSteps, elapsed }`. `nextSteps` includes the bundler config lines Knarr could not add itself.
 
 ---
 
@@ -153,6 +153,8 @@ The `.knarr-injected` marker is how `remove`, `restore`, `push` and `update` tel
 
 JSON output: `{ package, version, copied, skipped, binLinkCount, elapsed, buildCmd, buildRan, buildSkipped, nextSteps, missingDependencies }`. `buildCmd` is `null` when no build was configured or detected. `missingDependencies` lists each dependency the package needs that the project lacks, as `{ name, range, status }`. `status` is `installed`, `failed` (the install ran and failed), `skipped` (not confirmed), `local` (link it with `knarr add`) or `manual` (its range is not one Knarr installs). Under `--json` Knarr does not prompt, so without `--yes` every installable dependency is `skipped`, and the install command prints on stderr. The package manager's own output goes to stderr too, so stdout stays one JSON document. When Knarr can't rewrite a bundler or Tailwind config, such as a wrapped `next.config`, it leaves the file alone, warns on stderr and lists the manual step first in `nextSteps`.
 
+With `--dry-run`, no build runs, so the entry points a build would create are not checked. When the build is not in the store yet, the preview names the link and lists no consumer files.
+
 ---
 
 ## `knarr push`
@@ -260,7 +262,7 @@ Flags:
 | `--no-cascade` | Disable cascading rebuilds in `--all` mode (default: cascade enabled) |
 | `--no-check` | Skip pre-flight validation checks |
 
-**Cascading rebuilds:** When using `--all` in a workspace, cascading rebuilds are enabled by default. When package A changes and is pushed, every workspace package that depends on A, directly or through another package, is rebuilt and pushed once, in dependency order, so each builds against its dependencies' new output. A failed build skips the packages that depend on it. A state machine (idle/building/queued) per package prevents infinite loops. Use `--no-cascade` to disable this and watch packages independently.
+**Cascading rebuilds:** When using `--all` in a workspace, cascading rebuilds are enabled by default. When package A changes and is pushed, every workspace package that depends on A, directly or through another package (a private one too), is rebuilt and pushed once, in dependency order, so each builds against its dependencies' new output. `dependencies`, `devDependencies`, `optionalDependencies` and `peerDependencies` all count, except that an optional or peer dependency that points back at a dependent is ignored. A package never builds twice at once: a save during its build queues one more. A failed build skips the packages that depend on it. A state machine (idle/building/queued) per package prevents infinite loops. Use `--no-cascade` to disable this and watch packages independently.
 
 In `--all` mode, every watcher and build line is prefixed with its package name (`@scope/a: Running: pnpm build`), and a cascade prints `@scope/a changed, rebuilding dependents: @scope/b`. After `knarr use` links a package from a workspace, its "Next" hint points at `knarr dev --all` in the workspace root.
 
@@ -272,7 +274,7 @@ On startup, `knarr dev`:
 4. Starts watching for file changes
 5. On each change: coalesce → build → publish → push to all consumers
 
-Each watch cycle prints a compact start line and the shared push summary. Build and push failures do not stop the watcher; Knarr reports the failure, shows when the last successful push completed, and retries on your next save. On Windows, stopping the watcher stops the build it started, including what it runs under `cmd.exe`. On Linux and macOS it stops the shell that runs the build, and a build the shell forked can keep running until it finishes.
+Each watch cycle prints a compact start line and the shared push summary. Build and push failures do not stop the watcher; Knarr reports the failure, shows when the last successful push completed, and retries on your next save. Stopping the watcher stops the build it started and the processes that build started.
 
 This is the ideal workflow for library authors:
 
@@ -312,7 +314,7 @@ Flags:
 | `--all` | Remove all linked packages at once |
 | `-y, --yes` | Skip confirmation prompts |
 
-Removes injected files from `node_modules/` and cleans up the `.bin/` entries that point into the removed package, leaving any another package owns. Restores the backup (original npm-installed version) if one exists, and cleans up tracking state. A package that is not linked has nothing to remove, so `remove` says so and exits 0. If this was the last Knarr-linked package, removes the Knarr Vite plugin from your Vite config.
+Removes injected files from `node_modules/` and cleans up the `.bin/` entries that point into the removed package, leaving any another package owns. Restores the backup (original npm-installed version) if one exists, and cleans up tracking state. A package that is not linked has nothing to remove, so `remove` says so and exits 0. When an interrupted `knarr add` left a copy in `node_modules` that no link records, `remove` takes that copy out and puts the original back. When another project linked in the same workspace uses the copy, `remove` leaves it in place and gives that project this one's backup, so the original returns when it is removed there. It also leaves the copy alone, and exits 1, when `consumers.json` cannot be read, and, with a warning, when `node_modules/<package>` is a link and this project has no backup. `remove --all` also covers interrupted adds that left a backup. Config entries the interrupted `add` wrote are not recorded, so check those by hand. If this was the last Knarr-linked package, removes the Knarr Vite plugin from your Vite config.
 
 Consumer-config entries go back only when `knarr add` wrote them: the package's entry in `transpilePackages` in your next.config, and its `@source` line in your Tailwind CSS file. Each link records them in `.knarr/state.json` under `configEdits`, so an entry you wrote yourself stays. A link made by 1.0.0-canary.3 or earlier has no such record, so `remove` leaves both entries in place and tells you to check them by hand.
 
@@ -324,7 +326,7 @@ JSON output: `{ removedPackages, failedPackages, elapsed }`. Both are arrays of 
 
 ## `knarr restore`
 
-Re-inject all linked packages after `npm install` wipes your overrides.
+Re-inject all linked packages after `npm install` wipes your overrides, and register the project for pushes of those packages again when `consumers.json` no longer lists it.
 
 ```bash
 pnpm install      # whoops, Knarr links gone
@@ -415,7 +417,7 @@ knarr update              # update all linked packages
 knarr update my-lib       # update a specific package
 ```
 
-For each linked package, checks if the store has a newer content hash. If so, re-injects the updated files into `node_modules/`. Packages already up to date are skipped.
+For each linked package, takes the version that was last published or rolled back, and checks whether its content hash differs from the linked build. If so, re-injects the updated files into `node_modules/`. Packages already up to date are skipped. Like `restore`, it registers the project for pushes of each package it re-injects when `consumers.json` no longer lists it.
 
 Useful when another tool or teammate has published to the store, and you want to pull the changes without re-running `knarr add`.
 
@@ -444,9 +446,9 @@ Performs three cleanup passes:
 
 1. **Stale consumers** — removes entries in `~/.knarr/consumers.json` that point to directories that no longer exist on disk.
 2. **Unreferenced store entries** — removes packages from `~/.knarr/store/` that are not linked by any active consumer.
-3. **Orphaned temp directories** — removes the `<entry>.tmp-<pid>-<ms>` and `<entry>.old-<ms>` directories an interrupted publish leaves in `~/.knarr/store/`, and the `<build-id>.tmp-<pid>-<ms>` directories it leaves in an entry's `history/`. The age comes from the timestamp in the name, and directories younger than 5 minutes are kept because their publish may still be running.
+3. **Orphaned temp directories** — removes the `<entry>.tmp-<pid>-<ms>` and `<entry>.old-<ms>` directories an interrupted publish or rollback leaves in `~/.knarr/store/` (and the `<entry>.restore-old-<pid>-<ms>` directories of older versions), and the `<build-id>.tmp-<pid>-<ms>` directories it leaves in an entry's `history/`. The age comes from the timestamp in the name, and directories younger than 5 minutes are kept because their publish may still be running. An `.old` directory whose entry is missing is the only copy of that build, so it is kept too; the next publish or rollback puts it back.
 
-Safe to run at any time. Does not affect packages that are actively linked. Reports reclaimed disk space after cleanup. If `~/.knarr/consumers.json` is corrupt, or a newer Knarr wrote its format, `clean` exits with an error and deletes nothing.
+Safe to run at any time. Does not affect packages that are actively linked. An entry that is published or linked while `clean` runs is kept. Reports reclaimed disk space after cleanup. If `~/.knarr/consumers.json` is corrupt, or a newer Knarr wrote its format, `clean` exits with an error and deletes nothing.
 
 JSON output: `{ removedConsumerCount, removedPackageCount, removedEntryCount, removedOrphanCount, reclaimedBytes, elapsed }`, all numbers. A declined confirmation prints the same shape, reporting the stale consumer registrations already cleaned and zero for the rest.
 
@@ -481,6 +483,7 @@ Checks performed:
 | Yarn linker | Yarn's `nodeLinker` mode is one Knarr supports (only on Yarn projects) |
 | Bundler | A bundler config was detected |
 | Vite integration | The Knarr Vite plugin is in the Vite config (only when a Vite, Vitest, Astro or Nuxt config was detected). For Astro and Nuxt, `--fix` leaves the config alone and the check prints the edit to make |
+| Webpack integration | The Knarr webpack plugin is in the webpack or rspack config (only when one was detected). `--fix` leaves the config alone and the check prints the lines to add |
 | Next.js integration: *package* | One per linked package: it is in `transpilePackages` (only when a Next.js config was detected) |
 | .gitignore | `.knarr/` is listed |
 | Postinstall restore | `package.json` restores links after installs |
@@ -517,7 +520,9 @@ Detects yalc usage in the current project and cleans it up:
 4. Removes `node_modules/<package>` links that point into `.yalc/`, so none is left dangling. Run your package manager's install afterwards to get the restored dependencies
 5. Deletes the `.yalc/` directory
 6. Deletes `yalc.lock`
-7. Prints next steps (`knarr init`, `knarr add`, or `knarr dev`)
+7. Prints next steps (your package manager's install, `knarr init`, `knarr add`, or `knarr dev`)
+
+A `yalc.lock` or `package.json` that cannot be parsed stops it with exit code 1 before it changes anything.
 
 A `--dry-run` never asks for confirmation, so it also runs without `--yes` when there is no TTY.
 
@@ -544,7 +549,7 @@ Flags:
 
 What it does:
 
-1. Removes all linked packages (restores backups if available)
+1. Removes all linked packages and puts their originals back, also for a `knarr add` that was interrupted before it recorded the link. If one fails, `reset` keeps `.knarr/` with the backups and exits 1
 2. Deletes the `.knarr/` directory
 3. Removes the `postinstall` hook from `package.json`
 
@@ -571,7 +576,7 @@ Flags:
 | `--build-id <id>` | Specific build ID to restore (default: previous build) |
 | `-y, --yes` | Skip confirmation prompts |
 
-After restoring, Knarr automatically pushes the restored build to all consumers. Use `knarr list --history` to see available builds.
+After restoring, Knarr automatically pushes the restored build to all consumers. The push fails when `~/.knarr/consumers.json` is corrupt or a newer Knarr wrote it. Use `knarr list --history` to see available builds.
 
 JSON output: `{ rolledBack, buildId, pushSucceeded, pushSummary, pushError }`. `pushSucceeded` is `true` when the push after the restore reached every consumer. `pushSummary` is a push summary or `null`. The command exits 1 when there is no build history, the `--build-id` is not in history, the restore fails, or the push after it fails.
 
@@ -621,13 +626,15 @@ These flags can be passed to any Knarr command:
 
 | Flag | Alias | Description |
 |---|---|---|
-| `--verbose` | `-v` | Enable verbose debug logging. Logs skipped files, symlink resolution, store operations, and timing. |
+| `--verbose` | `-v` | Enable verbose debug logging. Logs skipped files, symlink resolution, store operations, and timing to stderr. |
 | `--dry-run` | | Preview changes without writing files. Prints a grouped summary of all mutations that would have been performed (copies, removes, mkdir, bin links, lock acquisitions, lifecycle hooks, commands). Watch modes preview the initial build/push once and exit without starting file watchers. |
 | `--json` | | Output machine-readable JSON to stdout. Suppresses human-readable log output. |
 | `--version` | | Print Knarr's version and exit 0. Accepted on any command. |
 | `--help` | `-h` | Print the command's usage and exit 0. With `--json`, prints `{ usage }`. |
 
 Any other flag is a usage error. Knarr exits 1 without running the command and names the closest flag it knows, so `knarr publish --dryrun` reports the typo instead of publishing. A script that passed a flag Knarr ignored now fails loudly. Each flag is matched by its own name, its camelCase spelling, its alias, and `--no-<flag>` for a boolean, and `--flag=value` works wherever `--flag value` does.
+
+A value flag without a value (`--build-id=` or `--build-id ""`), an empty argument and an argument the command does not take are usage errors too, so `knarr reset my-lib --yes` does not reset every link. Prompts read from stdin and write to stderr.
 
 Examples:
 

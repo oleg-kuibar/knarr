@@ -10,6 +10,7 @@ import removeCommand from "../commands/remove.js";
 
 const stagingMove = vi.hoisted(() => ({ armed: false, failed: false }));
 const restoreCopy = vi.hoisted(() => ({ armed: false, failed: false, markedWhileCopying: false }));
+const bins = vi.hoisted(() => ({ failOnce: false }));
 const lockedInstall = vi.hoisted(() => ({ armed: false, failed: false }));
 
 vi.mock("../utils/fs.js", async (importOriginal) => {
@@ -41,6 +42,20 @@ vi.mock("../utils/fs.js", async (importOriginal) => {
         throw new Error("simulated crash partway through the restore");
       }
       return actual.copyDir(src, dest);
+    },
+  };
+});
+
+vi.mock("../utils/bin-linker.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../utils/bin-linker.js")>();
+  return {
+    ...actual,
+    createBinLinks: async (...args: Parameters<typeof actual.createBinLinks>) => {
+      if (bins.failOnce) {
+        bins.failOnce = false;
+        throw new Error("simulated crash before the bins");
+      }
+      return actual.createBinLinks(...args);
     },
   };
 });
@@ -133,6 +148,20 @@ async function expectOriginalRestoredByRetry(): Promise<void> {
   expect((await readJson(join(installed(), "package.json"))).version).toBe("0.5.0");
   expect(await readdir(installed())).toEqual(["index.js", "package.json"]);
 }
+
+it("creates the original's bins when the first remove stopped before it got to them", async () => {
+  await mkdir(installed(), { recursive: true });
+  await writeJson(join(installed(), "package.json"), { name: "test-lib", version: "0.5.0", bin: { tool: "cli.js" } });
+  await writeFile(join(installed(), "cli.js"), "");
+  await linkLib(sb);
+  bins.failOnce = true;
+
+  await expect(copyBackupIntoPlace(sb.consumer, "test-lib", "npm")).rejects.toThrow("simulated crash before the bins");
+  await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer });
+
+  expect(await readdir(join(sb.consumer, "node_modules", ".bin"))).toContain("tool");
+  expect(await readdir(installed())).toEqual(["cli.js", "package.json"]);
+});
 
 it("keeps the link and its backup when restoring the backup fails, so remove can be retried", async () => {
   await linkOverOriginal();

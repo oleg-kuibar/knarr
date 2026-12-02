@@ -58,6 +58,8 @@ export default defineConfig({
 
 The plugin reads `.knarr/state.json` from the consumer root, not from Vite's `root`. It walks up from Vite's `root` to the first directory that has `.knarr/state.json` or a `package.json`. That covers Nuxt, which sets Vite's `root` to `app/`.
 
+The plugin excludes every linked package from pre-bundling, with two exceptions. Vite cannot serve CommonJS as it is, and an `optimizeDeps.include` entry that names the package is your choice, so those packages stay pre-bundled. A push to a pre-bundled package restarts the dev server with a fresh pre-bundle. A push to any other linked package reloads the page. If you set `cacheDir`, where `knarr push` does not look for pre-bundles, the plugin makes Vite pre-bundle again on every start while a linked package is pre-bundled.
+
 Excluding a linked package also stops Vite from scanning its imports, so the plugin adds each of the package's JavaScript `dependencies` to `optimizeDeps.include` as `linked-pkg > dep`. CommonJS dependencies (such as `prop-types`) then still get converted to ESM. CSS-only and types-only dependencies are skipped, because Vite can't pre-bundle them.
 
 Server-side rendering (React Router, SvelteKit, Astro and other Vite SSR frameworks) would otherwise load a linked package with Node's own `import()`, which caches it until the server restarts. So the plugin adds every linked ESM package to `ssr.noExternal`, and Vite's SSR module runner loads it instead and re-evaluates it after a push. A package counts as ESM when its entry is a `.mjs` file, or when its `package.json` has `"type": "module"` and its entry is not `.cjs`. A CommonJS linked package stays external, because Vite's module runner cannot evaluate CommonJS. Restart the dev server to see its new code in server-rendered output.
@@ -72,11 +74,11 @@ The plugin also adds `.knarr/` to `server.watch.ignored`, except `.knarr/state.j
 
 ### Why a plugin?
 
-Vite pre-bundles dependencies into `.vite/deps/` and caches the result. The Knarr Vite plugin watches `.knarr/state.json` for changes and triggers a full reload when knarr pushes new files, ensuring the dev server always picks up the latest version.
+Vite pre-bundles dependencies into `.vite/deps/` and caches the result. The Knarr Vite plugin watches `.knarr/state.json` for changes and triggers a full reload, or a restart for a pre-bundled package, when knarr pushes new files, ensuring the dev server always picks up the latest version.
 
 ### Pre-bundled linked packages (Angular, Storybook, `optimizeDeps.include`)
 
-Some setups pre-bundle a linked package anyway: Angular's `ng serve`, which runs Vite with Angular's own config and caches under `.angular/cache/`, Storybook's Vite builder, which caches under `node_modules/.cache/storybook/`, and a Vite `optimizeDeps.include` or Vitest `test.deps.optimizer.*.include` that names the package. After each push, Knarr deletes every Vite dep-optimizer cache under `node_modules/.vite/`, `.angular/cache/` and `node_modules/.cache/storybook/` whose `_metadata.json` lists the pushed package, and counts each one in `cacheInvalidationCount`. The next start pre-bundles the package again. Caches that don't list the package stay.
+Some setups pre-bundle a linked package anyway: Angular's `ng serve`, which runs Vite with Angular's own config and caches under `.angular/cache/`, Storybook's Vite builder, which caches under `node_modules/.cache/storybook/`, and a Vite `optimizeDeps.include` or Vitest `test.deps.optimizer.*.include` that names the package. After each push, Knarr deletes every Vite dep-optimizer cache under `node_modules/.vite/`, `.angular/cache/` and `node_modules/.cache/storybook/` whose `_metadata.json` lists the pushed package, and counts each one in `cacheInvalidationCount`. The next start pre-bundles the package again, and the Knarr Vite plugin restarts a running Vite dev server for it. Caches that don't list the package stay.
 
 A running `ng serve` keeps the old pre-bundle in memory, so restart it after a push to pick up JS changes. Styles from `angular.json#styles` update without a restart, so a reload that shows new CSS doesn't mean the JS is new.
 
@@ -179,6 +181,8 @@ new KnarrWebpackPlugin({ root: __dirname })
 The plugin:
 
 - Excludes linked package paths from webpack's `snapshot.managedPaths` so webpack doesn't cache them as "immutable node_modules", including packages you link after the dev server starts
+- Makes webpack resolve linked packages again on every rebuild, so a push that changes a package's entry file is picked up (`module.unsafeCache` skips that for `node_modules`)
+- With rspack's persistent cache, adds the linked packages to `cache.version`, so a cache written before the link is not reused
 - Rebuilds the files webpack had already cached under a package you link while the dev server runs, which webpack keyed by that package's version and would otherwise serve unchanged
 - Watches `.knarr/state.json` and linked package directories for changes, including the `.knarr/state.json` that the first `knarr add` creates
 - Calls `compiler.watching.invalidate()` on change (200ms debounce)
@@ -192,7 +196,9 @@ With rspack, the exclusion covers the packages linked when the compiler starts, 
 
 ### Without the plugin
 
-Without the plugin, `webpack --watch` and the dev server keep serving the old code after a push, until you bump the package version or restart. rspack's watcher doesn't see the push at all. `knarr push` clears webpack's persistent cache (`node_modules/.cache`, and Next's `.next/cache` and `.next/dev/cache/webpack`), so a restarted webpack picks up the new code.
+Without the plugin, `webpack --watch` and the dev server keep serving the old code after a push, until you bump the package version or restart. rspack's watcher doesn't see the push at all. `knarr push` clears the persistent caches of webpack (`node_modules/.cache`, and Next's `.next/cache` and `.next/dev/cache/webpack`) and rspack (`node_modules/.cache/rspack`), so a restart picks up the new code.
+
+`knarr add`, `knarr use` and `knarr init` print the plugin lines when the webpack or rspack config does not have them, and `knarr doctor` warns. They do not edit the config.
 
 ## Next.js
 

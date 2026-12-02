@@ -1,24 +1,25 @@
 import { readFile, realpath, stat } from "node:fs/promises";
 import { createHash } from "node:crypto";
-import { delimiter, join, relative, dirname, resolve } from "node:path";
+import { basename, delimiter, isAbsolute, join, relative, dirname, resolve } from "node:path";
 import { killProcessTree, spawnShell } from "../utils/shell.js";
 import { platform } from "node:os";
 import { consola } from "../utils/console.js";
 import pLimit from "../utils/concurrency.js";
 import { availableParallelism } from "node:os";
 import type { PackageJson, KnarrMeta } from "../types.js";
-import { getKnarrHome, getStoreEntryPath, getStoreHistoryPath } from "../utils/paths.js";
+import { getKnarrHome, getStoreEntryPath, getStoreMetaPath } from "../utils/paths.js";
 import { resolvePackFiles } from "../utils/pack-list.js";
 import { computeContentHash } from "../utils/hash.js";
-import { copyWithCoW, ensureDir, ensurePrivateDir, removeDir, moveDir, exists, atomicWriteFile } from "../utils/fs.js";
-import { readMeta, publishTempDir } from "./store.js";
+import { copyWithCoW, ensureDir, ensurePrivateDir, removeDir, exists, atomicWriteFile } from "../utils/fs.js";
+import { resolveHistoryLimit, swapStoreEntry, withStoreEntryLock } from "./history.js";
+import { getStoreEntry, publishTempDir, publishTempDirStartedAt } from "./store.js";
 import { withFileLock } from "../utils/lockfile.js";
 import type { Catalogs } from "../utils/workspace.js";
 import { isDryRun, verbose } from "../utils/logger.js";
 import { recordMutation } from "../utils/dry-run.js";
 import { validatePackageIdentity } from "../utils/validators.js";
 import { inspectProjectPackageManager } from "../utils/package-manager.js";
-import { asPackageJson, parseJsonObject, readJsonObject } from "../utils/json.js";
+import { asPackageJson, parseJsonObject, readJsonObject, stringRecordField } from "../utils/json.js";
 import { loadKnarrConfig } from "../utils/config.js";
 import { enforcePreflight } from "../utils/preflight.js";
 import { PrivatePackageError } from "../utils/user-error.js";
@@ -63,11 +64,12 @@ export async function publish(
   packageDir: string,
   options: PublishOptions = {}
 ): Promise<PublishResult> {
+  resolveHistoryLimit(options.historyLimit);
   const sourceDir = await realpath(packageDir).catch(() => resolve(packageDir));
   const sourceKey = createHash("sha256").update(sourceDir).digest("hex").slice(0, 16);
   return withFileLock(
     join(getKnarrHome(), "locks", `source-${sourceKey}`),
-    () => publishLocked(packageDir, options),
+    () => publishLocked(resolve(packageDir), options),
     { waitMs: publishLockWaitMs() }
   );
 }
@@ -102,7 +104,8 @@ async function publishLocked(
 
   let result: PublishResult;
   try {
-    if (options.preflight) await enforcePreflight(packageDir, options.preflight);
+    const buildSkipped = isDryRun() && hasBuildHook(pkg, options);
+    if (options.preflight && !buildSkipped) await enforcePreflight(packageDir, options.preflight);
     result = await storePackedFiles(packageDir, pkg, options);
   } catch (err) {
     await runPostHooks(packageDir, pkg, options).catch((hookErr: unknown) => {
@@ -119,6 +122,10 @@ async function publishLocked(
   }
 
   return result;
+}
+
+function hasBuildHook(pkg: PackageJson, options: PublishOptions): boolean {
+  return Boolean(pkg.scripts?.["preknarr"] || (options.runScripts !== false && pkg.scripts?.["prepack"]));
 }
 
 async function runPostHooks(packageDir: string, pkg: PackageJson, options: PublishOptions): Promise<void> {
@@ -185,12 +192,11 @@ async function storePackedFiles(
   verbose(`[publish] Resolved ${files.length} files for ${filePkg.name}@${filePkg.version}`);
 
   // 4. Pre-load workspace versions and catalog definitions
-  await preloadWorkspaceVersions(filePkg, packageDir);
-  await preloadCatalogs(filePkg, packageDir);
+  const protocolSources = await loadProtocolSources(filePkg, packageDir);
 
   // 5. Compute the content hash from the exact package.json that will land in
   // the store, including workspace/catalog rewrites and publishConfig overrides.
-  let processedPkg = rewriteProtocolVersions(filePkg);
+  let processedPkg = rewriteProtocolVersions(filePkg, protocolSources);
   processedPkg = applyPublishConfig(processedPkg);
   const contentOverrides = new Map<string, string | Buffer>();
   if (processedPkg !== filePkg || !publishDirHasPackageJson) {
@@ -206,8 +212,19 @@ async function storePackedFiles(
   const contentHash = await computeContentHash(hashFiles, publishDir, contentOverrides);
 
   const storeEntryDir = getStoreEntryPath(filePkg.name, filePkg.version);
-  const upToDate = (meta: KnarrMeta | null): PublishResult | null => {
-    if (options.force || meta?.contentHash !== contentHash) return null;
+  if (publishTempDirStartedAt(basename(storeEntryDir)) !== null) {
+    throw new Error(`Cannot publish version ${filePkg.version}: it ends like a temporary directory of the Knarr store`);
+  }
+  const upToDate = async (): Promise<PublishResult | null> => {
+    if (options.force) return null;
+    const meta = (await getStoreEntry(filePkg.name, filePkg.version))?.meta;
+    if (meta?.contentHash !== contentHash) return null;
+    if (!isDryRun()) {
+      await atomicWriteFile(
+        getStoreMetaPath(filePkg.name, filePkg.version),
+        JSON.stringify({ ...meta, activatedAt: new Date().toISOString() } satisfies KnarrMeta, null, 2)
+      );
+    }
     consola.info(`${filePkg.name}@${filePkg.version} already up to date (no changes since last publish)`);
     return {
       name: filePkg.name,
@@ -219,12 +236,12 @@ async function storePackedFiles(
     };
   };
 
-  return upToDate(await readMeta(filePkg.name, filePkg.version)) ?? await withFileLock(
-    storeEntryDir + ".lock",
+  return withStoreEntryLock(
+    filePkg.name,
+    filePkg.version,
     async () => {
-      const previousMeta = await readMeta(filePkg.name, filePkg.version);
-      const publishedMeanwhile = upToDate(previousMeta);
-      if (publishedMeanwhile) return publishedMeanwhile;
+      const unchanged = await upToDate();
+      if (unchanged) return unchanged;
 
       const tmpDir = publishTempDir(storeEntryDir, "tmp");
       const tmpPackageDir = join(tmpDir, "package");
@@ -242,8 +259,7 @@ async function storePackedFiles(
         );
         await Promise.all([...uniqueDirs].map((d) => ensureDir(d)));
 
-        // Copy files in parallel
-        await Promise.all(
+        const copies = await Promise.allSettled(
           files.map((file) =>
             copyLimit(async () => {
               const rel = relative(publishDir, file);
@@ -263,6 +279,8 @@ async function storePackedFiles(
             })
           )
         );
+        const failed = copies.find((copy) => copy.status === "rejected");
+        if (failed) throw failed.reason;
 
         // If the manifest was generated or rewritten, ensure it lands in the store
         // even when the file list did not include package.json.
@@ -274,10 +292,12 @@ async function storePackedFiles(
         }
 
         // Write metadata to temp dir
+        const now = new Date().toISOString();
         const meta: KnarrMeta = {
           schemaVersion: 1,
           contentHash,
-          publishedAt: new Date().toISOString(),
+          publishedAt: now,
+          activatedAt: now,
           sourcePath: packageDir,
           buildId,
         };
@@ -286,44 +306,8 @@ async function storePackedFiles(
           JSON.stringify(meta, null, 2)
         );
 
-        // Atomic swap: rename old aside, move temp to final, then capture history
-        const hadOld = await exists(storeEntryDir);
-        const oldDir = publishTempDir(storeEntryDir, "old");
-        let oldMoved = false;
-        try {
-          if (hadOld) {
-            await moveDir(storeEntryDir, oldDir);
-            oldMoved = !isDryRun();
-          }
-          await moveDir(tmpDir, storeEntryDir);
-        } catch (err) {
-          if (oldMoved && (await exists(oldDir))) {
-            if (await exists(storeEntryDir)) {
-              await removeDir(storeEntryDir);
-            }
-            await moveDir(oldDir, storeEntryDir);
-          }
-          throw err;
-        }
-
-        // Capture old build to history AFTER the new entry is safely in place.
-        // We read from `oldDir` (the renamed aside) so the live entry is never mutated.
-        if (hadOld && !isDryRun()) {
-          try {
-            const oldHistoryDir = join(oldDir, "history");
-            if (await exists(oldHistoryDir)) {
-              await moveDir(oldHistoryDir, getStoreHistoryPath(filePkg.name, filePkg.version));
-            }
-            if (previousMeta?.contentHash !== contentHash) {
-              const { captureHistory } = await import("./history.js");
-              const historyLimit = options.historyLimit ?? (await loadKnarrConfig(packageDir)).historyLimit;
-              await captureHistory(filePkg.name, filePkg.version, oldDir, historyLimit);
-            }
-          } catch (err) {
-            verbose(`[publish] History capture failed: ${err instanceof Error ? err.message : String(err)}`);
-          }
-          await removeDir(oldDir);
-        }
+        const historyLimit = options.historyLimit ?? (await loadKnarrConfig(packageDir)).historyLimit;
+        await swapStoreEntry(filePkg.name, filePkg.version, { dir: tmpDir, buildId }, historyLimit);
 
         verbose(`[publish] Stored at ${storeEntryDir}`);
       } catch (err) {
@@ -340,8 +324,7 @@ async function storePackedFiles(
         contentHash,
         buildId,
       } satisfies PublishResult;
-    },
-    { staleMs: 60000, waitMs: publishLockWaitMs() }
+    }
   );
 }
 
@@ -506,57 +489,43 @@ function applyPublishConfig(pkg: PackageJson): PackageJson {
   return result;
 }
 
+const DEPENDENCY_FIELDS = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"] as const;
+
+interface WorkspaceMember {
+  name: string;
+  version: string;
+}
+
+interface ProtocolSources {
+  members: Map<string, WorkspaceMember>;
+  membersByPath: Map<string, WorkspaceMember>;
+  catalogs: Catalogs | null;
+}
+
 /**
  * Rewrite workspace:* and catalog:* protocol versions to actual versions.
- * Only modifies dependencies/devDependencies/peerDependencies.
  * Returns a new object if changes were made, the same object if not.
  */
-function rewriteProtocolVersions(pkg: PackageJson): PackageJson {
+function rewriteProtocolVersions(pkg: PackageJson, sources: ProtocolSources): PackageJson {
   let changed = false;
   const result = { ...pkg };
-  let catalogs: Catalogs | null = null;
-  let catalogsLoaded = false;
 
-  for (const depField of [
-    "dependencies",
-    "devDependencies",
-    "peerDependencies",
-    "optionalDependencies",
-  ] as const) {
-    const deps = pkg[depField];
-    if (!deps) continue;
-
-    let fieldChanged = false;
-    const newDeps = { ...deps };
-    for (const [name, version] of Object.entries(deps)) {
-      if (version.startsWith("workspace:")) {
-        const resolved = resolveWorkspaceSpecifier(name, version);
-        if (!resolved) continue;
-        newDeps[name] = resolved;
-        fieldChanged = true;
-        changed = true;
-      } else if (version.startsWith("catalog:")) {
-        // Lazy-load catalogs only when needed
-        if (!catalogsLoaded) {
-          catalogs = loadCatalogsFromCache();
-          catalogsLoaded = true;
-        }
-        if (catalogs) {
-          const resolved = resolveCatalogVersion(version, name, catalogs);
-          if (resolved) {
-            newDeps[name] = resolved;
-            fieldChanged = true;
-            changed = true;
-          } else {
-            consola.warn(`catalog: specifier for "${name}" could not be resolved — published package.json will contain "${version}" which may cause install failures`);
-          }
-        } else {
-          verbose(`[publish] No pnpm-workspace.yaml found, cannot resolve catalog: for "${name}"`);
-        }
+  for (const depField of DEPENDENCY_FIELDS) {
+    const newDeps = { ...pkg[depField] };
+    for (const [name, version] of Object.entries(stringRecordField({ ...pkg }, depField))) {
+      if (!version.startsWith("workspace:") && !version.startsWith("catalog:")) continue;
+      const resolved = version.startsWith("workspace:")
+        ? resolveWorkspaceSpecifier(name, version, sources)
+        : resolveCatalogVersion(version, name, sources.catalogs);
+      if (!resolved) {
+        consola.warn(
+          `${version.slice(0, version.indexOf(":") + 1)} specifier for "${name}" could not be resolved. The published package.json will contain "${version}", which may cause install failures.`
+        );
+        continue;
       }
-    }
-    if (fieldChanged) {
-      (result as Record<string, unknown>)[depField] = newDeps;
+      newDeps[name] = resolved;
+      result[depField] = newDeps;
+      changed = true;
     }
   }
 
@@ -565,33 +534,25 @@ function rewriteProtocolVersions(pkg: PackageJson): PackageJson {
 
 function resolveWorkspaceSpecifier(
   depName: string,
-  specifier: string
+  specifier: string,
+  { members, membersByPath }: ProtocolSources
 ): string | null {
-  const raw = specifier.slice("workspace:".length);
-  const alias = parseWorkspaceAlias(raw);
-  const targetName = alias?.name ?? depName;
-  const versionPart = alias?.range ?? raw;
+  const body = specifier.slice("workspace:".length);
+  const published = (name: string, range: string) => (name === depName ? range : `npm:${name}@${range}`);
 
-  // workspace:* / workspace:^ / workspace:~ use the workspace package's version.
-  if (versionPart === "*" || versionPart === "^" || versionPart === "~") {
-    const depVersion = _cachedWorkspaceVersions?.versions.get(targetName);
-    if (!depVersion) {
-      consola.warn(
-        `workspace: specifier for "${targetName}" could not be resolved — published package.json will contain "${specifier}" which may cause install failures`
-      );
-      return null;
-    }
-
-    const resolved = versionPart === "*" ? depVersion : versionPart + depVersion;
-    return alias && targetName !== depName
-      ? `npm:${targetName}@${resolved}`
-      : resolved;
+  if (isWorkspacePath(body)) {
+    const member = membersByPath.get(body);
+    return member ? published(member.name, member.version) : null;
   }
 
-  // workspace:1.0.0 -> 1.0.0; workspace:foo@1.0.0 -> npm:foo@1.0.0
-  return alias && targetName !== depName
-    ? `npm:${targetName}@${versionPart}`
-    : versionPart;
+  const { name, range } = parseWorkspaceAlias(body) ?? { name: depName, range: body };
+  if (range !== "*" && range !== "^" && range !== "~") return published(name, range);
+  const version = members.get(name)?.version;
+  return version ? published(name, range === "*" ? version : range + version) : null;
+}
+
+function isWorkspacePath(body: string): boolean {
+  return body.startsWith(".") || isAbsolute(body);
 }
 
 function parseWorkspaceAlias(
@@ -614,8 +575,9 @@ function parseWorkspaceAlias(
 function resolveCatalogVersion(
   specifier: string,
   depName: string,
-  catalogs: Catalogs
+  catalogs: Catalogs | null
 ): string | null {
+  if (!catalogs) return null;
   const catalogRef = specifier.slice("catalog:".length);
 
   if (catalogRef === "" || catalogRef === "default") {
@@ -625,106 +587,29 @@ function resolveCatalogVersion(
   return catalogs.named[catalogRef]?.[depName] ?? null;
 }
 
-// Cached workspace root lookup shared by preloadWorkspaceVersions and preloadCatalogs.
-let _cachedWorkspaceRoot: { dir: string; root: string | null } | null = null;
+async function loadProtocolSources(pkg: PackageJson, packageDir: string): Promise<ProtocolSources> {
+  const specifiers = DEPENDENCY_FIELDS.flatMap((field) => Object.values(stringRecordField({ ...pkg }, field)));
+  const workspaceSpecifiers = specifiers.filter((version) => version.startsWith("workspace:"));
+  const usesCatalog = specifiers.some((version) => version.startsWith("catalog:"));
+  const sources: ProtocolSources = { members: new Map(), membersByPath: new Map(), catalogs: null };
+  if (workspaceSpecifiers.length === 0 && !usesCatalog) return sources;
 
-async function getWorkspaceRoot(packageDir: string): Promise<string | null> {
-  if (_cachedWorkspaceRoot?.dir === packageDir) return _cachedWorkspaceRoot.root;
-  const { findWorkspacePackageRoot } = await import("../utils/workspace.js");
+  const { findWorkspacePackageRoot, findWorkspacePackages, parseCatalogs } = await import("../utils/workspace.js");
   const root = await findWorkspacePackageRoot(packageDir);
-  _cachedWorkspaceRoot = { dir: packageDir, root };
-  return root;
-}
-
-// Cached workspace package versions to resolve workspace:* to the dependency's version.
-let _cachedWorkspaceVersions: { root: string; versions: Map<string, string> } | null = null;
-
-/**
- * Pre-load workspace package versions so workspace:* resolves to the
- * dependency's own version rather than the publisher's version.
- */
-async function preloadWorkspaceVersions(
-  pkg: PackageJson,
-  packageDir: string
-): Promise<void> {
-  // Check if any dep uses workspace: protocol
-  const hasWorkspace = ([
-    "dependencies",
-    "devDependencies",
-    "peerDependencies",
-    "optionalDependencies",
-  ] as const).some((field) => {
-    const deps = pkg[field];
-    return deps && Object.values(deps).some((v) => v.startsWith("workspace:"));
-  });
-  if (!hasWorkspace) return;
-
-  const root = await getWorkspaceRoot(packageDir);
-  if (!root) {
-    _cachedWorkspaceVersions = null;
-    return;
-  }
-
-  const { findWorkspacePackages } = await import("../utils/workspace.js");
-  const pkgDirs = await findWorkspacePackages(root);
-  const versions = new Map<string, string>();
-
-  await Promise.all(
-    pkgDirs.map(async (dir) => {
-      try {
-        const depPkg = asPackageJson(await readJsonObject(join(dir, "package.json")));
-        if (depPkg?.name && depPkg.version) {
-          versions.set(depPkg.name, depPkg.version);
-        }
-      } catch {
-        // skip unreadable packages
-      }
-    })
-  );
-
-  _cachedWorkspaceVersions = { root, versions };
-}
-
-// Cached catalogs per workspace root to avoid re-parsing.
-// mtimeMs tracks the workspace config file so changes during watch mode invalidate the cache.
-let _cachedCatalogs: { root: string; mtimeMs: number; catalogs: Catalogs } | null = null;
-
-/**
- * Return pre-loaded catalogs from the module-level cache.
- * Must be called after preloadCatalogs() has populated _cachedCatalogs.
- */
-function loadCatalogsFromCache(): Catalogs | null {
-  return _cachedCatalogs?.catalogs ?? null;
-}
-
-/**
- * Pre-load catalog definitions from pnpm-workspace.yaml if any deps use catalog: protocol.
- */
-async function preloadCatalogs(
-  pkg: PackageJson,
-  packageDir: string
-): Promise<void> {
-  // Check if any dep uses catalog: protocol
-  const hasCatalog = (["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"] as const).some(
-    (field) => {
-      const deps = pkg[field];
-      return deps && Object.values(deps).some((v) => v.startsWith("catalog:"));
+  if (root && usesCatalog) sources.catalogs = await parseCatalogs(root);
+  if (root && workspaceSpecifiers.length > 0) {
+    for (const member of await Promise.all((await findWorkspacePackages(root)).map(readWorkspaceMember))) {
+      if (member) sources.members.set(member.name, member);
     }
-  );
-  if (!hasCatalog) return;
-
-  const root = await getWorkspaceRoot(packageDir);
-  if (!root) {
-    _cachedCatalogs = null;
-    return;
   }
+  for (const body of workspaceSpecifiers.map((specifier) => specifier.slice("workspace:".length))) {
+    const member = isWorkspacePath(body) ? await readWorkspaceMember(resolve(packageDir, body)) : null;
+    if (member) sources.membersByPath.set(body, member);
+  }
+  return sources;
+}
 
-  // Invalidate cache if workspace root changed or config file was modified
-  const workspaceFile = join(root, "pnpm-workspace.yaml");
-  const mtimeMs = (await stat(workspaceFile).catch(() => null))?.mtimeMs ?? 0;
-  if (_cachedCatalogs?.root === root && _cachedCatalogs.mtimeMs === mtimeMs) return;
-
-  const { parseCatalogs } = await import("../utils/workspace.js");
-  const catalogs = await parseCatalogs(root);
-  _cachedCatalogs = { root, mtimeMs, catalogs };
+async function readWorkspaceMember(dir: string): Promise<WorkspaceMember | null> {
+  const pkg = await readJsonObject(join(dir, "package.json")).then(asPackageJson, () => null);
+  return pkg?.name && pkg.version ? { name: pkg.name, version: pkg.version } : null;
 }

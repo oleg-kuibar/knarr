@@ -1,4 +1,5 @@
-import { readFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { readFile, realpath } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { consola } from "../utils/console.js";
 import type {
@@ -10,21 +11,25 @@ import type {
   UnreliableStateReason,
 } from "../types.js";
 import {
-  encodePackageName,
   getConsumersPath,
   getConsumerStatePath,
   getConsumerKnarrDir,
+  getKnarrHome,
   normalizePath,
   samePath,
 } from "../utils/paths.js";
-import { ensureDir, ensurePrivateDir, exists, atomicWriteFile, isNodeError } from "../utils/fs.js";
+import { assertInsideProject, ensureDir, ensurePrivateDir, exists, atomicWriteFile, isNodeError } from "../utils/fs.js";
 import { withFileLock } from "../utils/lockfile.js";
+import { isDryRun } from "../utils/logger.js";
+import { findInstallRoot } from "../utils/workspace.js";
 import {
   CONSUMERS_REGISTRY_VERSION,
   parseConsumerState,
   parseConsumersRegistry,
+  validatePackageIdentity,
+  validatePackageName,
 } from "../utils/validators.js";
-import { isJsonObject, ownRecord, parseJson } from "../utils/json.js";
+import { isJsonObject, ownRecord, parseJson, parseJsonObject } from "../utils/json.js";
 
 // ── Consumer State (.knarr/state.json in each consumer project) ──
 
@@ -122,6 +127,7 @@ export async function updateConsumerState(
   mutate: (state: ConsumerState) => void
 ): Promise<void> {
   const statePath = getConsumerStatePath(consumerPath);
+  await assertInsideProject(consumerPath, getConsumerKnarrDir(consumerPath));
   await withFileLock(statePath, async () => {
     const read = await readConsumerState(consumerPath);
     if (!read.reliable) {
@@ -144,6 +150,7 @@ export async function addLink(
   packageName: string,
   entry: LinkEntry
 ): Promise<void> {
+  validatePackageIdentity(packageName, entry.version);
   await updateConsumerState(consumerPath, (state) => {
     state.links[packageName] = entry;
   });
@@ -165,8 +172,9 @@ export async function recordConfigEdit(
 const LINK_LOCK_WAIT_MS = 10 * 60_000;
 
 /**
- * Run `fn` while holding the lock on one package's link in a consumer, passing it
- * the consumer state read under that lock. Every command that writes the link
+ * Run `fn` while holding the lock on one package's links in a project or, because the
+ * members can share the installed copy, in its whole workspace. `fn` gets the consumer
+ * state read under that lock. Every command that writes the link
  * (push, add/use, update, restore, remove) takes it, so they never interleave on
  * the package's target or its state entry, and each acts on the link as it is
  * after the others finished.
@@ -179,26 +187,12 @@ export async function withLinkLock<T>(
   packageName: string,
   fn: (read: ConsumerStateRead) => Promise<T>
 ): Promise<T> {
-  const knarrDir = getConsumerKnarrDir(consumerPath);
-  const lockPath = join(knarrDir, `${encodePackageName(packageName)}.link`);
-  const unlinked = async (): Promise<T> => fn(await readConsumerState(consumerPath));
-  if (!(await exists(knarrDir))) return unlinked();
-  let acquired = false;
-  try {
-    return await withFileLock(
-      lockPath,
-      async () => {
-        acquired = true;
-        return unlinked();
-      },
-      { waitMs: LINK_LOCK_WAIT_MS }
-    );
-  } catch (err) {
-    if (!acquired && isNodeError(err) && err.code === "ENOENT" && !(await exists(knarrDir))) {
-      return unlinked();
-    }
-    throw err;
-  }
+  await assertInsideProject(consumerPath, getConsumerKnarrDir(consumerPath));
+  const installRoot = await realpath(await findInstallRoot(consumerPath));
+  const lockId = createHash("sha256").update(`${installRoot}\0${packageName}`).digest("hex");
+  const lockPath = join(getKnarrHome(), "locks", lockId);
+  if (!isDryRun()) await ensurePrivateDir(dirname(lockPath));
+  return withFileLock(lockPath, async () => fn(await readConsumerState(consumerPath)), { waitMs: LINK_LOCK_WAIT_MS });
 }
 
 /** Remove a link entry from the consumer state */
@@ -246,7 +240,7 @@ export async function readConsumersRegistrySafe(): Promise<{
 }> {
   const regPath = getConsumersPath();
   try {
-    const parsed = parseConsumersRegistry(parseJson(await readFile(regPath, "utf-8")));
+    const parsed = parseConsumersRegistry(parseJsonObject(await readFile(regPath, "utf-8"), regPath));
     if (parsed.status === "unsupported-version") {
       const problem = unsupportedRegistryProblem(parsed.version);
       consola.warn(`${problem.message} ${problem.hint}`);
@@ -307,18 +301,35 @@ export async function registerConsumer(
   packageName: string,
   consumerPath: string
 ): Promise<void> {
+  validatePackageName(packageName);
   const regPath = getConsumersPath();
+  const normalized = normalizePath(consumerPath);
+  if (await isRegistered(packageName, normalized)) return;
   await withFileLock(regPath, async () => {
     const registry = await readConsumersRegistryForWrite();
-    if (!registry[packageName]) {
-      registry[packageName] = [];
-    }
-    const normalized = normalizePath(consumerPath);
-    if (!registry[packageName].some((p) => samePath(p, normalized))) {
-      registry[packageName].push(normalized);
-    }
+    const consumers = registry[packageName] ?? [];
+    if (consumers.some((p) => samePath(p, normalized))) return;
+    registry[packageName] = [...consumers, normalized];
     await writeConsumersRegistry(registry);
   });
+}
+
+async function isRegistered(packageName: string, normalizedPath: string): Promise<boolean> {
+  const parsed = await readFile(getConsumersPath(), "utf-8")
+    .then((content) => parseConsumersRegistry(parseJson(content)))
+    .catch(() => null);
+  if (parsed === null || !("registry" in parsed)) return false;
+  return (parsed.registry[packageName] ?? []).some((p) => samePath(p, normalizedPath));
+}
+
+export async function registerLinkedConsumer(packageName: string, consumerPath: string): Promise<void> {
+  try {
+    await registerConsumer(packageName, consumerPath);
+  } catch (err) {
+    consola.warn(
+      `Could not register this project for pushes of ${packageName}: ${err instanceof Error ? err.message : String(err)}`
+    );
+  }
 }
 
 /** Unregister a consumer for a package */
