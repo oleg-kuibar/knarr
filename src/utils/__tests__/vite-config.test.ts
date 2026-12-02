@@ -42,6 +42,8 @@ function outsidePlugins(source: string): string {
   return source.slice(0, plugins.start) + "[]" + source.slice(plugins.end);
 }
 
+const installed = () => Promise.resolve(true);
+
 const sveltekitScaffold = [
   "import { sveltekit } from '@sveltejs/kit/vite';",
   "import { defineConfig } from 'vite';",
@@ -72,7 +74,7 @@ describe("vite config rewriting edge cases", () => {
 
   async function add(content: string) {
     await writeFile(configPath(), content);
-    const result = await addKnarrVitePlugin(configPath());
+    const result = await addKnarrVitePlugin(configPath(), installed);
     return { result, out: await readFile(configPath(), "utf-8") };
   }
 
@@ -93,7 +95,7 @@ describe("vite config rewriting edge cases", () => {
   });
 
   it("reports unreadable, already configured, and unrecognized configs without writing", async () => {
-    expect(await addKnarrVitePlugin(join(dir, "missing.ts"))).toEqual({ modified: false, error: "could not read config file" });
+    expect(await addKnarrVitePlugin(join(dir, "missing.ts"), installed)).toEqual({ modified: false, error: "could not read config file" });
     const configured = 'import knarr from "knarr/vite";\nexport default { plugins: [knarr()] };\n';
     expect(await add(configured)).toEqual({ result: { modified: false }, out: configured });
     const factory = "module.exports = createConfig();\n";
@@ -565,10 +567,28 @@ describe("addKnarrVitePlugin", () => {
   async function rewrite(content: string): Promise<string> {
     const configPath = join(dir, "vite.config.js");
     await writeFile(configPath, content);
-    const result = await addKnarrVitePlugin(configPath);
+    const result = await addKnarrVitePlugin(configPath, installed);
     expect(result).toEqual({ modified: true });
     return readFile(configPath, "utf-8");
   }
+
+  it("installs knarr only for a config it will edit, and leaves the config alone when the install fails", async () => {
+    const configPath = join(dir, "vite.config.js");
+    const content = "export default { plugins: [] };\n";
+    await writeFile(configPath, content);
+    const calls: string[] = [];
+    const failing = () => {
+      calls.push("install");
+      return Promise.resolve(false);
+    };
+
+    expect(await addKnarrVitePlugin(configPath, failing)).toEqual({ modified: false, error: "knarr is not installed" });
+    expect(await readFile(configPath, "utf-8")).toBe(content);
+
+    await writeFile(configPath, "export default function config() {\n  return {};\n}\n");
+    expect((await addKnarrVitePlugin(configPath, failing)).error).toContain("config too complex");
+    expect(calls).toEqual(["install"]);
+  });
 
   it("formats an empty defineConfig({}) cleanly", async () => {
     const out = await rewrite('import { defineConfig } from "vite";\nexport default defineConfig({});\n');

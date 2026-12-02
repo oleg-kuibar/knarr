@@ -102,6 +102,12 @@ describe("invalidateBundlerCache", () => {
     expect(existsSync(deps)).toBe(false);
   });
 
+  it("removes Storybook's Vite pre-bundle that lists the pushed package", async () => {
+    const deps = await depsCache("node_modules/.cache/storybook/1a2b3c/sb-vite/deps", optimized("my-lib"));
+    expect(await invalidateBundlerCache(dir, "my-lib")).toBe(1);
+    expect(existsSync(deps)).toBe(false);
+  });
+
   it("finds the package in discovered and chunks entries", async () => {
     const discovered = await depsCache("node_modules/.vite/deps", JSON.stringify({ optimized: {}, discovered: { "my-lib": {} } }));
     const chunks = await depsCache("node_modules/.vite/deps_ssr", JSON.stringify({ chunks: { "my-lib": {} } }));

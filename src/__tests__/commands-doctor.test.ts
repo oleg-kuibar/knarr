@@ -5,6 +5,7 @@ import doctorCommand from "../commands/doctor.js";
 import { publish } from "../core/publisher.js";
 import { exists } from "../utils/fs.js";
 import { LEGACY_POSTINSTALL_RESTORE_COMMAND } from "../utils/init-helpers.js";
+import { KNARR_VERSION } from "../utils/version.js";
 import { breakInstalledCopy, createSandbox, destroySandbox, linkLib, linkLibWithCli, readJson, readRegistry, runCli, writeJson, writeRegistry, type Sandbox } from "./helpers/cli.js";
 
 let sb: Sandbox;
@@ -288,6 +289,9 @@ describe("knarr doctor", () => {
   it("adds the missing Vite plugin with --fix", async () => {
     const config = join(sb.consumer, "vite.config.ts");
     await writeFile(config, 'import { defineConfig } from "vite";\nexport default defineConfig({});\n');
+    await writeJson(consumerPkg(), { ...(await readJson(consumerPkg())), devDependencies: { knarr: KNARR_VERSION } });
+    await mkdir(join(sb.consumer, "node_modules", "knarr"), { recursive: true });
+    await writeJson(join(sb.consumer, "node_modules", "knarr", "package.json"), { name: "knarr", version: KNARR_VERSION });
 
     const before = await doctor();
     expect(before.find("Bundler").message).toContain("vite");
@@ -298,6 +302,20 @@ describe("knarr doctor", () => {
     expect(await readFile(config, "utf-8")).toContain("knarr/vite");
 
     expect((await doctor()).find("Vite integration")).toMatchObject({ status: "pass" });
+  });
+
+  it("leaves the Vite config alone and gives the install command when knarr is not installed", async () => {
+    const config = join(sb.consumer, "vite.config.ts");
+    const content = 'import { defineConfig } from "vite";\nexport default defineConfig({});\n';
+    await writeFile(config, content);
+
+    const { json, find } = await doctor(["--fix"]);
+    expect(find("Vite integration")).toMatchObject({ status: "warn", fixed: false });
+    expect(find("Vite integration").unfixableReason).toContain(`knarr@${KNARR_VERSION}`);
+    expect(find("Vite integration").unfixableReason).toContain("'knarr restore', then re-run 'knarr doctor --fix'");
+    expect(json.failureCount).toBe(0);
+    expect(await readFile(config, "utf-8")).toBe(content);
+    expect(await exists(join(sb.consumer, "node_modules", "knarr"))).toBe(false);
   });
 
   it("names Astro and gives the manual Vite plugin edit it will not make", async () => {

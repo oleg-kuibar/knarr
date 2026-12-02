@@ -500,10 +500,11 @@ async function configureBundler(
     }
   } else if (bundler.type === "vite" && bundler.configFile) {
     const { addKnarrVitePlugin } = await import("../utils/vite-config.js");
-    const viteResult = await addKnarrVitePlugin(bundler.configFile);
+    const viteResult = await addKnarrVitePlugin(bundler.configFile, () =>
+      installKnarrDevDependency(consumerPath, packageManager)
+    );
     if (viteResult.modified) {
       consola.success(`Added knarr plugin to ${basename(bundler.configFile)}`);
-      await installKnarrDevDependency(consumerPath, packageManager);
     } else if (viteResult.error) {
       manual(`Could not edit ${basename(bundler.configFile)} (${viteResult.error}). Add manually: import knarr from "knarr/vite" and plugins: [knarr()]`);
     }

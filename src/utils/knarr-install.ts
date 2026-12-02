@@ -7,7 +7,7 @@ import { KNARR_VERSION } from "./version.js";
 
 export const KNARR_DEV_DEPENDENCY = `knarr@${KNARR_VERSION}`;
 
-async function hasPinnedKnarr(consumerPath: string): Promise<boolean> {
+export async function hasPinnedKnarr(consumerPath: string): Promise<boolean> {
   try {
     const manifest = await readJsonObject(join(consumerPath, "package.json"));
     const declared = ["devDependencies", "dependencies"].some(
@@ -24,10 +24,10 @@ async function hasPinnedKnarr(consumerPath: string): Promise<boolean> {
 export async function installKnarrDevDependency(
   consumerPath: string,
   packageManager: ResolvedPackageManager
-): Promise<void> {
+): Promise<boolean> {
   if (await hasPinnedKnarr(consumerPath)) {
     consola.info(`${KNARR_DEV_DEPENDENCY} is already installed`);
-    return;
+    return true;
   }
   const installCmd = packageManager.installCommand([KNARR_DEV_DEPENDENCY], { dev: true });
   consola.info(
@@ -41,4 +41,5 @@ export async function installKnarrDevDependency(
   } else if (!ok) {
     consola.warn(`Install failed. Run manually: ${packageManager.formatCommand(installCmd)}`);
   }
+  return ok;
 }

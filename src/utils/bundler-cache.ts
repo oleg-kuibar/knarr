@@ -12,7 +12,7 @@ const CACHE_DIRS: Partial<Record<NonNullable<BundlerType>, string[]>> = {
   webpack: ["node_modules/.cache"],
 };
 
-const VITE_CACHE_ROOTS = [join("node_modules", ".vite"), join(".angular", "cache")];
+const VITE_CACHE_ROOTS = [join("node_modules", ".vite"), join(".angular", "cache"), join("node_modules", ".cache", "storybook")];
 const VITE_METADATA_FILE = "_metadata.json";
 const VITE_METADATA_ID_FIELDS = ["optimized", "chunks", "discovered"];
 const VITE_CACHE_MAX_DEPTH = 5;

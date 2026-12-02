@@ -4,6 +4,8 @@
 
 ### Fixed
 
+- `knarr add`, `knarr use` and `knarr init` install knarr before they add the Vite plugin, and leave `vite.config.*` alone when the install fails. A failed install left the config importing `knarr/vite`, so the dev server would not start, and the command still printed that the plugin was added. Now it prints the manual steps instead. `knarr doctor --fix` adds the plugin only when knarr is already installed, and otherwise gives the install command, because an install it ran could remove linked packages that `package.json` does not declare.
+- `knarr push` clears Storybook's Vite pre-bundle under `node_modules/.cache/storybook/` when it lists the pushed package. Storybook kept serving the pre-push code until you deleted that cache by hand.
 - `knarr add`, `knarr use` and `knarr init` configure a Vite config that holds a ternary inside an option, such as the SvelteKit scaffold's `runes` callback or `build: { sourcemap: process.env.CI ? false : true }`. Only a ternary that picks the config object itself, as the `defineConfig` argument, its callback body or the exported expression, still makes Knarr print manual instructions. When it does, `add` and `use` now say why, as `init` and `remove` do. `knarr remove` refuses the configs `add` refuses, and deletes only the `knarr()` entry (its whole line when it has one) and the `knarr/vite` import instead of reflowing the `plugins` array and the blank lines around the import. `add` no longer inserts a blank line after the import it adds below your own imports. (#168)
 ### Fixes
 
