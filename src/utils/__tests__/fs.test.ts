@@ -452,6 +452,22 @@ describe("incrementalCopy", () => {
     expect(await readFile(join(dest, "entry"), "utf-8")).toBe("file");
   });
 
+  it.skipIf(process.platform === "win32")("copies a file that became executable, and keeps a bit only the destination has", async () => {
+    const src = join(tempDir, "src");
+    const dest = join(tempDir, "dest");
+    await mkdir(src, { recursive: true });
+    await writeFile(join(src, "a.sh"), "a");
+    await writeFile(join(src, "b.sh"), "b");
+    await incrementalCopy(src, dest);
+    await chmod(join(src, "a.sh"), 0o755);
+    await chmod(join(dest, "b.sh"), 0o755);
+
+    expect(await incrementalCopy(src, dest)).toMatchObject({ copied: 1 });
+
+    const modes = await Promise.all(["a.sh", "b.sh"].map(async (name) => (await lstat(join(dest, name))).mode & 0o111));
+    expect(modes).toEqual([0o111, 0o111]);
+  });
+
   it("replaces a read-only destination file", async () => {
     const src = join(tempDir, "src");
     const dest = join(tempDir, "dest");

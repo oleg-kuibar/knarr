@@ -16,6 +16,10 @@ describe("json helpers", () => {
     expect(() => parseJsonObject('{"a": 1,, "b": "SECRET"}', "x.json")).toThrow(/position \d+/);
   });
 
+  it("parseJsonObject reads a file that starts with a byte order mark", () => {
+    expect(parseJsonObject('\uFEFF{"a":1}')).toEqual({ a: 1 });
+  });
+
   it("parseJsonObject rejects arrays and primitives", () => {
     expect(() => parseJsonObject("[]", "package.json")).toThrow("package.json must contain a JSON object");
     expect(() => parseJsonObject("42")).toThrow();

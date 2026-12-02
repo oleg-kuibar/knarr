@@ -41,6 +41,13 @@
 - `workspace:../path` dependencies are published with the version of the package at that path. The store copy kept `../path`, which installs cannot resolve.
 - `knarr push`, `knarr rollback` and `knarr dev --dry-run` exit 1 when `consumers.json` is corrupt or a newer Knarr wrote it. `push` and `rollback` said no consumers were registered and exited 0, so linked projects silently kept the old build. A failed push under `--watch --dry-run` or `dev --dry-run` now exits 1 too.
 - `knarr migrate` changes nothing and exits 1 when `yalc.lock` or `package.json` cannot be parsed. It deleted `.yalc/` and `yalc.lock`, and with them the version ranges to restore. It also warns when `yalc.lock` records no range for a package, and its next steps start with the install that puts restored ranges back in `node_modules/`.
+- A file that becomes executable without a content change is published and pushed.
+- JSON files that start with a byte order mark are read. Publishing such a `package.json` failed.
+- The API's `historyLimit` must be a whole number of 0 or more. `NaN` deleted every earlier build, and `-1` turned pruning off.
+- `publish()` with a relative directory records the absolute source path, so a later `add` or `status` run elsewhere finds the source.
+- `addLink()` and `registerConsumer()` refuse names and versions that no package can have. They wrote a `state.json` or `consumers.json` that Knarr then refused to read.
+- Publishing fails when the version ends like a temporary store directory, such as `1.0.0-beta.old-1700000000000`. The entry was hidden, and `clean` could delete it.
+- A publish that fails while it copies, such as on a full disk, reports that error and removes what it copied.
 
 ## 1.0.0-canary.8
 

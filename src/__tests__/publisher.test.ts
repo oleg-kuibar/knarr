@@ -1,19 +1,30 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { join, relative, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { consola } from "../utils/console.js";
 import { getMutations, resetMutations } from "../utils/dry-run.js";
 import { initFlags } from "../utils/logger.js";
-import { getStoreEntryPath, getStorePackagePath } from "../utils/paths.js";
+import { getStoreEntryPath, getStorePackagePath, getStorePath } from "../utils/paths.js";
 import { createWorkspace, workspacePackageDir } from "./helpers/workspace.js";
 
 const moveFailure = vi.hoisted(() => ({ into: null as string | null }));
+const copies = vi.hoisted(() => ({ running: 0 }));
 
 vi.mock("../utils/fs.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../utils/fs.js")>();
   return {
     ...actual,
+    copyWithCoW: async (src: string, dest: string) => {
+      if (src.endsWith("fails-to-copy.js")) throw new Error("ENOSPC: no space left on device");
+      copies.running++;
+      try {
+        await new Promise((done) => setTimeout(done, 20));
+        await actual.copyWithCoW(src, dest);
+      } finally {
+        copies.running--;
+      }
+    },
     moveDir: async (src: string, dest: string) => {
       if (moveFailure.into !== null && resolve(dest) === resolve(moveFailure.into)) {
         moveFailure.into = null;
@@ -26,6 +37,7 @@ vi.mock("../utils/fs.js", async (importOriginal) => {
 
 const { publish } = await import("../core/publisher.js");
 const { listHistory } = await import("../core/history.js");
+const { getStoreEntry } = await import("../core/store.js");
 const { exists } = await import("../utils/fs.js");
 
 let home: string;
@@ -97,6 +109,38 @@ describe("publish store swap", () => {
 });
 
 describe("publish manifest checks", () => {
+  it("rejects a history limit that is not a whole number and writes nothing", async () => {
+    await writeLib(libManifest);
+
+    await expect(publish(lib, { historyLimit: Number.NaN })).rejects.toThrow("historyLimit must be");
+
+    expect(await exists(getStoreEntryPath("lib", "1.0.0"))).toBe(false);
+  });
+
+  it("records an absolute source path for a relative directory", async () => {
+    await writeLib(libManifest);
+
+    await publish(relative(process.cwd(), lib));
+
+    expect((await getStoreEntry("lib", "1.0.0"))?.meta.sourcePath).toBe(lib);
+  });
+
+  it("reports a failed file copy and leaves nothing in the store", async () => {
+    await writeLib(libManifest);
+    await writeFile(join(lib, "dist", "fails-to-copy.js"), "x");
+
+    await expect(publish(lib)).rejects.toThrow("ENOSPC");
+
+    expect(copies.running).toBe(0);
+    expect(await readdir(getStorePath())).toEqual([]);
+  });
+
+  it("rejects a version the store would take for a temporary directory", async () => {
+    await writeLib({ ...libManifest, version: "1.0.0-beta.old-1700000000000" });
+
+    await expect(publish(lib)).rejects.toThrow("temporary directory");
+  });
+
   it("rejects a manifest without a name or version", async () => {
     await writeLib({ version: "1.0.0" });
     await expect(publish(lib)).rejects.toThrow("package.json missing 'name' field");
@@ -205,6 +249,19 @@ describe("publish catalog: specifiers", () => {
     await publish(lib);
 
     expect(await storedFile("package.json")).toContain('"react":"catalog:"');
+  });
+});
+
+describe("publish file modes", () => {
+  it.skipIf(process.platform === "win32")("publishes a file that became executable", async () => {
+    await writeLib(libManifest);
+    await publish(lib);
+    await chmod(join(lib, "dist", "index.js"), 0o755);
+
+    expect((await publish(lib)).unchanged).toBe(false);
+
+    const stored = await stat(join(getStoreEntryPath("lib", "1.0.0"), "package", "dist", "index.js"));
+    expect(stored.mode & 0o111).toBe(0o111);
   });
 });
 
