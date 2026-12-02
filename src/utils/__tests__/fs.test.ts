@@ -2,12 +2,13 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { mkdtemp, writeFile, readFile, readdir, mkdir, rm, symlink, link, lstat, realpath, utimes, chmod, open } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 import { tmpdir } from "node:os";
 import { initFlags } from "../logger.js";
 import { resetMutations } from "../dry-run.js";
 import {
   copyWithCoW,
+  diffTrees,
   incrementalCopy,
   exists,
   collectFiles,
@@ -17,11 +18,12 @@ import {
   atomicWriteFile,
 } from "../fs.js";
 
-const fsMocks = vi.hoisted(() => ({ rename: vi.fn() }));
+const fsMocks = vi.hoisted(() => ({ rename: vi.fn(), readdir: vi.fn() }));
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
   fsMocks.rename.mockImplementation(actual.rename);
-  return { ...actual, rename: fsMocks.rename };
+  fsMocks.readdir.mockImplementation(actual.readdir);
+  return { ...actual, rename: fsMocks.rename, readdir: fsMocks.readdir };
 });
 const { rename: actualRename } = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
 
@@ -324,6 +326,32 @@ describe("incrementalCopy", () => {
     expect(await readFile(join(dest, "node_modules", "dep", "package.json"), "utf-8")).toBe('{"version":"2.0.0"}');
     expect(await exists(join(dest, "dist", "node_modules", "deep", "index.js"))).toBe(true);
     expect(await exists(join(dest, "old.txt"))).toBe(false);
+  });
+
+  it("does not walk a nested node_modules in the destination", async () => {
+    const src = join(tempDir, "src");
+    const dest = join(tempDir, "dest");
+    await mkdir(src, { recursive: true });
+    await mkdir(join(dest, "node_modules", "dep"), { recursive: true });
+    await writeFile(join(src, "a.txt"), "aaa");
+    await writeFile(join(dest, "a.txt"), "aaa");
+    await writeFile(join(dest, "node_modules", "dep", "x.js"), "dep");
+    fsMocks.readdir.mockClear();
+
+    const diff = await diffTrees(src, dest);
+    const listings = await Promise.all(fsMocks.readdir.mock.results.map((r): unknown => r.value));
+    const walked = listings
+      .flatMap((listing) => (Array.isArray(listing) ? listing : []))
+      .flatMap((entry) =>
+        entry && typeof entry === "object" && "parentPath" in entry && typeof entry.parentPath === "string"
+          ? [relative(tempDir, entry.parentPath)]
+          : []
+      );
+    expect(walked.filter((dir) => dir.split(sep).includes("node_modules"))).toEqual([]);
+    expect(diff).toEqual({ missing: [], modified: [], extra: [], unchanged: 1 });
+
+    await incrementalCopy(src, dest);
+    expect(await readFile(join(dest, "node_modules", "dep", "x.js"), "utf-8")).toBe("dep");
   });
 
   it("does not touch destinations when copying new files in dry-run mode", async () => {

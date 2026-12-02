@@ -7,6 +7,7 @@ import { getNodeModulesPackagePath, getConsumerBackupPath } from "../utils/paths
 import {
   INJECTED_MARKER,
   atomicWriteFile,
+  diffTrees,
   incrementalCopy,
   removeDir,
   ensureDir,
@@ -17,6 +18,8 @@ import {
   isPathInside,
   resolvesInside,
 } from "../utils/fs.js";
+import type { TreeDiff } from "../utils/fs.js";
+import { getStoreEntry } from "./store.js";
 import { createBinLinks, removeBinLinks } from "../utils/bin-linker.js";
 import { isDryRun, verbose } from "../utils/logger.js";
 import { recordMutation } from "../utils/dry-run.js";
@@ -168,6 +171,46 @@ export async function linkedTargetIsKnarrCopy(
   );
   if (!(await exists(join(installedDir, "package.json")))) return true;
   return isInjectedCopy(installedDir);
+}
+
+const DRIFT_PATHS_SHOWN = 3;
+
+export type CopyDrift =
+  | { kind: "differs"; detail: string }
+  | { kind: "unreadable"; reason: string };
+
+/**
+ * What differs between a linked package's installed copy and the store entry it was
+ * injected from, or `null` when the copy matches. `differs` names the first few paths per
+ * kind; it uses the comparison `inject()` runs, so `knarr restore` repairs exactly what it
+ * reports. `unreadable` carries the error that stopped the comparison. Either result is
+ * dropped as `null` when the store entry was republished while the comparison ran.
+ */
+export async function describeCopyDrift(entry: StoreEntry, installedDir: string): Promise<CopyDrift | null> {
+  let drift: CopyDrift | null;
+  try {
+    const detail = summarizeTreeDiff(await diffTrees(entry.packageDir, installedDir));
+    drift = detail === null ? null : { kind: "differs", detail };
+  } catch (err) {
+    drift = { kind: "unreadable", reason: err instanceof Error ? err.message : String(err) };
+  }
+  const current = await getStoreEntry(entry.name, entry.version);
+  return current?.meta.contentHash === entry.meta.contentHash ? drift : null;
+}
+
+function summarizeTreeDiff({ missing, modified, extra }: TreeDiff): string | null {
+  const parts = [
+    { label: "missing", paths: missing },
+    { label: "modified", paths: modified },
+    { label: "unexpected", paths: extra },
+  ]
+    .filter(({ paths }) => paths.length > 0)
+    .map(({ label, paths }) => {
+      const shown = [...paths].sort().slice(0, DRIFT_PATHS_SHOWN).map((p) => p.replaceAll("\\", "/"));
+      const more = paths.length > shown.length ? `, +${paths.length - shown.length} more` : "";
+      return `${paths.length} ${label} (${shown.join(", ")}${more})`;
+    });
+  return parts.length === 0 ? null : parts.join(", ");
 }
 
 /**

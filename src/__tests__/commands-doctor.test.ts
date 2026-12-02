@@ -5,7 +5,7 @@ import doctorCommand from "../commands/doctor.js";
 import { publish } from "../core/publisher.js";
 import { exists } from "../utils/fs.js";
 import { LEGACY_POSTINSTALL_RESTORE_COMMAND } from "../utils/init-helpers.js";
-import { createSandbox, destroySandbox, linkLib, readJson, readRegistry, runCli, writeJson, writeRegistry, type Sandbox } from "./helpers/cli.js";
+import { breakInstalledCopy, createSandbox, destroySandbox, linkLib, linkLibWithCli, readJson, readRegistry, runCli, writeJson, writeRegistry, type Sandbox } from "./helpers/cli.js";
 
 let sb: Sandbox;
 
@@ -140,6 +140,31 @@ describe("knarr doctor", () => {
     expect((await doctor()).find("node_modules: test-lib")).toMatchObject({
       status: "fail",
       message: "Missing from node_modules. Run 'knarr restore'.",
+    });
+  });
+
+  it("fails a copy with deleted or modified files", async () => {
+    await linkLibWithCli(sb);
+    await breakInstalledCopy(sb);
+    expect((await doctor()).find("node_modules: test-lib")).toMatchObject({
+      status: "fail",
+      message:
+        "Copy differs from the store: 1 missing (dist/index.js), 1 modified (dist/cli.js). Run 'knarr restore'.",
+    });
+  });
+
+  it("names the other package that owns a link made before the injected marker", async () => {
+    await linkLib(sb);
+    const statePath = join(sb.consumer, ".knarr", "state.json");
+    const state = await readJson(statePath);
+    delete state.links["test-lib"].marked;
+    await writeJson(statePath, state);
+    await writeJson(join(installed(), "package.json"), { name: "other", version: "1.0.0" });
+
+    expect((await doctor()).find("node_modules: test-lib")).toMatchObject({
+      status: "fail",
+      message: `node_modules target contains package "other". Run your package manager install, then 'knarr restore'.`,
+      unfixableReason: `Another package owns that directory, and Knarr will not overwrite "other".`,
     });
   });
 

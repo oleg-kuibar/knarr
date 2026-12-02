@@ -376,13 +376,13 @@ Project mode and history mode exit 1 without results when `.knarr/state.json` ca
 
 ## `knarr status`
 
-Quickly check whether linked packages are healthy.
+Check whether linked packages are healthy.
 
 ```bash
 knarr status
 ```
 
-For each linked package, checks that the store entry exists, the content hash still matches, and the installed copy is still the one Knarr injected. A missing copy, or one the package manager replaced (for example by `npm ci`), is reported as an issue that suggests `knarr restore`. Use this when you want a fast health check.
+For each linked package, checks that the store entry exists, the content hash still matches, and the installed copy is still the one Knarr injected. A missing copy, or one the package manager replaced (for example by `npm ci`), is reported as an issue that suggests `knarr restore`. It also compares the installed files with the store entry the link records, by file list, size and bytes, and reports files that are missing, modified, or that `knarr restore` would remove, naming the first three of each. It skips that comparison while the store holds newer content, because `knarr update` fixes that first, and drops its result when the store entry is republished while it runs. It never looks inside a nested `node_modules`, which belongs to your package manager. When a file cannot be read, it reports `cannot compare with the store: <error>` instead. `knarr explain` and `knarr doctor` run the same comparison. Because it reads the contents of every installed file, it takes longer on large packages than `knarr list`.
 
 JSON output: `{ packages: [{ name, version, buildId, healthy, issues }] }`. An unreadable `.knarr/state.json` makes it exit 1 without results, as described under [When `.knarr/state.json` cannot be read](#when-knarrstatejson-cannot-be-read).
 
@@ -400,7 +400,7 @@ knarr explain @scope/lib
 
 `explain` is the deep diagnostic view. It shows the source path, linked version and build ID, store entry, content hash match, registered consumers, backup status, resolved `node_modules` target, package manager strategy, issues, and the suggested next action.
 
-Use `status` for a quick health check, `doctor` for setup diagnostics and repair, and `explain` when you need to understand the exact state of one link.
+Use `status` for a health check of every link, `doctor` for setup diagnostics and repair, and `explain` when you need to understand the exact state of one link.
 
 JSON output: `{ consumerPath, stateReliable, packages }`. Each package has `name`, `status`, `summary`, `suggestedAction`, `linked`, `version`, `buildId`, `sourcePath`, `sourceExists`, `packageManager`, `store`, `nodeModules`, `backup`, `consumers`, and `issues`.
 

@@ -4,8 +4,9 @@ import { join } from "node:path";
 import listCommand from "../commands/list.js";
 import statusCommand from "../commands/status.js";
 import checkCommand from "../commands/check.js";
+import restoreCommand from "../commands/restore.js";
 import { publish } from "../core/publisher.js";
-import { createSandbox, destroySandbox, linkLib, readJson, runCli, writeJson, type Sandbox } from "./helpers/cli.js";
+import { breakInstalledCopy, createSandbox, destroySandbox, linkLib, linkLibWithCli, readJson, runCli, writeJson, type Sandbox } from "./helpers/cli.js";
 
 let sb: Sandbox;
 
@@ -212,6 +213,55 @@ describe("knarr status", () => {
 
     const human = await runCli(statusCommand, [], { cwd: sb.consumer, flags: [] });
     expect(human.stdout).toContain("! missing from node_modules (run knarr restore)");
+  });
+
+  it("flags deleted and same-size modified files in the installed copy", async () => {
+    await linkLibWithCli(sb);
+    await breakInstalledCopy(sb);
+
+    const run = await runCli(statusCommand, [], { cwd: sb.consumer });
+    expect(run.json.packages[0].healthy).toBe(false);
+    expect(run.json.packages[0].issues).toEqual([
+      "node_modules copy differs from the store: 1 missing (dist/index.js), 1 modified (dist/cli.js) (run knarr restore)",
+    ]);
+  });
+
+  it("flags a file the injector would remove", async () => {
+    await linkLib(sb);
+    await writeFile(join(sb.consumer, "node_modules", "test-lib", "dist", "stale.js"), "");
+
+    const run = await runCli(statusCommand, [], { cwd: sb.consumer });
+    expect(run.json.packages[0].issues).toEqual([
+      "node_modules copy differs from the store: 1 unexpected (dist/stale.js) (run knarr restore)",
+    ]);
+  });
+
+  it("names the first paths and counts the rest", async () => {
+    await linkLib(sb);
+    const dist = join(sb.consumer, "node_modules", "test-lib", "dist");
+    for (const n of [1, 2, 3, 4, 5]) await writeFile(join(dist, `extra${n}.js`), "");
+
+    const run = await runCli(statusCommand, [], { cwd: sb.consumer });
+    expect(run.json.packages[0].issues).toEqual([
+      "node_modules copy differs from the store: 5 unexpected (dist/extra1.js, dist/extra2.js, dist/extra3.js, +2 more) (run knarr restore)",
+    ]);
+  });
+
+  it("reports one newer-store issue instead of a file diff against a stale link", async () => {
+    await linkLib(sb);
+    await changeLibAndPublish();
+
+    const run = await runCli(statusCommand, [], { cwd: sb.consumer });
+    expect(run.json.packages[0].issues).toEqual(["store has newer content (run knarr update)"]);
+  });
+
+  it("is healthy again after knarr restore", async () => {
+    await linkLibWithCli(sb);
+    await breakInstalledCopy(sb);
+    await runCli(restoreCommand, [], { cwd: sb.consumer });
+
+    const run = await runCli(statusCommand, [], { cwd: sb.consumer });
+    expect(run.json.packages[0]).toMatchObject({ healthy: true, issues: [] });
   });
 
   it("flags a copy the package manager replaced", async () => {

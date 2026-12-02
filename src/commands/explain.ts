@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import { consola } from "../utils/console.js";
 import { pc } from "../utils/colors.js";
 import { getStoreEntry, findStoreEntry } from "../core/store.js";
-import { linkedTargetIsKnarrCopy, resolveInjectionTarget } from "../core/injector.js";
+import { describeCopyDrift, linkedTargetIsKnarrCopy, resolveInjectionTarget } from "../core/injector.js";
 import { readConsumerState, readConsumersRegistry } from "../core/tracker.js";
 import { inspectProjectPackageManager } from "../utils/package-manager.js";
 import { exists } from "../utils/fs.js";
@@ -182,10 +182,19 @@ async function explainPackage(
   const nodeModulesVersion = nodeModulesExists
     ? await readPackageVersion(targetPath)
     : null;
+  const knarrCopy = !!link && nodeModulesExists && (await linkedTargetIsKnarrCopy(consumerPath, name, link));
+  const copyDrift =
+    link && knarrCopy && latestEntry?.meta.contentHash === link.contentHash
+      ? await describeCopyDrift(latestEntry, targetPath)
+      : null;
   if (link && !nodeModulesExists) {
     issues.push("package is missing from node_modules");
-  } else if (link && !(await linkedTargetIsKnarrCopy(consumerPath, name, link))) {
+  } else if (link && !knarrCopy) {
     issues.push("node_modules copy was replaced by the package manager");
+  } else if (copyDrift?.kind === "differs") {
+    issues.push(`node_modules copy differs from the store: ${copyDrift.detail}`);
+  } else if (copyDrift?.kind === "unreadable") {
+    issues.push(`cannot compare with the store: ${copyDrift.reason}`);
   } else if (link && nodeModulesVersion && nodeModulesVersion !== link.version) {
     issues.push(`node_modules has v${nodeModulesVersion} but link expects v${link.version}`);
   }
@@ -225,6 +234,7 @@ async function explainPackage(
     i.includes("corrupt") ||
     i.includes("missing from node_modules") ||
     i.includes("replaced by the package manager") ||
+    i.includes("differs from the store") ||
     i.includes("store entry missing") ||
     i.includes("not linked")
   )
@@ -322,6 +332,9 @@ function suggestAction(
   }
   if (issues.some((i) => i.includes("node_modules"))) {
     return "Run 'knarr restore'.";
+  }
+  if (issues.some((i) => i.startsWith("cannot compare with the store"))) {
+    return "Make the store entry and node_modules copy readable, then run 'knarr explain' again.";
   }
   if (issues.some((i) => i.includes("not registered"))) {
     return `Run 'knarr add ${name}' again to refresh registration.`;
