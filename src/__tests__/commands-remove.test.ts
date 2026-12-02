@@ -249,8 +249,8 @@ describe("knarr remove", () => {
     expect(await exists(installed())).toBe(false);
   });
 
-  it("drops the Vite plugin when the last package is removed", async () => {
-    const config = join(sb.consumer, "vite.config.ts");
+  it.each(["vite.config.ts", "vitest.config.ts"])("drops the Vite plugin from %s when the last package is removed", async (file) => {
+    const config = join(sb.consumer, file);
     await writeFile(config, 'import { defineConfig } from "vite";\nexport default defineConfig({});\n');
     await linkLib(sb);
     await linkSecondLib();

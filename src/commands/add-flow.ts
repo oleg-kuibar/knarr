@@ -13,7 +13,7 @@ import { exists } from "../utils/fs.js";
 import { inspectProjectPackageManager } from "../utils/package-manager.js";
 import type { ProjectPackageManager, ResolvedPackageManager } from "../utils/package-manager.js";
 import { detectBuildCommand } from "../utils/build-detect.js";
-import { detectBundler } from "../utils/bundler-detect.js";
+import { detectBundler, viteFrameworkInstructions } from "../utils/bundler-detect.js";
 import { ensureConsumerInit, ensureRestoreHook } from "../utils/init-helpers.js";
 import { addToTranspilePackages } from "../utils/nextjs-config.js";
 import { getConsumerStatePath } from "../utils/paths.js";
@@ -507,6 +507,10 @@ async function configureBundler(
     } else if (viteResult.error) {
       manual(`Add to ${basename(bundler.configFile)} manually: import knarr from "knarr/vite" and plugins: [knarr()]`);
     }
+  } else {
+    const installCmd = packageManager.installCommand(["knarr"], { dev: true });
+    const instructions = viteFrameworkInstructions(bundler, packageManager.formatCommand(installCmd));
+    if (instructions) consola.info(instructions);
   }
 
   const { findTailwindCss, addTailwindSource } = await import("../utils/tailwind-source.js");

@@ -4,6 +4,8 @@
 
 ### Fixes
 
+- Astro, Nuxt and Vitest-only consumers now get Vite plugin support. Knarr recognised Vite only through `vite.config.*`, so these projects got no plugin and no instructions, and `knarr doctor` said "No bundler config detected". `knarr add`, `knarr use`, `knarr init` and `knarr remove` now handle `vitest.config.*` like `vite.config.*`. For `astro.config.*` and `nuxt.config.*`, they print the `vite: { plugins: [knarr()] }` edit instead of rewriting the config, and `knarr doctor` names the framework and checks for the plugin.
+- The Vite plugin finds `.knarr/state.json` and `node_modules` by walking up from Vite's `root` to the first directory with `.knarr/state.json` or a `package.json`. Under Nuxt, whose Vite `root` is `app/`, the plugin looked for `app/.knarr/state.json`, found nothing, and did nothing, with no warning.
 - `knarr push` now clears Vite pre-bundles that hold the pushed package. Angular's `ng serve` pre-bundles linked packages into `.angular/cache/`, and a Vite `optimizeDeps.include` or Vitest `test.deps.optimizer.*.include` that names the package puts it in `node_modules/.vite/`. Both kept serving pre-push code, even after a restart, and `push --json` reported `cacheInvalidationCount: 0`. Knarr now removes each dep-optimizer cache whose `_metadata.json` lists the package or one of its subpaths, and counts it. A running `ng serve` still needs a restart after a push to pick up JS changes.
 ### Fixed
 

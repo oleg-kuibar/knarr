@@ -612,6 +612,19 @@ describe("add: bundler and Tailwind config", () => {
     expect(await readFile(config, "utf-8")).toContain("transpilePackages");
   });
 
+  it("configures Next.js, not the Vitest config beside it", async () => {
+    const config = join(consumer, "next.config.js");
+    await writeFile(config, "module.exports = {\n  reactStrictMode: true,\n};\n");
+    const vitestConfig = join(consumer, "vitest.config.ts");
+    const vitestContent = 'import { defineConfig } from "vitest/config";\nexport default defineConfig({\n  plugins: [],\n});\n';
+    await writeFile(vitestConfig, vitestContent);
+
+    const run = await add([], { packageArg: "test-lib" });
+
+    expect(run.stdout).toContain("Added test-lib to transpilePackages in next.config.js");
+    expect(await readFile(vitestConfig, "utf-8")).toBe(vitestContent);
+  });
+
   it("prints manual Next.js instructions for a wrapped config", async () => {
     const config = join(consumer, "next.config.js");
     const content = "module.exports = withPlugins({ reactStrictMode: true });\n";
@@ -682,6 +695,34 @@ describe("add: bundler and Tailwind config", () => {
     const run = await add([], { packageArg: "test-lib" });
 
     expect(run.stderr).toContain('import knarr from "knarr/vite"');
+    expect(await readFile(config, "utf-8")).toBe(content);
+  });
+
+  it("adds the Vite plugin to a Vitest-only config", async () => {
+    const config = join(consumer, "vitest.config.ts");
+    await writeFile(config, 'import { defineConfig } from "vitest/config";\nexport default defineConfig({\n  plugins: [],\n});\n');
+    await installFakeNpm(0);
+
+    const run = await add([], { packageArg: "test-lib" });
+
+    expect(run.stdout).toContain("Added knarr plugin to vitest.config.ts");
+    expect(await readFile(config, "utf-8")).toContain("knarr()");
+  });
+
+  it.each([
+    ["astro.config.mjs", "Astro"],
+    ["nuxt.config.ts", "Nuxt"],
+  ])("prints the manual Vite plugin edit for %s without rewriting it", async (file, framework) => {
+    const config = join(consumer, file);
+    const content = "export default defineConfig({});\n";
+    await writeFile(config, content);
+
+    const run = await add([], { packageArg: "test-lib" });
+
+    expect(run.stdout).toContain(`${framework} runs on Vite`);
+    expect(run.stdout).toContain('import knarr from "knarr/vite"');
+    expect(run.stdout).toContain("vite: { plugins: [knarr()] }");
+    expect(run.stdout).toContain("npm install -D knarr");
     expect(await readFile(config, "utf-8")).toBe(content);
   });
 
@@ -809,6 +850,9 @@ describe("init", () => {
 
   it.each([
     ["vite.config.ts", "export default function config() {\n  return {};\n}\n", "Add the Vite plugin for automatic dev server restarts"],
+    ["vitest.config.ts", "export default function config() {\n  return {};\n}\n", "Detected bundler: Vite (vitest.config.ts)"],
+    ["astro.config.mjs", "export default {};\n", "vite: { plugins: [knarr()] }"],
+    ["nuxt.config.ts", "export default {};\n", "Nuxt runs on Vite. Add the Knarr plugin to nuxt.config.ts by hand"],
     ["next.config.js", "module.exports = {};\n", "Next.js transpilePackages will be auto-configured"],
     ["webpack.config.js", "module.exports = {};\n", "Detected bundler: Webpack - no config needed"],
     ["turbo.json", "{}", "Detected bundler: Turbopack"],

@@ -20,7 +20,7 @@ import {
   getStorePath,
 } from "../utils/paths.js";
 import { inspectProjectPackageManager } from "../utils/package-manager.js";
-import { detectBundler } from "../utils/bundler-detect.js";
+import { detectBundler, viteFrameworkInstructions } from "../utils/bundler-detect.js";
 import {
   ensureGitignore,
   ensureRestoreHook,
@@ -444,6 +444,25 @@ export async function runDoctorDiagnostics(
         message: "Knarr plugin configured",
       });
     }
+  }
+
+  const frameworkInstructions = viteFrameworkInstructions(
+    bundler,
+    resolvedPackageManager.formatCommand(resolvedPackageManager.installCommand(["knarr"], { dev: true }))
+  );
+  if (frameworkInstructions && bundler.configFile) {
+    const { hasKnarrVitePlugin } = await import("../utils/vite-config.js");
+    const vite = await hasKnarrVitePlugin(bundler.configFile);
+    await addCheck(
+      vite.configured
+        ? { name: "Vite integration", status: "pass", message: "Knarr plugin configured" }
+        : {
+            name: "Vite integration",
+            status: "warn",
+            message: frameworkInstructions,
+            unfixableReason: `doctor does not rewrite ${basename(bundler.configFile)}.`,
+          }
+    );
   }
 
   const nextConfigFile = bundler.type === "next" ? bundler.configFile : undefined;
