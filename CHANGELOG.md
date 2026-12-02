@@ -33,6 +33,8 @@
 - rspack 2 with its persistent cache builds the linked package after `knarr add`. It kept serving the original package, which it had cached before the link, also after a restart.
 - `knarr push` clears rspack's persistent cache, and recognises `webpack.config.mjs`, `.cjs`, `.mts` and `.cts`.
 - `knarr add`, `knarr use`, `knarr init` and `knarr doctor` ask for the Knarr plugin in webpack and rspack projects. `init` said no config was needed. `add` no longer prints the Astro or Nuxt lines when the plugin is already there, and lists manual plugin lines in `--json` output.
+- `pnpm-workspace.yaml` is read as YAML. Lists at the key's indent, comments after keys, quoted keys, flow collections, anchors, `catalogs.default`, and package globs with braces, classes or a trailing slash are followed as pnpm follows them. Knarr skipped those packages and catalogs, and said `push --all` was done.
+- `workspace:../path` dependencies are published with the version of the package at that path. The store copy kept `../path`, which installs cannot resolve.
 - `knarr push`, `knarr rollback` and `knarr dev --dry-run` exit 1 when `consumers.json` is corrupt or a newer Knarr wrote it. `push` and `rollback` said no consumers were registered and exited 0, so linked projects silently kept the old build. A failed push under `--watch --dry-run` or `dev --dry-run` now exits 1 too.
 - `knarr migrate` changes nothing and exits 1 when `yalc.lock` or `package.json` cannot be parsed. It deleted `.yalc/` and `yalc.lock`, and with them the version ranges to restore. It also warns when `yalc.lock` records no range for a package, and its next steps start with the install that puts restored ranges back in `node_modules/`.
 
