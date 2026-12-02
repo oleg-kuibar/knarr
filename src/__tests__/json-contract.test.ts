@@ -365,7 +365,10 @@ describe("the --json contract on the built CLI", () => {
     expect(push.status).toBe(1);
     expect(dev.status).toBe(1);
     expect(dev.stdout).toBe("");
-    expect(dev.stderr).toContain("Dependency cycle detected");
+    for (const run of [push, dev]) {
+      expect(run.stderr.split("Dependency cycle detected").length - 1).toBe(1);
+      expect(run.stderr).toContain("Dependency cycle detected: ws-a → ws-b → ws-a");
+    }
   });
 
   it("exits 1 when update finds a package missing from the store", async () => {

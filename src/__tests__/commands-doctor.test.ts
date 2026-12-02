@@ -5,7 +5,7 @@ import doctorCommand from "../commands/doctor.js";
 import { publish } from "../core/publisher.js";
 import { exists } from "../utils/fs.js";
 import { LEGACY_POSTINSTALL_RESTORE_COMMAND } from "../utils/init-helpers.js";
-import { createSandbox, destroySandbox, linkLib, readJson, readRegistry, runCli, writeJson, writeRegistry, type Sandbox } from "./helpers/cli.js";
+import { breakInstalledCopy, createSandbox, destroySandbox, linkLib, linkLibWithCli, readJson, readRegistry, runCli, writeJson, writeRegistry, type Sandbox } from "./helpers/cli.js";
 
 let sb: Sandbox;
 
@@ -143,6 +143,42 @@ describe("knarr doctor", () => {
     });
   });
 
+  it("fails a copy with deleted or modified files", async () => {
+    await linkLibWithCli(sb);
+    await breakInstalledCopy(sb);
+    expect((await doctor()).find("node_modules: test-lib")).toMatchObject({
+      status: "fail",
+      message:
+        "Copy differs from the store: 1 missing (dist/index.js), 1 modified (dist/cli.js). Run 'knarr restore'.",
+    });
+  });
+
+  it("names the other package that owns a link made before the injected marker", async () => {
+    await linkLib(sb);
+    const statePath = join(sb.consumer, ".knarr", "state.json");
+    const state = await readJson(statePath);
+    delete state.links["test-lib"].marked;
+    await writeJson(statePath, state);
+    await writeJson(join(installed(), "package.json"), { name: "other", version: "1.0.0" });
+
+    expect((await doctor()).find("node_modules: test-lib")).toMatchObject({
+      status: "fail",
+      message: `node_modules target contains package "other". Run your package manager install, then 'knarr restore'.`,
+      unfixableReason: `Another package owns that directory, and Knarr will not overwrite "other".`,
+    });
+  });
+
+  it("fails a copy the package manager replaced", async () => {
+    await linkLib(sb);
+    await rm(installed(), { recursive: true, force: true });
+    await mkdir(installed(), { recursive: true });
+    await writeJson(join(installed(), "package.json"), { name: "test-lib", version: "1.0.0" });
+    expect((await doctor()).find("node_modules: test-lib")).toMatchObject({
+      status: "fail",
+      message: "The package manager replaced Knarr's copy. Run 'knarr restore'.",
+    });
+  });
+
   it("fails a link whose store entry is gone", async () => {
     await linkLib(sb);
     for (const entry of await readdir(join(sb.home, "store"))) {
@@ -261,6 +297,25 @@ describe("knarr doctor", () => {
     expect(fixed.find("Vite integration").fixes).toEqual(["add Knarr Vite plugin to vite.config.ts"]);
     expect(await readFile(config, "utf-8")).toContain("knarr/vite");
 
+    expect((await doctor()).find("Vite integration")).toMatchObject({ status: "pass" });
+  });
+
+  it("names Astro and gives the manual Vite plugin edit it will not make", async () => {
+    const config = join(sb.consumer, "astro.config.mjs");
+    const content = 'import { defineConfig } from "astro/config";\nexport default defineConfig({});\n';
+    await writeFile(config, content);
+
+    const { find } = await doctor(["--fix"]);
+    expect(find("Bundler").message).toContain("astro");
+    expect(find("Vite integration")).toMatchObject({
+      status: "warn",
+      fixable: false,
+      message: expect.stringContaining("vite: { plugins: [knarr()] }"),
+      unfixableReason: expect.stringContaining("astro.config.mjs"),
+    });
+    expect(await readFile(config, "utf-8")).toBe(content);
+
+    await writeFile(config, `import knarr from "knarr/vite";\n${content}`);
     expect((await doctor()).find("Vite integration")).toMatchObject({ status: "pass" });
   });
 

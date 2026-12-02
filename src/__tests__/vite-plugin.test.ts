@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join, normalize } from "node:path";
 import { EventEmitter } from "node:events";
 import { tmpdir } from "node:os";
+import { createServer, isRunnableDevEnvironment } from "vite";
 import type { UserConfig } from "vite";
 import picomatch from "picomatch";
 import knarrPlugin from "../vite-plugin.js";
@@ -32,7 +33,7 @@ async function writePackage(dir: string, manifest: object, files: string[] = [])
 interface PluginHarness {
   warnings: string[];
   config: (config?: UserConfig) => UserConfig | undefined;
-  resolve: () => void;
+  resolve: (viteRoot?: string) => void;
   serve: (server: unknown) => void;
   close: (environment?: object) => void;
 }
@@ -47,9 +48,9 @@ function createPlugin(options = {}): PluginHarness {
         { root, ...config },
         { command: "serve", mode: "development" },
       ),
-    resolve: () =>
+    resolve: (viteRoot = root) =>
       (plugin.configResolved as (config: { root: string; logger: { warn: (msg: string) => void } }) => void)({
-        root,
+        root: viteRoot,
         logger: {
           warn: (msg: string) => {
             warnings.push(msg);
@@ -70,6 +71,7 @@ beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "KNARR-vite-plugin-"));
   vi.spyOn(console, "log").mockImplementation(() => {});
   vi.spyOn(console, "warn").mockImplementation(() => {});
+  await writeFile(join(root, "package.json"), JSON.stringify({ name: "consumer" }));
   await writeConsumerState(root, ["@scope/lib", "other-linked"]);
   const nm = join(root, "node_modules");
   await writePackage(join(nm, "@scope/lib"), {
@@ -144,14 +146,14 @@ function createFakeServer(restart: () => Promise<void> = () => Promise.resolve()
     hot: { send: (payload: unknown) => reloads.push(payload) },
     restart: vi.fn(restart),
     moduleGraph: {
-      get urlToModuleMap() {
-        return new Map(modules.map((m) => [m.url, m]));
+      get fileToModulesMap() {
+        return new Map(modules.map((m) => [m.file, new Set([m])]));
       },
-      getModulesByFile: (file: string) => {
-        const found = modules.filter((m) => m.file === file);
-        return found.length > 0 ? new Set(found) : undefined;
+      invalidateModule: (m: FakeModule, _seen: unknown, timestamp: unknown, isHmr: unknown) => {
+        expect(timestamp).toEqual(expect.any(Number));
+        expect(isHmr).toBe(true);
+        invalidated.push(m);
       },
-      invalidateModule: (m: FakeModule) => invalidated.push(m),
     },
   };
   return { server, watcher, httpServer, environments, added, reloads, invalidated, modules };
@@ -187,14 +189,14 @@ describe("knarr vite plugin config hook", () => {
     expect(plugin.apply).toBe("serve");
   });
 
-  it("returns no config when nothing is linked or state.json is corrupt", async () => {
+  it("leaves optimizeDeps alone when nothing is linked or state.json is corrupt", async () => {
     await writeFile(stateFile(), "{ not json");
-    expect(runConfigHook()).toBeUndefined();
+    expect(runConfigHook()?.optimizeDeps).toBeUndefined();
     expect(vi.mocked(console.warn).mock.calls.flat().join("\n")).toContain("knarr doctor");
 
     vi.mocked(console.warn).mockClear();
     await writeConsumerState(root, []);
-    expect(runConfigHook()).toBeUndefined();
+    expect(runConfigHook()?.optimizeDeps).toBeUndefined();
     expect(console.warn).not.toHaveBeenCalled();
   });
 
@@ -225,14 +227,63 @@ describe("knarr vite plugin config hook", () => {
     expect(include).toEqual(["host > dir-entry", "host > module-dep", "host > nested-condition", "host > string-exports"]);
   });
 
+  it("inlines only ESM linked packages into SSR, because Vite's module runner cannot evaluate CommonJS", async () => {
+    expect(runConfigHook()?.ssr).toBeUndefined();
+
+    const nm = join(root, "node_modules");
+    await linkPackages("esm-type", "esm-mjs", "cjs-entry-in-esm", "cjs-only", "not-installed");
+    await writePackage(join(nm, "esm-type"), { name: "esm-type", type: "module", main: "index.js" });
+    await writePackage(join(nm, "esm-mjs"), { name: "esm-mjs", exports: { ".": { import: "./i.mjs", require: "./i.cjs" } } });
+    await writePackage(join(nm, "cjs-entry-in-esm"), { name: "cjs-entry-in-esm", type: "module", exports: "./i.cjs" });
+    await writePackage(join(nm, "cjs-only"), { name: "cjs-only", main: "index.js" });
+    expect(runConfigHook({ ssr: { noExternal: ["user-pkg"] } })?.ssr).toEqual({ noExternal: ["esm-type", "esm-mjs"] });
+  });
+
+  it("logs the excluded packages once when Vite resolves config for several environments", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const harness = createPlugin();
+    harness.config();
+    harness.config();
+    const excludeLogs = () => log.mock.calls.filter(([msg]) => String(msg).includes("Excluding from pre-bundling"));
+    expect(excludeLogs()).toHaveLength(1);
+
+    await writeConsumerState(root, ["@scope/lib"]);
+    harness.config();
+    expect(excludeLogs()).toHaveLength(2);
+  });
+
+  it("keeps a disabled watcher disabled", () => {
+    expect(runConfigHook({ server: { watch: null } })?.server).toBeUndefined();
+  });
+
   it("enables polling in WebContainers unless the user already polls", () => {
     Object.defineProperty(process.versions, "webcontainer", { value: "1", configurable: true });
     try {
-      expect(runConfigHook()?.server).toEqual({ watch: { usePolling: true, interval: 1000 } });
-      expect(runConfigHook({ server: { watch: { usePolling: true } } })?.server).toBeUndefined();
+      expect(runConfigHook()?.server?.watch).toMatchObject({ usePolling: true, interval: 1000 });
+      expect(runConfigHook({ server: { watch: { usePolling: true } } })?.server?.watch).not.toHaveProperty("usePolling");
     } finally {
       Reflect.deleteProperty(process.versions, "webcontainer");
     }
+  });
+});
+
+describe("knarr vite plugin consumer root", () => {
+  it("finds state.json and node_modules above a nested Vite root", async () => {
+    const appRoot = join(root, "app");
+    await mkdir(appRoot);
+    const harness = createPlugin();
+    expect(harness.config({ root: appRoot })?.optimizeDeps?.exclude).toEqual(["@scope/lib", "other-linked"]);
+
+    harness.resolve(appRoot);
+    const fake = createFakeServer();
+    harness.serve(fake.server);
+    expect(fake.added).toEqual([stateFile(), join(root, "node_modules", "@scope/lib"), join(root, "node_modules", "other-linked")]);
+  });
+
+  it("stops at the nearest package.json instead of reading a parent project's state", async () => {
+    const nested = join(root, "packages", "web");
+    await writePackage(nested, { name: "web" });
+    expect(createPlugin().config({ root: nested })?.optimizeDeps).toBeUndefined();
   });
 });
 
@@ -345,8 +396,8 @@ describe("knarr vite plugin dev server", () => {
 
   it("reloads linked modules when state.json changes without new packages", async () => {
     const fake = createFakeServer();
-    const linked = { url: "/node_modules/other-linked/index.js", file: "a" };
-    const unrelated = { url: "/src/main.ts", file: "b" };
+    const linked = { url: "/node_modules/other-linked/index.js", file: linkedFile("other-linked") };
+    const unrelated = { url: "/src/main.ts", file: normalize(join(root, "src", "main.ts")) };
     fake.modules.push(linked, unrelated);
     startDevServer(fake);
 
@@ -465,7 +516,7 @@ describe("knarr vite plugin dev server", () => {
   it("polls state.json in WebContainers and reacts like a watcher event", async () => {
     Object.defineProperty(process.versions, "webcontainer", { value: "1", configurable: true });
     const fake = createFakeServer();
-    const linked = { url: "/node_modules/@scope/lib/index.js", file: "a" };
+    const linked = { url: "/node_modules/@scope/lib/index.js", file: linkedFile("@scope/lib") };
     fake.modules.push(linked);
     const harness = startDevServer(fake);
 
@@ -507,4 +558,36 @@ describe("knarr vite plugin dev server", () => {
     startDevServer(createFakeServer(), { verbose: true });
     expect(log.mock.calls.flat().join("\n")).toContain("Watching state file");
   });
+});
+
+describe("knarr vite plugin with a real SSR dev server", () => {
+  it("renders pushed library code on the next SSR load", async () => {
+    const lib = join(root, "node_modules", "demo-lib");
+    await writePackage(lib, { name: "demo-lib", version: "1.0.0", type: "module", main: "index.js" });
+    await writeFile(join(lib, "index.js"), `export const marker = "V1";\n`);
+    await mkdir(join(root, "src"));
+    await writeFile(join(root, "src", "entry.js"), `export { marker } from "demo-lib";\n`);
+    await linkPackages("demo-lib");
+
+    const server = await createServer({
+      root,
+      configFile: false,
+      logLevel: "silent",
+      server: { middlewareMode: true, ws: false },
+      plugins: [knarrPlugin()],
+    });
+    try {
+      const ssr = server.environments.ssr;
+      if (!isRunnableDevEnvironment(ssr)) throw new Error("expected a runnable SSR environment");
+      const load = async () => (await ssr.runner.import<{ marker: string }>("/src/entry.js")).marker;
+      expect(await load()).toBe("V1");
+
+      await writeFile(join(lib, "index.js"), `export const marker = "V2";\n`);
+      await writeConsumerState(root, ["demo-lib"], "feedfeed");
+
+      await vi.waitFor(async () => expect(await load()).toBe("V2"), { timeout: 5000, interval: 50 });
+    } finally {
+      await server.close();
+    }
+  }, 15_000);
 });

@@ -5,7 +5,8 @@ import { consola } from "../utils/console.js";
 import { pc } from "../utils/colors.js";
 import { exists, atomicWriteFile } from "../utils/fs.js";
 import { inspectProjectPackageManager } from "../utils/package-manager.js";
-import { detectBundler } from "../utils/bundler-detect.js";
+import { installKnarrDevDependency } from "../utils/knarr-install.js";
+import { detectBundler, viteFrameworkInstructions } from "../utils/bundler-detect.js";
 import { detectBuildCommand as detectBuildCmd } from "../utils/build-detect.js";
 import {
   ensureGitignore,
@@ -181,6 +182,10 @@ export default defineCommand({
     // 6. Detect bundler and auto-configure (consumers only)
     if (role === "consumer") {
       const bundler = await detectBundler(projectDir);
+      const frameworkInstructions = viteFrameworkInstructions(
+        bundler,
+        resolvedPackageManager.formatCommand(resolvedPackageManager.installCommand(["knarr"], { dev: true }))
+      );
       if (bundler.type === "vite" && bundler.configFile) {
         consola.success(
           `Detected bundler: ${pc.cyan("Vite")} (${basename(bundler.configFile)})`
@@ -189,21 +194,7 @@ export default defineCommand({
         const viteResult = await addKnarrVitePlugin(bundler.configFile);
         if (viteResult.modified) {
           consola.success(`Added knarr plugin to ${basename(bundler.configFile)}`);
-          const installCmd = resolvedPackageManager.installCommand(["knarr"], {
-            dev: true,
-          });
-          const installDisplay = resolvedPackageManager.formatCommand(installCmd);
-          consola.info(
-            isDryRun()
-              ? "[dry-run] Would install knarr as devDependency"
-              : "Installing knarr as devDependency..."
-          );
-          const ok = await resolvedPackageManager.run(installCmd);
-          if (ok && !isDryRun()) {
-            consola.success("Installed knarr");
-          } else if (!ok) {
-            consola.warn(`Install failed. Run manually: ${installDisplay}`);
-          }
+          await installKnarrDevDependency(projectDir, resolvedPackageManager);
         } else if (viteResult.error) {
           consola.info(
             `Could not edit ${basename(bundler.configFile)} (${viteResult.error}). Add the Vite plugin for automatic dev server restarts:\n` +
@@ -218,6 +209,8 @@ export default defineCommand({
         consola.info(
           `Next.js transpilePackages will be auto-configured when you run ${pc.cyan("knarr add")}`
         );
+      } else if (frameworkInstructions) {
+        consola.info(frameworkInstructions);
       } else if (bundler.type) {
         const names: Record<string, string> = {
           webpack: "Webpack",
