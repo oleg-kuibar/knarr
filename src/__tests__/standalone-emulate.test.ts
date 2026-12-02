@@ -431,7 +431,7 @@ describe("standalone E2E: pnpm-app (vite build)", { timeout: 120_000 }, () => {
     // ── Wipe → restore → build again ──
     // Like bun, pnpm preserves packages outside its lockfile. Manual wipe needed.
     await cleanDir(join(appDir, "node_modules"));
-    run("pnpm install --ignore-scripts --offline", appDir);
+    run("pnpm install --ignore-scripts", appDir);
     expect(await exists(apiIndex), "api-client wiped after rm + pnpm install").toBe(false);
 
     // Clean vite build output first
