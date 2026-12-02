@@ -147,7 +147,7 @@ Under the hood:
 5. Creates `.bin/` entries if the package has a `bin` field, skipping with a warning any name already owned by another package
 6. Records the link in `.knarr/state.json` and `~/.knarr/consumers.json`
 7. **Prompts to install** missing transitive dependencies (use `--yes` to auto-install)
-8. **Auto-injects** the Knarr Vite plugin into your Vite config if detected
+8. **Auto-injects** the Knarr Vite plugin into your `vite.config.*` or `vitest.config.*` if detected. For Astro and Nuxt it prints the `vite: { plugins: [knarr()] }` edit instead of rewriting their config
 
 The `.knarr-injected` marker is how `remove`, `restore`, `push` and `update` tell a Knarr copy apart from one your package manager installed. Leave it alone. Deleting it makes Knarr treat its own copy as your package manager's and back it up over the original. A reinstall replaces the whole directory and removes the marker with it, which is exactly what Knarr needs to see.
 
@@ -480,7 +480,7 @@ Checks performed:
 | Package manager | The detected package manager |
 | Yarn linker | Yarn's `nodeLinker` mode is one Knarr supports (only on Yarn projects) |
 | Bundler | A bundler config was detected |
-| Vite integration | The Knarr Vite plugin is in the Vite config (only when a Vite config was detected) |
+| Vite integration | The Knarr Vite plugin is in the Vite config (only when a Vite, Vitest, Astro or Nuxt config was detected). For Astro and Nuxt, `--fix` leaves the config alone and the check prints the edit to make |
 | Next.js integration: *package* | One per linked package: it is in `transpilePackages` (only when a Next.js config was detected) |
 | .gitignore | `.knarr/` is listed |
 | Postinstall restore | `package.json` restores links after installs |

@@ -264,6 +264,25 @@ describe("knarr doctor", () => {
     expect((await doctor()).find("Vite integration")).toMatchObject({ status: "pass" });
   });
 
+  it("names Astro and gives the manual Vite plugin edit it will not make", async () => {
+    const config = join(sb.consumer, "astro.config.mjs");
+    const content = 'import { defineConfig } from "astro/config";\nexport default defineConfig({});\n';
+    await writeFile(config, content);
+
+    const { find } = await doctor(["--fix"]);
+    expect(find("Bundler").message).toContain("astro");
+    expect(find("Vite integration")).toMatchObject({
+      status: "warn",
+      fixable: false,
+      message: expect.stringContaining("vite: { plugins: [knarr()] }"),
+      unfixableReason: expect.stringContaining("astro.config.mjs"),
+    });
+    expect(await readFile(config, "utf-8")).toBe(content);
+
+    await writeFile(config, `import knarr from "knarr/vite";\n${content}`);
+    expect((await doctor()).find("Vite integration")).toMatchObject({ status: "pass" });
+  });
+
   it("adds linked packages to Next.js transpilePackages with --fix", async () => {
     await linkLib(sb);
     const config = join(sb.consumer, "next.config.js");

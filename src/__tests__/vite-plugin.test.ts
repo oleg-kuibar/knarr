@@ -32,7 +32,7 @@ async function writePackage(dir: string, manifest: object, files: string[] = [])
 interface PluginHarness {
   warnings: string[];
   config: (config?: UserConfig) => UserConfig | undefined;
-  resolve: () => void;
+  resolve: (viteRoot?: string) => void;
   serve: (server: unknown) => void;
   close: (environment?: object) => void;
 }
@@ -47,9 +47,9 @@ function createPlugin(options = {}): PluginHarness {
         { root, ...config },
         { command: "serve", mode: "development" },
       ),
-    resolve: () =>
+    resolve: (viteRoot = root) =>
       (plugin.configResolved as (config: { root: string; logger: { warn: (msg: string) => void } }) => void)({
-        root,
+        root: viteRoot,
         logger: {
           warn: (msg: string) => {
             warnings.push(msg);
@@ -70,6 +70,7 @@ beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "KNARR-vite-plugin-"));
   vi.spyOn(console, "log").mockImplementation(() => {});
   vi.spyOn(console, "warn").mockImplementation(() => {});
+  await writeFile(join(root, "package.json"), JSON.stringify({ name: "consumer" }));
   await writeConsumerState(root, ["@scope/lib", "other-linked"]);
   const nm = join(root, "node_modules");
   await writePackage(join(nm, "@scope/lib"), {
@@ -233,6 +234,26 @@ describe("knarr vite plugin config hook", () => {
     } finally {
       Reflect.deleteProperty(process.versions, "webcontainer");
     }
+  });
+});
+
+describe("knarr vite plugin consumer root", () => {
+  it("finds state.json and node_modules above a nested Vite root", async () => {
+    const appRoot = join(root, "app");
+    await mkdir(appRoot);
+    const harness = createPlugin();
+    expect(harness.config({ root: appRoot })?.optimizeDeps?.exclude).toEqual(["@scope/lib", "other-linked"]);
+
+    harness.resolve(appRoot);
+    const fake = createFakeServer();
+    harness.serve(fake.server);
+    expect(fake.added).toEqual([stateFile(), join(root, "node_modules", "@scope/lib"), join(root, "node_modules", "other-linked")]);
+  });
+
+  it("stops at the nearest package.json instead of reading a parent project's state", async () => {
+    const nested = join(root, "packages", "web");
+    await writePackage(nested, { name: "web" });
+    expect(createPlugin().config({ root: nested })).toBeUndefined();
   });
 });
 

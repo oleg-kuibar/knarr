@@ -1,4 +1,4 @@
-import { dirname, extname, join, normalize } from "node:path";
+import { dirname, extname, join, normalize, resolve } from "node:path";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import type { Plugin, UserConfig } from "vite";
 import { objectField, parseJsonObject } from "./utils/json.js";
@@ -22,6 +22,14 @@ function findInstalledPackageDir(fromDir: string, name: string): string | undefi
     const parent = dirname(dir);
     if (parent === dir) return undefined;
     dir = parent;
+  }
+}
+
+function findConsumerRoot(viteRoot: string): string {
+  const start = resolve(viteRoot);
+  for (let dir = start; ; dir = dirname(dir)) {
+    if (existsSync(join(dir, ".knarr", "state.json")) || existsSync(join(dir, "package.json"))) return dir;
+    if (dirname(dir) === dir) return start;
   }
 }
 
@@ -146,7 +154,7 @@ export default function knarrPlugin(options: KnarrVitePluginOptions = {}): Plugi
     config(config, { command }) {
       if (command !== "serve") return;
 
-      const root = config.root ?? process.cwd();
+      const root = findConsumerRoot(config.root ?? process.cwd());
       const stateFile = join(root, ".knarr", "state.json");
       const linkedPackages = readLinkedPackages(stateFile);
 
@@ -189,8 +197,9 @@ export default function knarrPlugin(options: KnarrVitePluginOptions = {}): Plugi
       warnSink = (message) => {
         config.logger.warn(`[knarr] ${message}`);
       };
-      nodeModulesDir = join(config.root, "node_modules");
-      knarrStateFile = normalize(join(config.root, ".knarr", "state.json"));
+      const consumerRoot = findConsumerRoot(config.root);
+      nodeModulesDir = join(consumerRoot, "node_modules");
+      knarrStateFile = normalize(join(consumerRoot, ".knarr", "state.json"));
       debug(`[knarr] Watching state file: ${knarrStateFile}`);
     },
 

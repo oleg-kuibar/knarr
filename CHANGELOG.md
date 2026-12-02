@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- Astro, Nuxt and Vitest-only consumers now get Vite plugin support. Knarr recognised Vite only through `vite.config.*`, so these projects got no plugin and no instructions, and `knarr doctor` said "No bundler config detected". `knarr add`, `knarr use`, `knarr init` and `knarr remove` now handle `vitest.config.*` like `vite.config.*`. For `astro.config.*` and `nuxt.config.*`, they print the `vite: { plugins: [knarr()] }` edit instead of rewriting the config, and `knarr doctor` names the framework and checks for the plugin.
+- The Vite plugin finds `.knarr/state.json` and `node_modules` by walking up from Vite's `root` to the first directory with `.knarr/state.json` or a `package.json`. Under Nuxt, whose Vite `root` is `app/`, the plugin looked for `app/.knarr/state.json`, found nothing, and did nothing, with no warning.
+
 ## 1.0.0-canary.7
 
 Eighth 1.0 release candidate, published under the `canary` dist-tag. It settles the surface that 1.0 freezes. The `--json` keys follow one naming rule, `readConsumerState()` says when it can't trust the state file, a missing entry point stops a publish, the public API is trimmed to what `docs/api.md` documents, `doPushAll()` returns what it pushed, `doctor --fix` no longer reports a failed repair as done, a failed command runs its cleanup before it exits 1, an error's suggestion prints on stderr where `--json` keeps it, the NDJSON stream carries only `push` events, and the Vite and Webpack plugins reload reliably after a link, including in WebContainers.

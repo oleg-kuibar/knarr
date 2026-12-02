@@ -1,7 +1,7 @@
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { exists } from "./fs.js";
 
-export type BundlerType = "vite" | "next" | "webpack" | "turbo" | "rollup" | null;
+export type BundlerType = "vite" | "astro" | "nuxt" | "next" | "webpack" | "turbo" | "rollup" | null;
 
 export interface BundlerInfo {
   type: BundlerType;
@@ -11,6 +11,9 @@ export interface BundlerInfo {
 /** Config file patterns to check, in priority order */
 const BUNDLER_CONFIGS: [BundlerType, string[]][] = [
   ["vite", ["vite.config.ts", "vite.config.js", "vite.config.mts", "vite.config.mjs"]],
+  ["astro", ["astro.config.mjs", "astro.config.ts", "astro.config.js", "astro.config.mts"]],
+  ["nuxt", ["nuxt.config.ts", "nuxt.config.js", "nuxt.config.mjs"]],
+  ["vite", ["vitest.config.ts", "vitest.config.js", "vitest.config.mts", "vitest.config.mjs"]],
   ["next", ["next.config.js", "next.config.ts", "next.config.mjs"]],
   ["webpack", ["webpack.config.js", "webpack.config.ts"]],
   ["turbo", ["turbo.json"]],
@@ -60,4 +63,20 @@ export async function detectAllBundlers(projectDir: string): Promise<BundlerInfo
     }
   }
   return results;
+}
+
+const VITE_FRAMEWORKS = new Map<BundlerType, string>([
+  ["astro", "Astro"],
+  ["nuxt", "Nuxt"],
+]);
+
+export function viteFrameworkInstructions(bundler: BundlerInfo, installCommand: string): string | undefined {
+  const name = VITE_FRAMEWORKS.get(bundler.type);
+  if (!name || !bundler.configFile) return undefined;
+  return (
+    `${name} runs on Vite. Add the Knarr plugin to ${basename(bundler.configFile)} by hand:\n` +
+    `  import knarr from "knarr/vite"\n` +
+    `  vite: { plugins: [knarr()] }\n` +
+    `and install it: ${installCommand}`
+  );
 }

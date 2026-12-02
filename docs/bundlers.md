@@ -45,6 +45,19 @@ export default defineConfig({
 
 > **Auto-injection:** Both `knarr add` and `knarr init` automatically add the Knarr Vite plugin to your config when they detect Vite, in the top-level `plugins` array of the config object you export. `knarr remove` removes it when the last Knarr-linked package is unlinked. When Knarr cannot read your config with certainty, it changes nothing and prints the edit for you to make by hand. You typically don't need to add it manually.
 
+Knarr looks for `vite.config.*` first, then `astro.config.*`, `nuxt.config.*` and `vitest.config.*`. A Vitest-only project gets the plugin in `vitest.config.*` the same way, so `vitest --watch` reruns after a push. Astro and Nuxt run Vite from their own config, which Knarr does not rewrite. For those, `knarr add`, `knarr init` and `knarr doctor` print the edit to make:
+
+```ts
+// astro.config.mjs or nuxt.config.ts
+import knarr from 'knarr/vite'
+
+export default defineConfig({
+  vite: { plugins: [knarr()] },
+})
+```
+
+The plugin reads `.knarr/state.json` from the consumer root, not from Vite's `root`. It walks up from Vite's `root` to the first directory that has `.knarr/state.json` or a `package.json`. That covers Nuxt, which sets Vite's `root` to `app/`.
+
 Excluding a linked package also stops Vite from scanning its imports, so the plugin adds each of the package's JavaScript `dependencies` to `optimizeDeps.include` as `linked-pkg > dep`. CommonJS dependencies (such as `prop-types`) then still get converted to ESM. CSS-only and types-only dependencies are skipped, because Vite can't pre-bundle them.
 
 The plugin logs only what you'd act on: which packages it excludes from pre-bundling, and when a push triggers a reload or restart. To see watcher setup details while debugging, use `knarr({ verbose: true })` or start Vite with `KNARR_VERBOSE=1`.

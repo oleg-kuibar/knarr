@@ -471,6 +471,34 @@ describe("add: bundler and Tailwind config", () => {
     expect(await readFile(config, "utf-8")).toBe(content);
   });
 
+  it("adds the Vite plugin to a Vitest-only config", async () => {
+    const config = join(consumer, "vitest.config.ts");
+    await writeFile(config, 'import { defineConfig } from "vitest/config";\nexport default defineConfig({\n  plugins: [],\n});\n');
+    await installFakeNpm(0);
+
+    const run = await add([], { packageArg: "test-lib" });
+
+    expect(run.stdout).toContain("Added knarr plugin to vitest.config.ts");
+    expect(await readFile(config, "utf-8")).toContain("knarr()");
+  });
+
+  it.each([
+    ["astro.config.mjs", "Astro"],
+    ["nuxt.config.ts", "Nuxt"],
+  ])("prints the manual Vite plugin edit for %s without rewriting it", async (file, framework) => {
+    const config = join(consumer, file);
+    const content = "export default defineConfig({});\n";
+    await writeFile(config, content);
+
+    const run = await add([], { packageArg: "test-lib" });
+
+    expect(run.stdout).toContain(`${framework} runs on Vite`);
+    expect(run.stdout).toContain('import knarr from "knarr/vite"');
+    expect(run.stdout).toContain("vite: { plugins: [knarr()] }");
+    expect(run.stdout).toContain("npm install -D knarr");
+    expect(await readFile(config, "utf-8")).toBe(content);
+  });
+
   it("adds an @source line to the Tailwind entry CSS", async () => {
     await mkdir(join(consumer, "src"), { recursive: true });
     const css = join(consumer, "src", "app.css");
@@ -595,6 +623,9 @@ describe("init", () => {
 
   it.each([
     ["vite.config.ts", "export default function config() {\n  return {};\n}\n", "Add the Vite plugin for automatic dev server restarts"],
+    ["vitest.config.ts", "export default function config() {\n  return {};\n}\n", "Detected bundler: Vite (vitest.config.ts)"],
+    ["astro.config.mjs", "export default {};\n", "vite: { plugins: [knarr()] }"],
+    ["nuxt.config.ts", "export default {};\n", "Nuxt runs on Vite. Add the Knarr plugin to nuxt.config.ts by hand"],
     ["next.config.js", "module.exports = {};\n", "Next.js transpilePackages will be auto-configured"],
     ["webpack.config.js", "module.exports = {};\n", "Detected bundler: Webpack - no config needed"],
     ["turbo.json", "{}", "Detected bundler: Turbopack"],

@@ -5,7 +5,7 @@ import { consola } from "../utils/console.js";
 import { pc } from "../utils/colors.js";
 import { exists, atomicWriteFile } from "../utils/fs.js";
 import { inspectProjectPackageManager } from "../utils/package-manager.js";
-import { detectBundler } from "../utils/bundler-detect.js";
+import { detectBundler, viteFrameworkInstructions } from "../utils/bundler-detect.js";
 import { detectBuildCommand as detectBuildCmd } from "../utils/build-detect.js";
 import {
   ensureGitignore,
@@ -181,6 +181,10 @@ export default defineCommand({
     // 6. Detect bundler and auto-configure (consumers only)
     if (role === "consumer") {
       const bundler = await detectBundler(projectDir);
+      const frameworkInstructions = viteFrameworkInstructions(
+        bundler,
+        resolvedPackageManager.formatCommand(resolvedPackageManager.installCommand(["knarr"], { dev: true }))
+      );
       if (bundler.type === "vite" && bundler.configFile) {
         consola.success(
           `Detected bundler: ${pc.cyan("Vite")} (${basename(bundler.configFile)})`
@@ -218,6 +222,8 @@ export default defineCommand({
         consola.info(
           `Next.js transpilePackages will be auto-configured when you run ${pc.cyan("knarr add")}`
         );
+      } else if (frameworkInstructions) {
+        consola.info(frameworkInstructions);
       } else if (bundler.type) {
         const names: Record<string, string> = {
           webpack: "Webpack",
