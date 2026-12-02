@@ -437,7 +437,7 @@ export async function runDoctorDiagnostics(
               resolvedPackageManager.installCommand([KNARR_DEV_DEPENDENCY], { dev: true })
             );
             return {
-              declined: `The plugin imports knarr/vite, and doctor does not run installs. Run '${install}', then re-run 'knarr doctor --fix'.`,
+              declined: `The plugin imports knarr/vite, and doctor does not run installs. Run '${install}' and 'knarr restore', then re-run 'knarr doctor --fix'.`,
             };
           }
           if (result.error) return { declined: result.error };

@@ -312,7 +312,7 @@ describe("knarr doctor", () => {
     const { json, find } = await doctor(["--fix"]);
     expect(find("Vite integration")).toMatchObject({ status: "warn", fixed: false });
     expect(find("Vite integration").unfixableReason).toContain(`knarr@${KNARR_VERSION}`);
-    expect(find("Vite integration").unfixableReason).toContain("knarr doctor --fix");
+    expect(find("Vite integration").unfixableReason).toContain("'knarr restore', then re-run 'knarr doctor --fix'");
     expect(json.failureCount).toBe(0);
     expect(await readFile(config, "utf-8")).toBe(content);
     expect(await exists(join(sb.consumer, "node_modules", "knarr"))).toBe(false);
