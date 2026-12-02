@@ -1,20 +1,16 @@
 import { defineCommand } from "citty";
 import { resolve } from "node:path";
 import { consola } from "../utils/console.js";
-import pLimit from "../utils/concurrency.js";
-import { readConsumerState, addLink, unreliableStateMessage, withLinkLock } from "../core/tracker.js";
+import { readConsumerState, unreliableStateMessage } from "../core/tracker.js";
 import { errorWithSuggestion } from "../utils/errors.js";
 import { UserError } from "../utils/user-error.js";
-import { getStoreEntry } from "../core/store.js";
-import { inject, refreshBackupFromInstall } from "../core/injector.js";
+import { restoreLinks } from "../core/restore-links.js";
 import { Timer } from "../utils/timer.js";
 import { suppressHumanOutput, output } from "../utils/output.js";
-import { isDryRun, verbose } from "../utils/logger.js";
+import { isDryRun } from "../utils/logger.js";
 import { printDryRunReport } from "../utils/dry-run.js";
 import { inspectProjectPackageManager } from "../utils/package-manager.js";
 import { writeRestoreScript } from "../utils/init-helpers.js";
-
-const restoreLimit = pLimit(4);
 
 export interface RestoreOutput {
   restored: number;
@@ -73,58 +69,13 @@ export default defineCommand({
     let restored = 0;
     let failed = 0;
 
-    const results = await Promise.all(
-      links.map(([packageName]) =>
-        restoreLimit(() => withLinkLock(consumerPath, packageName, async (locked) => {
-          if (!locked.reliable) {
-            consola.error(unreliableStateMessage(consumerPath, locked.reason));
-            return { packageName, success: false };
-          }
-          const link = locked.state.links[packageName];
-          if (!link) {
-            verbose(`[restore] ${packageName} was unlinked meanwhile, skipping`);
-            return null;
-          }
-          const entry = await getStoreEntry(packageName, link.version);
-          if (!entry) {
-            consola.warn(
-              `Store entry missing for ${packageName}@${link.version}. Re-publish it.`
-            );
-            return { packageName, success: false };
-          }
-
-          try {
-            const packageManager = projectPackageManager.resolve(
-              link.packageManager
-            ).packageManager;
-            const backedUp = await refreshBackupFromInstall(consumerPath, entry, packageManager, link);
-            const result = await inject(entry, consumerPath, packageManager);
-            // Update state so contentHash and linkedAt stay current
-            await addLink(consumerPath, packageName, {
-              ...link,
-              backupExists: link.backupExists || backedUp,
-              contentHash: entry.meta.contentHash,
-              buildId: entry.meta.buildId ?? "",
-              linkedAt: new Date().toISOString(),
-              packageManager,
-              marked: true,
-            });
-            verbose(`[restore] ${packageName}@${link.version}: ${result.copied} files`);
-            return { packageName, success: true, copied: result.copied };
-          } catch (err) {
-            consola.error(`Failed to restore ${packageName}: ${err instanceof Error ? err.message : String(err)}`);
-            return { packageName, success: false };
-          }
-        }))
-      )
-    );
+    const results = await restoreLinks(consumerPath, projectPackageManager, links.map(([name]) => name));
 
     const failedPackages: string[] = [];
     for (const r of results) {
-      if (!r) continue;
       if (r.success) {
         consola.success(
-          `Restored ${r.packageName} (${(r as { copied: number }).copied} files)`
+          `Restored ${r.packageName} (${r.copied} files)`
         );
         restored++;
       } else {
