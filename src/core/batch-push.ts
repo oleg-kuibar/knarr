@@ -4,7 +4,7 @@ import {
   buildWorkspaceGraph,
   filterPublishableWorkspaceGraph,
 } from "../utils/workspace.js";
-import { topoSort, CycleError } from "../utils/topo-sort.js";
+import { topoSort } from "../utils/topo-sort.js";
 import { doPush } from "./push-engine.js";
 import type { PushOptions, PushSummary } from "./push-engine.js";
 import { Timer } from "../utils/timer.js";
@@ -75,16 +75,7 @@ export async function doPushAll(
     consola.info(`Skipping ${privateCount} private workspace package(s)`);
   }
 
-  let ordered: string[];
-  try {
-    ordered = topoSort(graph.adjacency);
-  } catch (err) {
-    if (err instanceof CycleError) {
-      consola.error(`Cannot push: ${err.message}`);
-      throw err;
-    }
-    throw err;
-  }
+  const ordered = topoSort(graph.adjacency);
 
   // Map names back to directories
   const nameToDir = new Map(graph.packages.map((p) => [p.name, p.dir]));

@@ -122,6 +122,42 @@ describe("WatchOrchestrator", () => {
     expect(built).toEqual(["b", "c"]);
   });
 
+  it("rebuilds every transitive dependent once, in topological order", async () => {
+    await startWatching([
+      { name: "core" },
+      { name: "ui", dependencies: { core: "workspace:*", utils: "workspace:*" } },
+      { name: "utils", dependencies: { core: "workspace:*" } },
+    ]);
+
+    await watcherFor("core").onChange();
+
+    expect(pushed).toEqual(["core", "utils", "ui"]);
+    expect(built).toEqual(["utils", "ui"]);
+  });
+
+  it("leaves a busy dependent's dependents to that dependent's own follow-up rebuild", async () => {
+    await startWatching(chain);
+    let release: () => void = () => {};
+    mocks.doPush.mockImplementationOnce(async (dir) => {
+      pushed.push(basename(dir));
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return pushSummary(basename(dir));
+    });
+
+    const busyB = watcherFor("b").onChange();
+    await vi.waitFor(() => expect(pushed).toEqual(["b"]));
+    await watcherFor("a").onChange();
+    expect(pushed).toEqual(["b", "a"]);
+
+    release();
+    await busyB;
+
+    expect(pushed).toEqual(["b", "a", "c", "b", "c"]);
+    expect(built).toEqual(["c", "b", "c"]);
+  });
+
   it("pushes only the changed package when cascade is off", async () => {
     root = await createWorkspace(chain);
     const workspaceRoot = root;
@@ -245,7 +281,7 @@ describe("WatchOrchestrator", () => {
     ).rejects.toThrow(/Dependency cycle detected/);
 
     expect(mocks.watchers.size).toBe(0);
-    expect(vi.mocked(consola.error).mock.calls[0]?.[0]).toMatch(/^Cannot watch: /);
+    expect(consola.error).not.toHaveBeenCalled();
   });
 
   it("closes every watcher on SIGINT and resolves even when one close fails", async () => {
