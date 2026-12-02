@@ -38,7 +38,7 @@ import { inspectProjectPackageManager } from "../utils/package-manager.js";
 import { pnpmModulesManifestField } from "../utils/pm-detect.js";
 import { findInstallRoot } from "../utils/workspace.js";
 import { invalidateBundlerCache } from "../utils/bundler-cache.js";
-import { asPackageJson, objectField, parseJsonObject } from "../utils/json.js";
+import { asPackageJson, objectField, parseJsonObject, stringRecordField } from "../utils/json.js";
 import type { JsonObject } from "../utils/json.js";
 
 export interface InjectResult {
@@ -658,16 +658,15 @@ export async function findMissingDependencies(
   const pkg = await readPackageJson(storeEntry.packageDir);
   if (!pkg) return [];
 
-  const allDeps: Record<string, string> = {
-    ...pkg.dependencies,
-    ...Object.fromEntries(
-      Object.entries(pkg.peerDependencies ?? {}).filter(
-        ([name]) => !pkg.peerDependenciesMeta?.[name]?.optional
-      )
+  const manifest = { ...pkg };
+  const ranges = new Map([
+    ...Object.entries(stringRecordField(manifest, "dependencies")),
+    ...Object.entries(stringRecordField(manifest, "peerDependencies")).filter(
+      ([name]) => !pkg.peerDependenciesMeta?.[name]?.optional
     ),
-  };
+  ]);
 
-  const deps = Object.entries(allDeps).filter(([name]) => !hasVersionSuffix(name));
+  const deps = [...ranges].filter(([name]) => !hasVersionSuffix(name));
   const results = await Promise.all(
     deps.map(async ([name, range]) => ({
       name,

@@ -68,13 +68,9 @@ pnpm's strict mode (the default since pnpm v7) prevents packages from importing 
 
 3. The library's dependencies are still resolved through pnpm's normal dependency tree. Knarr only replaces the library's own files (source, types, package.json), not its dependencies.
 
-If the library you are developing has a dependency that is not installed in the consumer, Knarr warns you during `knarr add`:
+If the library you are developing has a dependency that is not installed in the consumer, `knarr add` offers to install it with the consumer's package manager (`--yes` accepts). If you decline, it prints the command to run. Dependencies that are local packages or that use a non-registry range are only reported.
 
-```
-warn  my-lib depends on "lodash" which is not installed in this project
-```
-
-You need to install it yourself (`pnpm add lodash`), just as you would with a real npm-published version.
+Packages listed in `bundleDependencies` are not copied. Install them in the consumer.
 
 ## Should I use Knarr in CI?
 

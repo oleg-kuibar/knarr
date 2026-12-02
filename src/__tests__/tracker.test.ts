@@ -1,7 +1,8 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { consola } from "../utils/console.js";
 import { exists } from "../utils/fs.js";
 import { normalizePath } from "../utils/paths.js";
 
@@ -31,6 +32,19 @@ describe("corrupt consumers registry", () => {
 
     await expect(registerConsumer("foo", consumer)).rejects.toThrow(/corrupt/);
     expect(await readFile(registryPath, "utf-8")).toBe(corrupt);
+  });
+
+  it("does not print the content of an unreadable registry", async () => {
+    const { readConsumersRegistrySafe } = await import("../core/tracker.js");
+    const warn = vi.spyOn(consola, "warn").mockImplementation(() => {});
+    await writeFile(registryPath, "secret-token-value");
+
+    await readConsumersRegistrySafe();
+
+    const printed = warn.mock.calls.flat().join(" ");
+    warn.mockRestore();
+    expect(printed).toContain("consumers.json is not valid JSON");
+    expect(printed).not.toContain("secret");
   });
 
   it("treats an array registry as corrupt", async () => {
