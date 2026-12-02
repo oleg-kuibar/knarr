@@ -1,6 +1,7 @@
 import { defineCommand } from "citty";
 import { resolve, join } from "node:path";
 import { consola } from "../utils/console.js";
+import { listInterruptedLinks } from "../core/injector.js";
 import { readConsumerState } from "../core/tracker.js";
 import { removeSinglePackage } from "./remove.js";
 import { removeDir, exists } from "../utils/fs.js";
@@ -54,12 +55,12 @@ export default defineCommand({
       process.exitCode = 1;
       return;
     }
-    const links = Object.entries(state.links);
+    const names = [...Object.keys(state.links), ...(await listInterruptedLinks(consumerPath, state))];
 
     if (!args.yes) {
       const parts = [];
-      if (links.length > 0) {
-        parts.push(`remove ${links.length} linked package(s)`);
+      if (names.length > 0) {
+        parts.push(`remove ${names.length} linked package(s)`);
       }
       parts.push("delete .knarr/ directory", "remove postinstall hook");
 
@@ -75,13 +76,13 @@ export default defineCommand({
     }
 
     // Remove all linked packages (restores backups)
-    verbose(`[reset] Removing ${links.length} linked package(s) from ${consumerPath}`);
+    verbose(`[reset] Removing ${names.length} linked package(s) from ${consumerPath}`);
     let removed = 0;
     const failed: string[] = [];
-    for (const [packageName] of links) {
+    for (const packageName of names) {
       try {
-        await removeSinglePackage(consumerPath, packageName);
-        removed++;
+        if (await removeSinglePackage(consumerPath, packageName)) removed++;
+        else failed.push(packageName);
       } catch (err) {
         failed.push(packageName);
         consola.warn(

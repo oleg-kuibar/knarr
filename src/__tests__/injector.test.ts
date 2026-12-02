@@ -325,6 +325,17 @@ describe("inject into a Bun isolated store", () => {
     expect((await lstat(directLink())).isSymbolicLink()).toBe(true);
   });
 
+  it("replaces a link whose target is gone", async () => {
+    const installed = await bunConsumer();
+    await dirLink(installed, directLink());
+    await rm(installed, { recursive: true });
+    const entry = await publishLib();
+
+    await inject(entry, consumer, "bun");
+
+    expect(await readInjected(directLink())).toBe("linked");
+  });
+
   it("refuses a link that leaves .bun", async () => {
     await bunConsumer();
     await writePackage(outside, { name: "lib", version: "1.0.0" }, "outside");

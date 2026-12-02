@@ -314,7 +314,7 @@ Flags:
 | `--all` | Remove all linked packages at once |
 | `-y, --yes` | Skip confirmation prompts |
 
-Removes injected files from `node_modules/` and cleans up the `.bin/` entries that point into the removed package, leaving any another package owns. Restores the backup (original npm-installed version) if one exists, and cleans up tracking state. A package that is not linked has nothing to remove, so `remove` says so and exits 0. When an interrupted `knarr add` left a copy in `node_modules` that no link records, `remove` takes that copy out and puts the original back. It leaves the copy alone when another project linked in the same workspace uses it, when `consumers.json` cannot be read, or, with a warning, when `node_modules/<package>` is a link and this project has no backup. Config entries the interrupted `add` wrote are not recorded, so check those by hand. If this was the last Knarr-linked package, removes the Knarr Vite plugin from your Vite config.
+Removes injected files from `node_modules/` and cleans up the `.bin/` entries that point into the removed package, leaving any another package owns. Restores the backup (original npm-installed version) if one exists, and cleans up tracking state. A package that is not linked has nothing to remove, so `remove` says so and exits 0. When an interrupted `knarr add` left a copy in `node_modules` that no link records, `remove` takes that copy out and puts the original back. When another project linked in the same workspace uses the copy, `remove` leaves it in place and gives that project this one's backup, so the original returns when it is removed there. It also leaves the copy alone, and exits 1, when `consumers.json` cannot be read, and, with a warning, when `node_modules/<package>` is a link and this project has no backup. `remove --all` also covers interrupted adds that left a backup. Config entries the interrupted `add` wrote are not recorded, so check those by hand. If this was the last Knarr-linked package, removes the Knarr Vite plugin from your Vite config.
 
 Consumer-config entries go back only when `knarr add` wrote them: the package's entry in `transpilePackages` in your next.config, and its `@source` line in your Tailwind CSS file. Each link records them in `.knarr/state.json` under `configEdits`, so an entry you wrote yourself stays. A link made by 1.0.0-canary.3 or earlier has no such record, so `remove` leaves both entries in place and tells you to check them by hand.
 
@@ -549,7 +549,7 @@ Flags:
 
 What it does:
 
-1. Removes all linked packages (restores backups if available)
+1. Removes all linked packages and puts their originals back, also for a `knarr add` that was interrupted before it recorded the link. If one fails, `reset` keeps `.knarr/` with the backups and exits 1
 2. Deletes the `.knarr/` directory
 3. Removes the `postinstall` hook from `package.json`
 

@@ -187,7 +187,7 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
     const hasBackup = existingLink
       ? (await refreshBackupFromInstall(consumerPath, entry, pm, existingLink)) ||
         existingLink.backupExists
-      : await backupExisting(consumerPath, packageName, pm);
+      : await backupExisting(consumerPath, packageName, pm, entry.version);
     if (!existingLink && hasBackup) {
       consola.info(`Backed up existing ${packageName} installation`);
     }
