@@ -854,6 +854,19 @@ describe("backup lifecycle", () => {
     expect(await readFile(installed(), "utf-8")).toBe("mine");
   });
 
+  it("keeps the backup too when a file of yours is in the package's place", async () => {
+    await installOriginal();
+    await linkLib(sb);
+    await rm(installed(), { recursive: true });
+    await writeFile(installed(), "mine");
+
+    const run = await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer });
+
+    expect(run.exitCode).toBe(1);
+    expect(await readFile(installed(), "utf-8")).toBe("mine");
+    expect(await exists(backupDir())).toBe(true);
+  });
+
   it("add refuses to replace a file that is in the package's place", async () => {
     await publish(sb.lib);
     await mkdir(join(sb.consumer, "node_modules"), { recursive: true });

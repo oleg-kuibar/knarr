@@ -239,7 +239,7 @@ async function holdsOwnPackage(consumerPath: string, packageName: string, target
   );
 }
 
-async function assertNotAFile(targetDir: string): Promise<void> {
+export async function assertNotAFile(targetDir: string): Promise<void> {
   if ((await entryKind(targetDir)) !== "other") return;
   throw new UserError(`Cannot create the directory ${targetDir}: ${targetDir} is a file.`, [
     `Delete or rename ${targetDir}, then run the command again.`,
@@ -920,7 +920,11 @@ async function resolveBunTarget(
     throw err;
   }
 
-  const realPath = await realpath(directPath);
+  const realPath = await realpath(directPath).catch((err: unknown) => {
+    if (isNodeError(err) && err.code === "ENOENT") return null;
+    throw err;
+  });
+  if (realPath === null) return directPath;
   if (
     !(await isInBunStore(consumerPath, realPath)) &&
     !(await isInBunStore(await findInstallRoot(consumerPath), realPath))

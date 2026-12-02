@@ -2,6 +2,7 @@ import { defineCommand } from "citty";
 import { resolve, basename } from "node:path";
 import { consola } from "../utils/console.js";
 import {
+  assertNotAFile,
   copyBackupIntoPlace,
   discardBackup,
   findTargetSharers,
@@ -15,6 +16,7 @@ import {
 import type { TargetSharer } from "../core/injector.js";
 import { removeLink, readConsumerState, unreliableStateMessage, withLinkLock } from "../core/tracker.js";
 import { unregisterConsumer, warnOnRefusedRegistryWrite } from "../core/tracker.js";
+import { getNodeModulesPackagePath } from "../utils/paths.js";
 import { inspectProjectPackageManager } from "../utils/package-manager.js";
 import { detectBundler } from "../utils/bundler-detect.js";
 import type { BundlerInfo } from "../utils/bundler-detect.js";
@@ -214,12 +216,14 @@ async function removeLinkedPackage(consumerPath: string, packageName: string, li
   verbose(`[remove] Removing ${packageName}`);
 
   const reinstalled = !(await linkedTargetIsKnarrCopy(consumerPath, packageName, link));
+  if (reinstalled && link.backupExists) await assertNotAFile(getNodeModulesPackagePath(consumerPath, packageName));
 
   const sharers = reinstalled ? [] : await findTargetSharers(consumerPath, packageName);
   const keepsShared = sharers.length > 0;
 
   let restored = false;
   if (keepsShared) {
+    await handBackupToSharers(consumerPath, packageName, sharers);
     warnStillShared(packageName, sharers);
   } else if (reinstalled) {
     consola.info(

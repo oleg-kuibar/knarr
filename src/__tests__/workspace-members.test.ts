@@ -217,6 +217,16 @@ describe.each(layouts)("members of a $name workspace that share an installed pac
       expect([await contentIn(web), await contentIn(mobile)]).toEqual(["registry", "registry"]);
     });
 
+    it("take over its backup when it links again and leaves", async () => {
+      await add(web);
+
+      await remove(web);
+      expect([await contentIn(web), await contentIn(mobile)]).toEqual([LINKED, LINKED]);
+      await remove(mobile);
+
+      expect([await contentIn(web), await contentIn(mobile)]).toEqual(["registry", "registry"]);
+    });
+
     it("take over its backup when it leaves", async () => {
       expect(await remove(web)).toContain("still linked in");
       expect([await contentIn(web), await contentIn(mobile)]).toEqual([LINKED, LINKED]);
