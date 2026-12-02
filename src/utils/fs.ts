@@ -238,9 +238,16 @@ async function removeDestinationConflicts(
   }
 }
 
-function knarrOwnsDestPath(relPath: string): boolean {
-  const parts = relPath.split(/[\\/]/);
-  return relPath !== INJECTED_MARKER && !parts.includes("node_modules");
+async function collectFilesOutsideNodeModules(dir: string): Promise<string[]> {
+  const entries = await readdir(dir, { withFileTypes: true });
+  const nested = await Promise.all(
+    entries.map(async (e) => {
+      const path = join(dir, e.name);
+      if (e.isDirectory()) return e.name === "node_modules" ? [] : collectFilesOutsideNodeModules(path);
+      return e.isFile() ? [path] : [];
+    })
+  );
+  return nested.flat();
 }
 
 const COMPARE_CHUNK = 1024 * 1024;
@@ -275,6 +282,89 @@ async function sameContent(a: string, b: string, size: number): Promise<boolean>
   }
 }
 
+export interface TreeDiff {
+  missing: string[];
+  modified: string[];
+  extra: string[];
+  unchanged: number;
+}
+
+async function compareFile(rel: string, srcFile: string, destFile: string): Promise<"same" | "missing" | "modified"> {
+  try {
+    const [srcStat, destStat] = await Promise.all([stat(srcFile), stat(destFile)]);
+    if (!destStat.isFile()) {
+      verbose(`[copy] ${rel} (destination is not a file)`);
+      return "modified";
+    }
+    if (srcStat.size !== destStat.size) {
+      verbose(`[copy] ${rel} (size differs: ${srcStat.size} vs ${destStat.size})`);
+      return "modified";
+    }
+    if (await sameContent(srcFile, destFile, srcStat.size)) {
+      verbose(`[skip] ${rel} (unchanged)`);
+      return "same";
+    }
+    verbose(`[copy] ${rel} (content differs)`);
+    return "modified";
+  } catch (err) {
+    if (isNodeError(err) && (err.code === "ENOENT" || err.code === "ENOTDIR")) {
+      verbose(`[copy] ${rel} (new file)`);
+      return "missing";
+    }
+    throw err;
+  }
+}
+
+/**
+ * Compare destDir against srcDir by file list, size, then bytes. `missing` and `modified`
+ * are what `incrementalCopy` would copy, `extra` is what it would remove, all relative to
+ * their directory. A `node_modules` directory in destDir belongs to the package manager,
+ * so it is never walked and its files are never `extra`.
+ */
+export async function diffTrees(
+  srcDir: string,
+  destDir: string,
+  options: IncrementalCopyOptions = {}
+): Promise<TreeDiff> {
+  const destFilesPromise = options.emptyDest
+    ? Promise.resolve([] as string[])
+    : collectFilesOutsideNodeModules(destDir).catch((err) => {
+      if (isNodeError(err) && err.code === "ENOENT") return [] as string[];
+      throw err;
+    });
+  const [srcFiles, destFiles] = await Promise.all([collectFiles(srcDir), destFilesPromise]);
+
+  const diff: TreeDiff = { missing: [], modified: [], extra: [], unchanged: 0 };
+  await Promise.all(
+    srcFiles.map((srcFile) =>
+      ioLimit(async () => {
+        const rel = relative(srcDir, srcFile);
+        let comparison: "same" | "missing" | "modified";
+        if (options.emptyDest) {
+          verbose(`[copy] ${rel} (new file)`);
+          comparison = "missing";
+        } else if (options.force) {
+          verbose(`[copy] ${rel} (forced)`);
+          comparison = "modified";
+        } else {
+          comparison = await compareFile(rel, srcFile, join(destDir, rel));
+        }
+        if (comparison === "same") diff.unchanged++;
+        else diff[comparison].push(rel);
+      })
+    )
+  );
+
+  const srcRelPaths = new Set(srcFiles.map((f) => relative(srcDir, f)));
+  for (const destFile of destFiles) {
+    const rel = relative(destDir, destFile);
+    if (!srcRelPaths.has(rel) && rel !== INJECTED_MARKER && !isInFlightCopyTemp(destFile)) {
+      diff.extra.push(rel);
+    }
+  }
+  return diff;
+}
+
 /**
  * Incrementally copy files from src to dest directory.
  * Only copies files whose content has changed (stat size check + hash comparison).
@@ -286,84 +376,13 @@ export async function incrementalCopy(
   destDir: string,
   options: IncrementalCopyOptions = {}
 ): Promise<{ copied: number; removed: number; skipped: number }> {
-  // Kick off both directory walks in parallel (dest walk used for orphan detection)
-  const srcFilesPromise = collectFiles(srcDir);
-  const destFilesPromise = options.emptyDest
-    ? Promise.resolve([] as string[])
-    : collectFiles(destDir).catch((err) => {
-      if (isNodeError(err) && err.code === "ENOENT") return [] as string[];
-      throw err;
-    });
+  const found = await diffTrees(srcDir, destDir, options);
 
-  const [srcFiles, destFiles] = await Promise.all([srcFilesPromise, destFilesPromise]);
-  let copied = 0;
-  let skipped = 0;
-
-  // Compare and copy files in parallel
-  const results = await Promise.all(
-    srcFiles.map((srcFile) =>
-      ioLimit(async () => {
-        const rel = relative(srcDir, srcFile);
-        const destFile = join(destDir, rel);
-
-        let needsCopy = true;
-
-        if (options.emptyDest) {
-          verbose(`[copy] ${rel} (new file)`);
-        } else if (options.force) {
-          verbose(`[copy] ${rel} (forced)`);
-        } else {
-          try {
-            const [srcStat, destStat] = await Promise.all([
-              stat(srcFile),
-              stat(destFile),
-            ]);
-            if (!destStat.isFile()) {
-              verbose(`[copy] ${rel} (destination is not a file)`);
-            } else if (srcStat.size !== destStat.size) {
-              verbose(`[copy] ${rel} (size differs: ${srcStat.size} vs ${destStat.size})`);
-            } else {
-              if (await sameContent(srcFile, destFile, srcStat.size)) {
-                needsCopy = false;
-                verbose(`[skip] ${rel} (unchanged)`);
-              } else {
-                verbose(`[copy] ${rel} (content differs)`);
-              }
-            }
-          } catch (err) {
-            if (isNodeError(err) && (err.code === "ENOENT" || err.code === "ENOTDIR")) {
-              verbose(`[copy] ${rel} (new file)`);
-            } else {
-              throw err;
-            }
-          }
-        }
-
-        if (needsCopy) {
-          if (!options.emptyDest) await removeDestinationConflicts(destDir, rel);
-          await copyWithCoW(srcFile, destFile);
-          return "copied" as const;
-        }
-        return "skipped" as const;
-      })
-    )
-  );
-
-  for (const r of results) {
-    if (r === "copied") copied++;
-    else skipped++;
-  }
-
-  // Remove files in dest that don't exist in src (in parallel)
-  const srcRelPaths = new Set(srcFiles.map((f) => relative(srcDir, f)));
-  const filesToRemove = destFiles.filter((f) => {
-    const rel = relative(destDir, f);
-    return !srcRelPaths.has(rel) && knarrOwnsDestPath(rel) && !isInFlightCopyTemp(f);
-  });
   await Promise.all(
-    filesToRemove.map((destFile) =>
+    found.extra.map((rel) =>
       ioLimit(async () => {
-        verbose(`[remove] ${relative(destDir, destFile)} (no longer in source)`);
+        const destFile = join(destDir, rel);
+        verbose(`[remove] ${rel} (no longer in source)`);
         if (isDryRun()) {
           recordMutation({ type: "remove", path: destFile });
         } else {
@@ -385,9 +404,26 @@ export async function incrementalCopy(
       })
     )
   );
-  const removed = filesToRemove.length;
 
-  return { copied, removed, skipped };
+  const diff =
+    found.extra.length > 0 && !isDryRun()
+      ? { ...(await diffTrees(srcDir, destDir, options)), extra: found.extra }
+      : found;
+
+  await Promise.all(
+    [...diff.missing, ...diff.modified].map((rel) =>
+      ioLimit(async () => {
+        if (!options.emptyDest) await removeDestinationConflicts(destDir, rel);
+        await copyWithCoW(join(srcDir, rel), join(destDir, rel));
+      })
+    )
+  );
+
+  return {
+    copied: diff.missing.length + diff.modified.length,
+    removed: diff.extra.length,
+    skipped: diff.unchanged,
+  };
 }
 
 /**

@@ -27,12 +27,6 @@ export function resetBundlerDetectionCache(): void {
 export async function invalidateBundlerCache(
   consumerPath: string
 ): Promise<number> {
-  if (isDryRun()) {
-    verbose(`[dry-run] would invalidate bundler caches for ${consumerPath}`);
-    recordMutation({ type: "cache-invalidate", path: consumerPath });
-    return 0;
-  }
-
   let bundlers = bundlerCache.get(consumerPath);
   if (!bundlers) {
     bundlers = await detectAllBundlers(consumerPath);
@@ -48,6 +42,11 @@ export async function invalidateBundlerCache(
     for (const dir of dirs) {
       const cacheDir = join(consumerPath, dir);
       if (await exists(cacheDir)) {
+        if (isDryRun()) {
+          verbose(`[dry-run] would invalidate ${bundler.type} cache: ${cacheDir}`);
+          recordMutation({ type: "cache-invalidate", path: cacheDir });
+          continue;
+        }
         try {
           await removeDir(cacheDir);
           invalidated++;
