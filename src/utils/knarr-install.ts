@@ -7,7 +7,7 @@ import { KNARR_VERSION } from "./version.js";
 
 export const KNARR_DEV_DEPENDENCY = `knarr@${KNARR_VERSION}`;
 
-async function hasPinnedKnarr(consumerPath: string): Promise<boolean> {
+export async function hasPinnedKnarr(consumerPath: string): Promise<boolean> {
   try {
     const manifest = await readJsonObject(join(consumerPath, "package.json"));
     const declared = ["devDependencies", "dependencies"].some(

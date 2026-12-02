@@ -304,6 +304,20 @@ describe("knarr doctor", () => {
     expect((await doctor()).find("Vite integration")).toMatchObject({ status: "pass" });
   });
 
+  it("leaves the Vite config alone and gives the install command when knarr is not installed", async () => {
+    const config = join(sb.consumer, "vite.config.ts");
+    const content = 'import { defineConfig } from "vite";\nexport default defineConfig({});\n';
+    await writeFile(config, content);
+
+    const { json, find } = await doctor(["--fix"]);
+    expect(find("Vite integration")).toMatchObject({ status: "warn", fixed: false });
+    expect(find("Vite integration").unfixableReason).toContain(`knarr@${KNARR_VERSION}`);
+    expect(find("Vite integration").unfixableReason).toContain("knarr doctor --fix");
+    expect(json.failureCount).toBe(0);
+    expect(await readFile(config, "utf-8")).toBe(content);
+    expect(await exists(join(sb.consumer, "node_modules", "knarr"))).toBe(false);
+  });
+
   it("names Astro and gives the manual Vite plugin edit it will not make", async () => {
     const config = join(sb.consumer, "astro.config.mjs");
     const content = 'import { defineConfig } from "astro/config";\nexport default defineConfig({});\n';

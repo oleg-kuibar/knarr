@@ -185,11 +185,13 @@ export async function addKnarrVitePlugin(
   }
 
   if (!(await installKnarr())) {
-    return { modified: false, error: "knarr is not installed" };
+    return { modified: false, error: KNARR_NOT_INSTALLED };
   }
   await atomicWriteFile(configPath, updated);
   return { modified: true };
 }
+
+export const KNARR_NOT_INSTALLED = "knarr is not installed";
 
 const KNARR_IMPORT = /^import\s+[\w$]+\s+from\s+["']knarr\/vite["'];?[ \t]*(?:\r?\n|$)/m;
 

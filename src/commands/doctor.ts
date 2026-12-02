@@ -20,7 +20,7 @@ import {
   getStorePath,
 } from "../utils/paths.js";
 import { inspectProjectPackageManager } from "../utils/package-manager.js";
-import { installKnarrDevDependency } from "../utils/knarr-install.js";
+import { hasPinnedKnarr, KNARR_DEV_DEPENDENCY } from "../utils/knarr-install.js";
 import { detectBundler, viteFrameworkInstructions } from "../utils/bundler-detect.js";
 import {
   ensureGitignore,
@@ -413,7 +413,7 @@ export async function runDoctorDiagnostics(
 
   const viteConfigFile = bundler.type === "vite" ? bundler.configFile : undefined;
   if (viteConfigFile) {
-    const { addKnarrVitePlugin, hasKnarrVitePlugin } = await import("../utils/vite-config.js");
+    const { addKnarrVitePlugin, hasKnarrVitePlugin, KNARR_NOT_INSTALLED } = await import("../utils/vite-config.js");
     const vite = await hasKnarrVitePlugin(viteConfigFile);
     if (vite.error) {
       await addCheck({
@@ -431,9 +431,15 @@ export async function runDoctorDiagnostics(
           unfixableReason: consumerSetupBlockedReason,
         },
         async () => {
-          const result = await addKnarrVitePlugin(viteConfigFile, () =>
-            installKnarrDevDependency(consumerPath, resolvedPackageManager)
-          );
+          const result = await addKnarrVitePlugin(viteConfigFile, () => hasPinnedKnarr(consumerPath));
+          if (result.error === KNARR_NOT_INSTALLED) {
+            const install = resolvedPackageManager.formatCommand(
+              resolvedPackageManager.installCommand([KNARR_DEV_DEPENDENCY], { dev: true })
+            );
+            return {
+              declined: `The plugin imports knarr/vite, and doctor does not run installs. Run '${install}', then re-run 'knarr doctor --fix'.`,
+            };
+          }
           if (result.error) return { declined: result.error };
           return result.modified
             ? `add Knarr Vite plugin to ${basename(viteConfigFile)}`
