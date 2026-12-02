@@ -260,7 +260,7 @@ Flags:
 | `--no-cascade` | Disable cascading rebuilds in `--all` mode (default: cascade enabled) |
 | `--no-check` | Skip pre-flight validation checks |
 
-**Cascading rebuilds:** When using `--all` in a workspace, cascading rebuilds are enabled by default. When package A changes and is pushed, any workspace packages that depend on A are automatically rebuilt and pushed too. A state machine (idle/building/queued) per package prevents infinite loops. Use `--no-cascade` to disable this and watch packages independently.
+**Cascading rebuilds:** When using `--all` in a workspace, cascading rebuilds are enabled by default. When package A changes and is pushed, every workspace package that depends on A, directly or through another package, is rebuilt and pushed once, in dependency order, so each builds against its dependencies' new output. A failed build skips the packages that depend on it. A state machine (idle/building/queued) per package prevents infinite loops. Use `--no-cascade` to disable this and watch packages independently.
 
 In `--all` mode, every watcher and build line is prefixed with its package name (`@scope/a: Running: pnpm build`), and a cascade prints `@scope/a changed, rebuilding dependents: @scope/b`. After `knarr use` links a package from a workspace, its "Next" hint points at `knarr dev --all` in the workspace root.
 
@@ -513,10 +513,13 @@ Detects yalc usage in the current project and cleans it up:
 
 1. Reads `yalc.lock` to identify previously linked packages
 2. Publishes and links a local source path when `--from` is provided
-3. Removes `file:.yalc/` references from `package.json`
-4. Deletes the `.yalc/` directory
-5. Deletes `yalc.lock`
-6. Prints next steps (`knarr init`, `knarr add`, or `knarr dev`)
+3. Replaces each `file:.yalc/` or `link:.yalc/` entry in `package.json` with the range yalc replaced, which `yalc.lock` records as `replaced`. Without a recorded range, or when the recorded value is anything but a plain version range or dist-tag (a `file:`, `git+`, `npm:` or URL spec, say), it removes the entry and warns
+4. Removes `node_modules/<package>` links that point into `.yalc/`, so none is left dangling. Run your package manager's install afterwards to get the restored dependencies
+5. Deletes the `.yalc/` directory
+6. Deletes `yalc.lock`
+7. Prints next steps (`knarr init`, `knarr add`, or `knarr dev`)
+
+A `--dry-run` never asks for confirmation, so it also runs without `--yes` when there is no TTY.
 
 Linking comes first so that a refused publish, such as a pre-flight error, leaves the yalc setup in place to retry with. If no yalc usage is detected, it exits without changes. See [Migrating from yalc](migrating-from-yalc.md) for a full guide.
 

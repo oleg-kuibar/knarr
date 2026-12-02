@@ -144,14 +144,14 @@ function createFakeServer(restart: () => Promise<void> = () => Promise.resolve()
     hot: { send: (payload: unknown) => reloads.push(payload) },
     restart: vi.fn(restart),
     moduleGraph: {
-      get urlToModuleMap() {
-        return new Map(modules.map((m) => [m.url, m]));
+      get fileToModulesMap() {
+        return new Map(modules.map((m) => [m.file, new Set([m])]));
       },
-      getModulesByFile: (file: string) => {
-        const found = modules.filter((m) => m.file === file);
-        return found.length > 0 ? new Set(found) : undefined;
+      invalidateModule: (m: FakeModule, _seen: unknown, timestamp: unknown, isHmr: unknown) => {
+        expect(timestamp).toEqual(expect.any(Number));
+        expect(isHmr).toBe(true);
+        invalidated.push(m);
       },
-      invalidateModule: (m: FakeModule) => invalidated.push(m),
     },
   };
   return { server, watcher, httpServer, environments, added, reloads, invalidated, modules };
@@ -187,14 +187,14 @@ describe("knarr vite plugin config hook", () => {
     expect(plugin.apply).toBe("serve");
   });
 
-  it("returns no config when nothing is linked or state.json is corrupt", async () => {
+  it("leaves optimizeDeps alone when nothing is linked or state.json is corrupt", async () => {
     await writeFile(stateFile(), "{ not json");
-    expect(runConfigHook()).toBeUndefined();
+    expect(runConfigHook()?.optimizeDeps).toBeUndefined();
     expect(vi.mocked(console.warn).mock.calls.flat().join("\n")).toContain("knarr doctor");
 
     vi.mocked(console.warn).mockClear();
     await writeConsumerState(root, []);
-    expect(runConfigHook()).toBeUndefined();
+    expect(runConfigHook()?.optimizeDeps).toBeUndefined();
     expect(console.warn).not.toHaveBeenCalled();
   });
 
@@ -225,11 +225,15 @@ describe("knarr vite plugin config hook", () => {
     expect(include).toEqual(["host > dir-entry", "host > module-dep", "host > nested-condition", "host > string-exports"]);
   });
 
+  it("keeps a disabled watcher disabled", () => {
+    expect(runConfigHook({ server: { watch: null } })?.server).toBeUndefined();
+  });
+
   it("enables polling in WebContainers unless the user already polls", () => {
     Object.defineProperty(process.versions, "webcontainer", { value: "1", configurable: true });
     try {
-      expect(runConfigHook()?.server).toEqual({ watch: { usePolling: true, interval: 1000 } });
-      expect(runConfigHook({ server: { watch: { usePolling: true } } })?.server).toBeUndefined();
+      expect(runConfigHook()?.server?.watch).toMatchObject({ usePolling: true, interval: 1000 });
+      expect(runConfigHook({ server: { watch: { usePolling: true } } })?.server?.watch).not.toHaveProperty("usePolling");
     } finally {
       Reflect.deleteProperty(process.versions, "webcontainer");
     }
@@ -345,8 +349,8 @@ describe("knarr vite plugin dev server", () => {
 
   it("reloads linked modules when state.json changes without new packages", async () => {
     const fake = createFakeServer();
-    const linked = { url: "/node_modules/other-linked/index.js", file: "a" };
-    const unrelated = { url: "/src/main.ts", file: "b" };
+    const linked = { url: "/node_modules/other-linked/index.js", file: linkedFile("other-linked") };
+    const unrelated = { url: "/src/main.ts", file: normalize(join(root, "src", "main.ts")) };
     fake.modules.push(linked, unrelated);
     startDevServer(fake);
 
@@ -465,7 +469,7 @@ describe("knarr vite plugin dev server", () => {
   it("polls state.json in WebContainers and reacts like a watcher event", async () => {
     Object.defineProperty(process.versions, "webcontainer", { value: "1", configurable: true });
     const fake = createFakeServer();
-    const linked = { url: "/node_modules/@scope/lib/index.js", file: "a" };
+    const linked = { url: "/node_modules/@scope/lib/index.js", file: linkedFile("@scope/lib") };
     fake.modules.push(linked);
     const harness = startDevServer(fake);
 
