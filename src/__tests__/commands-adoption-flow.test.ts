@@ -599,8 +599,18 @@ describe("add: bundler and Tailwind config", () => {
 
     const run = await add([], { packageArg: "test-lib" });
 
-    expect(run.stdout).toContain("Add to next.config manually: transpilePackages: ['test-lib']");
+    expect(run.stderr).toContain("Add to next.config manually: transpilePackages: ['test-lib']");
     expect(await readFile(config, "utf-8")).toBe(content);
+  });
+
+  it("keeps the manual config hint on stderr and in nextSteps under --json", async () => {
+    await writeFile(join(consumer, "next.config.js"), "module.exports = withPlugins({ reactStrictMode: true });\n");
+
+    const run = await add(["--json"], { packageArg: "test-lib", emitOutput: true });
+
+    const hint = "Add to next.config manually: transpilePackages: ['test-lib']";
+    expect(run.stderr).toContain(hint);
+    expect(run.json.nextSteps).toContain(hint);
   });
 
   it("adds the Vite plugin and installs knarr", async () => {
@@ -624,26 +634,6 @@ describe("add: bundler and Tailwind config", () => {
     expect(run.stderr).toContain("Install failed. Run manually: npm install -D knarr@0.0.0-dev");
   });
 
-  it("skips installing knarr when the consumer already has this version", async () => {
-    await writeFile(join(consumer, "vite.config.ts"), "export default {\n  plugins: [],\n};\n");
-    const manifest = await readJson(join(consumer, "package.json"));
-    await writeFile(
-      join(consumer, "package.json"),
-      JSON.stringify({ ...manifest, devDependencies: { knarr: "0.0.0-dev" } }, null, 2)
-    );
-    await mkdir(join(consumer, "node_modules", "knarr"), { recursive: true });
-    await writeFile(
-      join(consumer, "node_modules", "knarr", "package.json"),
-      JSON.stringify({ name: "knarr", version: "0.0.0-dev" })
-    );
-    await installFakeNpm(1);
-
-    const run = await add([], { packageArg: "test-lib" });
-
-    expect(run.stdout).toContain("knarr@0.0.0-dev is already installed");
-    expect(run.stderr).not.toContain("Install failed");
-  });
-
   it("prints manual Vite instructions for a dynamic config", async () => {
     const config = join(consumer, "vite.config.ts");
     const content = "export default function config() {\n  return { plugins: [] };\n}\n";
@@ -651,7 +641,7 @@ describe("add: bundler and Tailwind config", () => {
 
     const run = await add([], { packageArg: "test-lib" });
 
-    expect(run.stdout).toContain('import knarr from "knarr/vite"');
+    expect(run.stderr).toContain('import knarr from "knarr/vite"');
     expect(await readFile(config, "utf-8")).toBe(content);
   });
 

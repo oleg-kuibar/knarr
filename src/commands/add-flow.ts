@@ -187,7 +187,7 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
   }
 
   await warnVersionMismatch(consumerPath, packageName, entry.version);
-  const madeEdits = await configureBundler(consumerPath, packageName, resolvedPackageManager);
+  const { edits: madeEdits, manualSteps } = await configureBundler(consumerPath, packageName, resolvedPackageManager);
   const predatesConfigEdits = existingLink !== null && existingLink.configEdits === undefined;
   const configEdits =
     predatesConfigEdits && madeEdits.length === 0
@@ -229,9 +229,7 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
   await ensureRestoreHook(consumerPath);
   await warnIfUndeclared(consumerPath, packageName);
 
-  const nextSteps = sourcePath
-    ? [`cd ${sourcePath} && knarr dev`]
-    : [];
+  const nextSteps = sourcePath ? [...manualSteps, `cd ${sourcePath} && knarr dev`] : manualSteps;
   if (sourcePath) {
     consola.info(`Next: ${devLoopHint(sourcePath, process.cwd(), await workspaceRootFor(sourcePath))}`);
   }
@@ -478,8 +476,13 @@ async function configureBundler(
   consumerPath: string,
   packageName: string,
   packageManager: ResolvedPackageManager,
-): Promise<ConfigEdit[]> {
+): Promise<{ edits: ConfigEdit[]; manualSteps: string[] }> {
   const edits: ConfigEdit[] = [];
+  const manualSteps: string[] = [];
+  const manual = (step: string) => {
+    manualSteps.push(step);
+    consola.warn(step);
+  };
   const bundler = await detectBundler(consumerPath);
   if (bundler.type === "next" && bundler.configFile) {
     const configResult = await addToTranspilePackages(
@@ -492,20 +495,16 @@ async function configureBundler(
         `Added ${packageName} to transpilePackages in ${basename(bundler.configFile)}`
       );
     } else if (configResult.error) {
-      consola.info(
-        `Add to next.config manually: transpilePackages: ['${packageName}']`
-      );
+      manual(`Add to next.config manually: transpilePackages: ['${packageName}']`);
     }
   } else if (bundler.type === "vite" && bundler.configFile) {
     const { addKnarrVitePlugin } = await import("../utils/vite-config.js");
     const viteResult = await addKnarrVitePlugin(bundler.configFile);
     if (viteResult.modified) {
       consola.success(`Added knarr plugin to ${basename(bundler.configFile)}`);
-      await installKnarrDevDependency(consumerPath, packageManager);
+      await installKnarrDevDependency(packageManager);
     } else if (viteResult.error) {
-      consola.info(
-        `Add manually:\n  import knarr from "knarr/vite"\n  plugins: [knarr()]`
-      );
+      manual(`Add to ${basename(bundler.configFile)} manually: import knarr from "knarr/vite" and plugins: [knarr()]`);
     }
   }
 
@@ -517,11 +516,11 @@ async function configureBundler(
       edits.push("tailwindSource");
       consola.success(`Added @source for ${packageName} to ${basename(tailwindCss)}`);
     } else if (twResult.error) {
-      consola.info(`Add to your CSS manually: @source "../node_modules/${packageName}";`);
+      manual(`Add to ${basename(tailwindCss)} manually: @source "../node_modules/${packageName}";`);
     }
   }
 
-  return edits;
+  return { edits, manualSteps };
 }
 
 function runShellCommand(cmd: string, cwd: string): Promise<boolean> {

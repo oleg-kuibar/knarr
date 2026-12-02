@@ -190,7 +190,7 @@ export default defineCommand({
         const viteResult = await addKnarrVitePlugin(bundler.configFile);
         if (viteResult.modified) {
           consola.success(`Added knarr plugin to ${basename(bundler.configFile)}`);
-          await installKnarrDevDependency(projectDir, resolvedPackageManager);
+          await installKnarrDevDependency(resolvedPackageManager);
         } else if (viteResult.error) {
           consola.info(
             `Add the Vite plugin for automatic dev server restarts:\n` +
