@@ -459,6 +459,8 @@ export function parseWatchDelays(args: WatchArgs): { debounce?: number; cooldown
   };
 }
 
+export const STOP_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+
 /**
  * Start watch mode: resolve config, start watcher, wait for signal.
  * Shared by both `push --watch` and `dev` commands.
@@ -500,8 +502,7 @@ export async function startWatchMode(
         })
         .finally(resolve);
     };
-    process.once("SIGINT", cleanup);
-    process.once("SIGTERM", cleanup);
+    for (const signal of STOP_SIGNALS) process.once(signal, cleanup);
   });
 }
 

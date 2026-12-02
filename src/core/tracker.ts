@@ -29,7 +29,7 @@ import {
   validatePackageIdentity,
   validatePackageName,
 } from "../utils/validators.js";
-import { isJsonObject, ownRecord, parseJson } from "../utils/json.js";
+import { isJsonObject, ownRecord, parseJson, parseJsonObject } from "../utils/json.js";
 
 // ── Consumer State (.knarr/state.json in each consumer project) ──
 
@@ -240,7 +240,7 @@ export async function readConsumersRegistrySafe(): Promise<{
 }> {
   const regPath = getConsumersPath();
   try {
-    const parsed = parseConsumersRegistry(parseJson(await readFile(regPath, "utf-8")));
+    const parsed = parseConsumersRegistry(parseJsonObject(await readFile(regPath, "utf-8"), regPath));
     if (parsed.status === "unsupported-version") {
       const problem = unsupportedRegistryProblem(parsed.version);
       consola.warn(`${problem.message} ${problem.hint}`);

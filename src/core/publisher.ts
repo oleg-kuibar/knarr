@@ -19,7 +19,7 @@ import { isDryRun, verbose } from "../utils/logger.js";
 import { recordMutation } from "../utils/dry-run.js";
 import { validatePackageIdentity } from "../utils/validators.js";
 import { inspectProjectPackageManager } from "../utils/package-manager.js";
-import { asPackageJson, parseJsonObject, readJsonObject } from "../utils/json.js";
+import { asPackageJson, parseJsonObject, readJsonObject, stringRecordField } from "../utils/json.js";
 import { loadKnarrConfig } from "../utils/config.js";
 import { enforcePreflight } from "../utils/preflight.js";
 import { PrivatePackageError } from "../utils/user-error.js";
@@ -506,11 +506,8 @@ function rewriteProtocolVersions(pkg: PackageJson, sources: ProtocolSources): Pa
   const result = { ...pkg };
 
   for (const depField of DEPENDENCY_FIELDS) {
-    const deps = pkg[depField];
-    if (!deps) continue;
-
-    const newDeps = { ...deps };
-    for (const [name, version] of Object.entries(deps)) {
+    const newDeps = { ...pkg[depField] };
+    for (const [name, version] of Object.entries(stringRecordField({ ...pkg }, depField))) {
       if (!version.startsWith("workspace:") && !version.startsWith("catalog:")) continue;
       const resolved = version.startsWith("workspace:")
         ? resolveWorkspaceSpecifier(name, version, sources)
@@ -586,7 +583,7 @@ function resolveCatalogVersion(
 }
 
 async function loadProtocolSources(pkg: PackageJson, packageDir: string): Promise<ProtocolSources> {
-  const specifiers = DEPENDENCY_FIELDS.flatMap((field) => Object.values(pkg[field] ?? {}));
+  const specifiers = DEPENDENCY_FIELDS.flatMap((field) => Object.values(stringRecordField({ ...pkg }, field)));
   const workspaceSpecifiers = specifiers.filter((version) => version.startsWith("workspace:"));
   const usesCatalog = specifiers.some((version) => version.startsWith("catalog:"));
   const sources: ProtocolSources = { members: new Map(), membersByPath: new Map(), catalogs: null };

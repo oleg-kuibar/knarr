@@ -221,6 +221,19 @@ describe("publish workspace: paths", () => {
   });
 });
 
+describe("publish malformed dependency fields", () => {
+  it.each([
+    ["a string", "left-pad"],
+    ["ranges that are not strings", { "left-pad": 1, other: null }],
+  ])("keeps %s as it is", async (_case, dependencies) => {
+    await writeLib({ ...libManifest, dependencies });
+
+    await publish(lib);
+
+    expect(JSON.parse(await storedFile("package.json"))).toMatchObject({ dependencies });
+  });
+});
+
 describe("publish catalog: specifiers", () => {
   it("resolves default and named catalogs and keeps unknown ones with a warning", async () => {
     root = await createWorkspace([
