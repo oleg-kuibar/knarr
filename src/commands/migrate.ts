@@ -11,8 +11,10 @@ import { printDryRunReport, recordMutation } from "../utils/dry-run.js";
 import { addPackageToConsumer, readPackageNameFromSource, warnIfUndeclared } from "./add-flow.js";
 import { discardBackup, isDeclaredConsumerDependency } from "../core/injector.js";
 import { updateConsumerState } from "../core/tracker.js";
+import { detectPackageManager } from "../utils/pm-detect.js";
+import { UserError } from "../utils/user-error.js";
 import { devLoopHint } from "../utils/hints.js";
-import { isJsonObject, objectField, parseJsonObject } from "../utils/json.js";
+import { isJsonObject, objectField, parseJsonObject, type JsonObject } from "../utils/json.js";
 import { validatePackageName } from "../utils/validators.js";
 
 interface MigrateOptions {
@@ -96,6 +98,7 @@ export async function runMigrate(options: MigrateOptions = {}): Promise<MigrateR
   }
 
   const { packages, replaced } = await readYalcLock(yalcLockPath, hasYalcLock);
+  await readManifest(pkgPath);
 
   if (!options.yes && !isDryRun()) {
     const confirmed = await consola.prompt(
@@ -168,15 +171,17 @@ export async function runMigrate(options: MigrateOptions = {}): Promise<MigrateR
   consola.log("");
   consola.info(`${pc.bold("Migration complete!")} Next steps:\n`);
   if (sources.length === 0 || plannedLinks.length > 0) {
-    consola.log(`  1. ${pc.cyan("knarr init")}`);
     const followUps = packages.length > 0 ? packages : ["<package>"];
-    let index = 2;
-    for (const pkg of followUps) {
-      const command = plannedLinks.find((planned) => planned.includes(` ${pkg} `))
-        ?? `knarr add ${pkg} --from <path-to-${pkg}>`;
-      consola.log(`  ${index}. ${pc.cyan(command)}`);
-      index++;
-    }
+    const steps = [
+      ...(restored.size > 0 ? [`${await detectPackageManager(projectDir)} install`] : []),
+      "knarr init",
+      ...followUps.map(
+        (pkg) =>
+          plannedLinks.find((planned) => planned.includes(` ${pkg} `)) ??
+          `knarr add ${pkg} --from <path-to-${pkg}>`
+      ),
+    ];
+    steps.forEach((step, index) => consola.log(`  ${index + 1}. ${pc.cyan(step)}`));
   } else {
     consola.log(`  1. ${pc.cyan("knarr doctor --fix")}`);
     for (const source of sources) {
@@ -233,9 +238,12 @@ async function readYalcLock(yalcLockPath: string, hasYalcLock: boolean): Promise
       lock.packages.push(name);
       if (isJsonObject(entry) && entry["replaced"] !== undefined) lock.replaced.set(name, entry["replaced"]);
     }
-  } catch {
-    consola.warn("Could not parse yalc.lock - the file may be corrupted. Continuing with cleanup.");
-    return { packages: [], replaced: new Map() };
+  } catch (err) {
+    throw new UserError(
+      "Could not read yalc.lock, which records the version ranges to put back in package.json. Nothing was changed.",
+      ["Fix yalc.lock, or delete it to migrate without those ranges, then run knarr migrate again."],
+      { cause: err }
+    );
   }
   return lock;
 }
@@ -262,50 +270,57 @@ async function removeYalcLinks(projectDir: string, yalcDir: string, names: Set<s
   }
 }
 
+async function readManifest(pkgPath: string): Promise<{ content: string; pkg: JsonObject } | null> {
+  if (!(await exists(pkgPath))) return null;
+  try {
+    const content = await readFile(pkgPath, "utf-8");
+    return { content, pkg: parseJsonObject(content, pkgPath) };
+  } catch (err) {
+    throw new UserError(
+      "Could not read package.json, which still refers to .yalc/.",
+      ["Fix package.json, then run knarr migrate again."],
+      { cause: err }
+    );
+  }
+}
+
 async function cleanupPackageJson(
   pkgPath: string,
   replaced: Map<string, unknown>
 ): Promise<{ deleted: Set<string>; restored: Set<string> }> {
   const deleted = new Set<string>();
   const restored = new Set<string>();
-  if (!(await exists(pkgPath))) return { deleted, restored };
+  const manifest = await readManifest(pkgPath);
+  if (!manifest) return { deleted, restored };
+  const { content, pkg } = manifest;
 
-  try {
-    const pkgContent = await readFile(pkgPath, "utf-8");
-    const pkg = parseJsonObject(pkgContent, pkgPath);
+  for (const depField of ["dependencies", "devDependencies", "peerDependencies"]) {
+    const deps = objectField(pkg, depField);
+    if (!deps) continue;
 
-    for (const depField of ["dependencies", "devDependencies", "peerDependencies"]) {
-      const deps = objectField(pkg, depField);
-      if (!deps) continue;
-
-      for (const [name, version] of Object.entries(deps)) {
-        if (typeof version === "string" && version.includes(".yalc/")) {
-          const original = replaced.get(name);
-          if (typeof original === "string" && REGISTRY_SPEC_RE.test(original)) {
-            deps[name] = original;
-            restored.add(name);
-            consola.info(`Restored ${pc.cyan(name)} to ${original}`);
-            continue;
-          }
-          delete deps[name];
-          deleted.add(name);
-          if (original !== undefined) {
-            consola.warn(
-              `Not restoring ${name}: the "replaced" value in yalc.lock is not a plain version range. Removed its dependency instead.`
-            );
-          }
-          consola.info(`Removed file:.yalc/ reference for ${pc.cyan(name)}`);
-        }
+    for (const [name, version] of Object.entries(deps)) {
+      if (typeof version !== "string" || !version.includes(".yalc/")) continue;
+      const original = replaced.get(name);
+      if (typeof original === "string" && REGISTRY_SPEC_RE.test(original)) {
+        deps[name] = original;
+        restored.add(name);
+        consola.info(`Restored ${pc.cyan(name)} to ${original}`);
+        continue;
       }
+      delete deps[name];
+      deleted.add(name);
+      const reason =
+        original === undefined
+          ? "yalc.lock records no version range for it"
+          : 'the "replaced" value in yalc.lock is not a plain version range';
+      consola.warn(`Not restoring ${name}: ${reason}. Removed its ${depField} entry instead.`);
     }
+  }
 
-    if (deleted.size + restored.size > 0) {
-      const indent = pkgContent.match(/^([ \t]+)"/m)?.[1] || "  ";
-      await atomicWriteFile(pkgPath, JSON.stringify(pkg, null, indent) + "\n");
-      consola.success("Cleaned up package.json");
-    }
-  } catch (err) {
-    consola.warn(`Could not clean package.json: ${err instanceof Error ? err.message : String(err)}. You may need to manually remove file:.yalc/ references.`);
+  if (deleted.size + restored.size > 0) {
+    const indent = content.match(/^([ \t]+)"/m)?.[1] || "  ";
+    await atomicWriteFile(pkgPath, JSON.stringify(pkg, null, indent) + "\n");
+    consola.success("Cleaned up package.json");
   }
   return { deleted, restored };
 }
