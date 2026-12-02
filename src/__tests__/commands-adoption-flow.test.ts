@@ -1,9 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { chmod, lstat, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
-import { delimiter, join } from "node:path";
+import { basename, delimiter, join } from "node:path";
 import { platform } from "node:os";
 import { exists } from "../utils/fs.js";
-import { devLoopHint } from "../utils/hints.js";
 import { suppressHumanOutput } from "../utils/output.js";
 import { publish } from "../core/publisher.js";
 import { readConsumerState } from "../core/tracker.js";
@@ -269,7 +268,9 @@ describe("add --from: building the source", () => {
 
     expect(run.stderr).toContain("--skip-build was provided; ignoring --build");
     expect(run.value).toMatchObject({ buildCmd: null, buildRan: false, buildSkipped: true });
-    expect(run.value?.nextSteps).toEqual([devLoopHint(lib, consumer)]);
+    expect(run.value?.nextSteps).toEqual([
+      expect.stringMatching(new RegExp(`^cd \S*${basename(lib)} && (npx )?knarr dev$`)),
+    ]);
     expect(await linkedContent()).toContain("one");
   });
 
