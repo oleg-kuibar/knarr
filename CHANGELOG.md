@@ -5,6 +5,7 @@
 ### Fixes
 
 - `knarr add` and `knarr init` install the Vite plugin's `knarr` devDependency at the version that is running, as `knarr@<version>`. They installed plain `knarr`, which resolves to npm's `latest` tag, so a project set up by a 1.0 canary got the 0.3.2 Vite plugin instead of the one that matches its CLI.
+  They skip the install when the project already declares `knarr` and has that version installed.
 
 ## 1.0.0-canary.7
 
