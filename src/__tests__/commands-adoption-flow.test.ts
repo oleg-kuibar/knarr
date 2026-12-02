@@ -1002,8 +1002,9 @@ describe("migrate", () => {
   it("removes the entry when yalc.lock has no replaced range", async () => {
     await writeYalc(["test-lib"]);
 
-    await migrate([], { yes: true });
+    const run = await migrate([], { yes: true });
 
+    expect(run.stderr).toContain("Not restoring test-lib: yalc.lock records no version range for it.");
     expect((await readJson(join(consumer, "package.json"))).dependencies).toEqual({ react: "^18.0.0" });
   });
 
@@ -1204,25 +1205,26 @@ describe("migrate", () => {
     expect(run.value?.linkedPackages).toEqual(["test-lib"]);
   });
 
-  it("continues past a corrupt yalc.lock", async () => {
-    await mkdir(join(consumer, ".yalc"), { recursive: true });
-    await writeFile(join(consumer, "yalc.lock"), "{corrupt");
+  it.each(["yalc.lock", "package.json"])("changes nothing when %s cannot be parsed", async (file) => {
+    await writeYalc(["test-lib"], 2, { "test-lib": "^1.0.0" });
+    const manifest = await readFile(join(consumer, "package.json"), "utf-8");
+    await writeFile(join(consumer, file), "{corrupt");
 
-    const run = await migrate([], { yes: true });
+    const run = await runCli(migrateCommand, ["--yes", "--from", lib], { cwd: consumer });
 
-    expect(run.stderr).toContain("Could not parse yalc.lock");
-    expect(run.value).toMatchObject({ migrated: true, packages: [] });
-    expect(run.stdout).toContain("knarr add <package> --from <path-to-<package>>");
-    expect(await exists(join(consumer, "yalc.lock"))).toBe(false);
+    expect(run.exitCode).toBe(1);
+    expect(run.stderr).toContain(`Could not read ${file}`);
+    expect(await exists(join(consumer, ".yalc"))).toBe(true);
+    expect(await exists(join(consumer, "yalc.lock"))).toBe(true);
+    if (file === "yalc.lock") expect(await readFile(join(consumer, "package.json"), "utf-8")).toBe(manifest);
+    expect(await exists(join(consumer, "node_modules", "test-lib"))).toBe(false);
   });
 
-  it("warns and still removes .yalc when package.json is unreadable", async () => {
-    await mkdir(join(consumer, ".yalc"), { recursive: true });
-    await writeFile(join(consumer, "package.json"), "{broken");
+  it("tells you to install the restored dependencies before linking again", async () => {
+    await writeYalc(["test-lib"], 2, { "test-lib": "^1.0.0" });
 
     const run = await migrate([], { yes: true });
 
-    expect(run.stderr).toContain("Could not clean package.json");
-    expect(await exists(join(consumer, ".yalc"))).toBe(false);
+    expect(run.stdout).toMatch(/1\. npm install\s+2\. knarr init\s+3\. knarr add test-lib --from/);
   });
 });

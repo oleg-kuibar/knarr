@@ -518,7 +518,9 @@ Detects yalc usage in the current project and cleans it up:
 4. Removes `node_modules/<package>` links that point into `.yalc/`, so none is left dangling. Run your package manager's install afterwards to get the restored dependencies
 5. Deletes the `.yalc/` directory
 6. Deletes `yalc.lock`
-7. Prints next steps (`knarr init`, `knarr add`, or `knarr dev`)
+7. Prints next steps (your package manager's install, `knarr init`, `knarr add`, or `knarr dev`)
+
+A `yalc.lock` or `package.json` that cannot be parsed stops it with exit code 1 before it changes anything.
 
 A `--dry-run` never asks for confirmation, so it also runs without `--yes` when there is no TTY.
 
@@ -572,7 +574,7 @@ Flags:
 | `--build-id <id>` | Specific build ID to restore (default: previous build) |
 | `-y, --yes` | Skip confirmation prompts |
 
-After restoring, Knarr automatically pushes the restored build to all consumers. Use `knarr list --history` to see available builds.
+After restoring, Knarr automatically pushes the restored build to all consumers. The push fails when `~/.knarr/consumers.json` is corrupt or a newer Knarr wrote it. Use `knarr list --history` to see available builds.
 
 JSON output: `{ rolledBack, buildId, pushSucceeded, pushSummary, pushError }`. `pushSucceeded` is `true` when the push after the restore reached every consumer. `pushSummary` is a push summary or `null`. The command exits 1 when there is no build history, the `--build-id` is not in history, the restore fails, or the push after it fails.
 
