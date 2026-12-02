@@ -301,13 +301,10 @@ export async function registerConsumer(
   const regPath = getConsumersPath();
   await withFileLock(regPath, async () => {
     const registry = await readConsumersRegistryForWrite();
-    if (!registry[packageName]) {
-      registry[packageName] = [];
-    }
+    const consumers = registry[packageName] ?? [];
     const normalized = normalizePath(consumerPath);
-    if (!registry[packageName].some((p) => samePath(p, normalized))) {
-      registry[packageName].push(normalized);
-    }
+    if (consumers.some((p) => samePath(p, normalized))) return;
+    registry[packageName] = [...consumers, normalized];
     await writeConsumersRegistry(registry);
   });
 }

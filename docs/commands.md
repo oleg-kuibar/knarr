@@ -312,7 +312,7 @@ Flags:
 | `--all` | Remove all linked packages at once |
 | `-y, --yes` | Skip confirmation prompts |
 
-Removes injected files from `node_modules/` and cleans up the `.bin/` entries that point into the removed package, leaving any another package owns. Restores the backup (original npm-installed version) if one exists, and cleans up tracking state. A package that is not linked has nothing to remove, so `remove` says so and exits 0. If this was the last Knarr-linked package, removes the Knarr Vite plugin from your Vite config.
+Removes injected files from `node_modules/` and cleans up the `.bin/` entries that point into the removed package, leaving any another package owns. Restores the backup (original npm-installed version) if one exists, and cleans up tracking state. A package that is not linked has nothing to remove, so `remove` says so and exits 0. When an interrupted `knarr add` left a copy in `node_modules` that no link records, `remove` takes that copy out and puts the original back. It leaves the copy alone when another project linked in the same workspace uses it, or when `consumers.json` cannot be read. If this was the last Knarr-linked package, removes the Knarr Vite plugin from your Vite config.
 
 Consumer-config entries go back only when `knarr add` wrote them: the package's entry in `transpilePackages` in your next.config, and its `@source` line in your Tailwind CSS file. Each link records them in `.knarr/state.json` under `configEdits`, so an entry you wrote yourself stays. A link made by 1.0.0-canary.3 or earlier has no such record, so `remove` leaves both entries in place and tells you to check them by hand.
 
@@ -324,7 +324,7 @@ JSON output: `{ removedPackages, failedPackages, elapsed }`. Both are arrays of 
 
 ## `knarr restore`
 
-Re-inject all linked packages after `npm install` wipes your overrides.
+Re-inject all linked packages after `npm install` wipes your overrides, and register the project for pushes again when `consumers.json` no longer lists it.
 
 ```bash
 pnpm install      # whoops, Knarr links gone
@@ -415,7 +415,7 @@ knarr update              # update all linked packages
 knarr update my-lib       # update a specific package
 ```
 
-For each linked package, takes the version that was last published or rolled back, and checks whether its content hash differs from the linked build. If so, re-injects the updated files into `node_modules/`. Packages already up to date are skipped.
+For each linked package, takes the version that was last published or rolled back, and checks whether its content hash differs from the linked build. If so, re-injects the updated files into `node_modules/`. Packages already up to date are skipped. Like `restore`, it also registers the project for pushes again when `consumers.json` no longer lists it.
 
 Useful when another tool or teammate has published to the store, and you want to pull the changes without re-running `knarr add`.
 

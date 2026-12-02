@@ -1,9 +1,10 @@
 import { defineCommand } from "citty";
 import { resolve, basename } from "node:path";
 import { consola } from "../utils/console.js";
-import { copyBackupIntoPlace, discardBackup, findTargetSharers, linkedTargetIsKnarrCopy, removeInjected } from "../core/injector.js";
+import { copyBackupIntoPlace, discardBackup, findTargetSharers, hasUnrecordedCopy, linkedTargetIsKnarrCopy, removeInjected } from "../core/injector.js";
 import { removeLink, readConsumerState, unreliableStateMessage, withLinkLock } from "../core/tracker.js";
 import { unregisterConsumer, warnOnRefusedRegistryWrite } from "../core/tracker.js";
+import { inspectProjectPackageManager } from "../utils/package-manager.js";
 import { detectBundler } from "../utils/bundler-detect.js";
 import { removeFromTranspilePackages } from "../utils/nextjs-config.js";
 import { Timer } from "../utils/timer.js";
@@ -104,14 +105,12 @@ export default defineCommand({
       throw new UserError("Package name required. Use --all to remove all linked packages.");
     }
 
-    if (!read.state.links[packageName]) {
-      consola.info(`Package "${packageName}" is not linked in this project, nothing to remove`);
-      output({ removedPackages: [], failedPackages: [], elapsed: timer.elapsedMs() } satisfies RemoveOutput);
-      return;
-    }
-
     try {
-      await removeSinglePackage(consumerPath, packageName);
+      if (!(await removeSinglePackage(consumerPath, packageName))) {
+        consola.info(`Package "${packageName}" is not linked in this project, nothing to remove`);
+        output({ removedPackages: [], failedPackages: [], elapsed: timer.elapsedMs() } satisfies RemoveOutput);
+        return;
+      }
     } catch (err) {
       errorWithSuggestion(
         `Failed to remove ${packageName}: ${err instanceof Error ? err.message : String(err)}`
@@ -128,12 +127,30 @@ export default defineCommand({
   },
 });
 
-export async function removeSinglePackage(consumerPath: string, packageName: string): Promise<void> {
-  await withLinkLock(consumerPath, packageName, async (read) => {
+/** Returns false when there was nothing to remove. */
+export async function removeSinglePackage(consumerPath: string, packageName: string): Promise<boolean> {
+  return withLinkLock(consumerPath, packageName, async (read) => {
     if (!read.reliable) throw new Error(unreliableStateMessage(consumerPath, read.reason));
     const link = read.state.links[packageName];
-    if (link) await removeLinkedPackage(consumerPath, packageName, link);
+    if (link) {
+      await removeLinkedPackage(consumerPath, packageName, link);
+      return true;
+    }
+    return removeUnrecordedCopy(consumerPath, packageName);
   });
+}
+
+async function removeUnrecordedCopy(consumerPath: string, packageName: string): Promise<boolean> {
+  const { packageManager } = (await inspectProjectPackageManager(consumerPath)).resolve();
+  if (!(await hasUnrecordedCopy(consumerPath, packageName, packageManager))) return false;
+  if (await copyBackupIntoPlace(consumerPath, packageName, packageManager)) {
+    await discardBackup(consumerPath, packageName);
+    consola.success(`Restored original ${packageName} after an interrupted link`);
+  } else {
+    await removeInjected(consumerPath, packageName, packageManager);
+  }
+  await unregisterConsumer(packageName, consumerPath).catch(warnOnRefusedRegistryWrite);
+  return true;
 }
 
 async function removeLinkedPackage(consumerPath: string, packageName: string, link: LinkEntry): Promise<void> {
