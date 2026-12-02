@@ -168,6 +168,16 @@ describe("add: package argument", () => {
     expect(run.stderr).toContain("Yarn PnP mode is not compatible with Knarr");
     expect(await exists(join(consumer, ".knarr"))).toBe(false);
   });
+
+  it("warns that Deno will not read the linked package when nodeModulesDir is not manual", async () => {
+    await publish(lib);
+    await writeFile(join(consumer, "deno.json"), '{ "nodeModulesDir": "auto" }');
+
+    const run = await add([], { packageArg: "test-lib" });
+
+    expect(await linkedContent()).toContain("one");
+    expect(run.stderr).toContain(`Deno won't see linked packages: deno.json sets "nodeModulesDir": "auto"`);
+  });
 });
 
 describe("add: linking", () => {

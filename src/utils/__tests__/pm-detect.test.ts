@@ -3,6 +3,7 @@ import { mkdtemp, writeFile, mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
+  denoIgnoresNodeModules,
   detectPackageManager,
   detectPackageManagerInfo,
   detectYarnNodeLinker,
@@ -400,5 +401,34 @@ describe("isYarnPnpProject", () => {
       JSON.stringify({ packageManager: "yarn@1.22.22" })
     );
     expect(await isYarnPnpProject(tempDir)).toBe(false);
+  });
+});
+
+describe("denoIgnoresNodeModules", () => {
+  let tempDir: string;
+
+  beforeEach(async () => {
+    tempDir = await mkdtemp(join(tmpdir(), "KNARR-test-"));
+  });
+
+  afterEach(async () => {
+    await rm(tempDir, { recursive: true, force: true });
+  });
+
+  it.each([
+    ["deno.json", '{ "nodeModulesDir": "auto" }', true, 'deno.json sets "nodeModulesDir": "auto"'],
+    ["deno.json", '{ "nodeModulesDir": "none" }', true, 'deno.json sets "nodeModulesDir": "none"'],
+    ["deno.json", '{ "nodeModulesDir": "manual" }', true, null],
+    ["deno.jsonc", '{\n  // npm packages\n  "imports": {}\n}', true, null],
+    ["deno.jsonc", '{ "imports": {} }', false, 'deno.jsonc has no "nodeModulesDir" and there is no package.json, so Deno uses "none"'],
+    ["deno.json", '{ "nodeModulesDir": "manual" }', false, null],
+  ])("%s %s with package.json %s gives %s", async (file, content, hasPackageJson, expected) => {
+    await writeFile(join(tempDir, file), content);
+    if (hasPackageJson) await writeFile(join(tempDir, "package.json"), "{}");
+    expect(await denoIgnoresNodeModules(tempDir)).toBe(expected);
+  });
+
+  it("says nothing without a Deno config", async () => {
+    expect(await denoIgnoresNodeModules(tempDir)).toBeNull();
   });
 });

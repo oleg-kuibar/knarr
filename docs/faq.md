@@ -146,7 +146,7 @@ With `nodeLinker: pnpm`, Knarr follows Yarn's `.store/` symlink chain automatica
 
 ## Does Knarr work with Deno?
 
-Only with `"nodeModulesDir": "manual"` in `deno.json`. In that mode Deno resolves npm packages from the `node_modules/` that Knarr writes to. With `"nodeModulesDir": "auto"` or no `node_modules/`, Deno manages its own copies, so `knarr add` reports a link that Deno never reads and `npm:` imports still come from the registry.
+Only when Deno runs with `"nodeModulesDir": "manual"`. In that mode Deno resolves npm packages from the `node_modules/` that Knarr writes to. It is the default when the project has a `package.json`, and `"none"` is the default otherwise. With `"auto"` or `"none"`, Deno manages its own copies and never reads the linked package, and `npm:` imports still come from the registry. `knarr add` and `knarr use` warn when `deno.json` or `deno.jsonc` sets one of those modes.
 
 `deno install` does not run the Knarr `postinstall` hook until you allow it with `deno approve-scripts`. Run `knarr restore` after an install instead.
 

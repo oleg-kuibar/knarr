@@ -11,6 +11,7 @@ import { restoreLinks } from "../core/restore-links.js";
 import { addLink, registerConsumer, readConsumerState, unreliableStateMessage, warnOnRefusedRegistryWrite, withLinkLock } from "../core/tracker.js";
 import { exists } from "../utils/fs.js";
 import { inspectProjectPackageManager } from "../utils/package-manager.js";
+import { denoIgnoresNodeModules } from "../utils/pm-detect.js";
 import type { ProjectPackageManager, ResolvedPackageManager } from "../utils/package-manager.js";
 import { detectBuildCommand } from "../utils/build-detect.js";
 import { detectBundler, viteFrameworkInstructions } from "../utils/bundler-detect.js";
@@ -110,6 +111,12 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
   const pm = detectedPackageManager.packageManager;
   if (!detectedPackageManager.nodeModulesCompatible) {
     throw new UserError(detectedPackageManager.incompatibilityReason);
+  }
+  const denoProblem = await denoIgnoresNodeModules(consumerPath);
+  if (denoProblem) {
+    consola.warn(
+      `Deno won't see linked packages: ${denoProblem}, so it resolves npm packages from its own cache. Set "nodeModulesDir": "manual" and run deno install.`
+    );
   }
   let installRan = false;
   const resolvedPackageManager: ResolvedPackageManager = {

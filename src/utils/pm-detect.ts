@@ -16,6 +16,30 @@ const LOCKFILES: [string, PackageManager][] = [
   ["npm-shrinkwrap.json", "npm"],
 ];
 
+const DENO_CONFIGS = ["deno.json", "deno.jsonc"];
+const DENO_NODE_MODULES_DIR = /"nodeModulesDir"\s*:\s*"([^"]*)"/;
+
+/**
+ * Why Deno would resolve npm packages from its own cache instead of the
+ * node_modules Knarr writes, or null when it reads node_modules ("manual").
+ * Deno defaults to "manual" when package.json exists and "none" otherwise.
+ */
+export async function denoIgnoresNodeModules(projectDir: string): Promise<string | null> {
+  for (const name of DENO_CONFIGS) {
+    let content: string;
+    try {
+      content = await readFile(join(projectDir, name), "utf-8");
+    } catch {
+      continue;
+    }
+    const mode = DENO_NODE_MODULES_DIR.exec(content)?.[1];
+    if (mode !== undefined) return mode === "manual" ? null : `${name} sets "nodeModulesDir": "${mode}"`;
+    if (await findExistingFile(projectDir, ["package.json"])) return null;
+    return `${name} has no "nodeModulesDir" and there is no package.json, so Deno uses "none"`;
+  }
+  return null;
+}
+
 const YARN_PNP_MANIFESTS = [".pnp.cjs", ".pnp.js", ".pnp.loader.mjs"];
 const YARN_PROJECT_ARTIFACTS = [".yarnrc.yml", ...YARN_PNP_MANIFESTS];
 
