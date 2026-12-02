@@ -60,6 +60,14 @@ describe("invalidateBundlerCache", () => {
     await project(["next.config.js"], [".next/cache"]);
     expect(await invalidateBundlerCache(dir)).toBe(0);
     expect(existsSync(join(dir, ".next/cache", "entry"))).toBe(true);
-    expect(getMutations()).toEqual([{ type: "cache-invalidate", path: dir }]);
+    expect(getMutations()).toEqual([{ type: "cache-invalidate", path: join(dir, ".next/cache") }]);
+  });
+
+  it("records nothing under --dry-run when no bundler cache exists", async () => {
+    process.argv = ["node", "knarr", "--dry-run"];
+    initFlags();
+    await project(["next.config.js", "webpack.config.js"], []);
+    expect(await invalidateBundlerCache(dir)).toBe(0);
+    expect(getMutations()).toEqual([]);
   });
 });

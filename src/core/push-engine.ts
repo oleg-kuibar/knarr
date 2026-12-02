@@ -3,7 +3,7 @@ import pLimit from "../utils/concurrency.js";
 import { publish } from "./publisher.js";
 import { getStoreEntry } from "./store.js";
 import { inject, refreshBackupFromInstall } from "./injector.js";
-import { addLink, getConsumers, readConsumerState, unreliableStateMessage } from "./tracker.js";
+import { addLink, getConsumers, readConsumerState, unreliableStateMessage, withLinkLock } from "./tracker.js";
 import { detectBuildCommand } from "../utils/build-detect.js";
 import { inspectProjectPackageManager } from "../utils/package-manager.js";
 import { loadKnarrConfig } from "../utils/config.js";
@@ -14,7 +14,7 @@ import { errorWithSuggestion } from "../utils/errors.js";
 import { isDryRun, verbose } from "../utils/logger.js";
 import { recordMutation } from "../utils/dry-run.js";
 import { consola } from "../utils/console.js";
-import type { StoreEntry } from "../types.js";
+import type { ConsumerStateRead, LinkEntry, StoreEntry } from "../types.js";
 import { isJsonObject, readJsonObject, stringField } from "../utils/json.js";
 import type { JsonObject } from "../utils/json.js";
 import type { PreflightMode } from "../utils/preflight.js";
@@ -225,106 +225,7 @@ export async function pushStoreEntry(
 
   const results = await Promise.all(
     consumers.map((consumerPath) =>
-      consumerLimit(async () => {
-        try {
-          const read = await readConsumerState(consumerPath);
-          if (!read.reliable) {
-            const reason = unreliableStateMessage(consumerPath, read.reason);
-            consola.warn(`Failed to push to ${consumerPath}: ${reason}`);
-            return {
-              consumerPath,
-              status: "failed",
-              copied: 0,
-              removed: 0,
-              skipped: 0,
-              binLinkCount: 0,
-              cacheInvalidationCount: 0,
-              reason: null,
-              error: reason,
-            } satisfies PushConsumerResult;
-          }
-
-          const link = read.state.links[entry.name];
-          if (!link) {
-            verbose(
-              `[push] No link found for ${entry.name} in ${consumerPath}, skipping`
-            );
-            return {
-              consumerPath,
-              status: "skipped",
-              copied: 0,
-              removed: 0,
-              skipped: 0,
-              binLinkCount: 0,
-              cacheInvalidationCount: 0,
-              reason: "not linked in consumer state",
-              error: null,
-            } satisfies PushConsumerResult;
-          }
-
-          const projectPackageManager = await inspectProjectPackageManager(
-            consumerPath
-          );
-          const packageManager = projectPackageManager.resolve(
-            link.packageManager
-          ).packageManager;
-          const backedUp = await refreshBackupFromInstall(
-            consumerPath,
-            entry,
-            packageManager,
-            link
-          );
-          const injectResult = await inject(
-            entry,
-            consumerPath,
-            packageManager,
-            { force: options.force }
-          );
-
-          // Always update state.json so the Vite plugin detects the push
-          // and triggers a full reload. Even if no files were copied (all
-          // skipped as unchanged), the user expects a refresh after `knarr push`.
-          await addLink(consumerPath, entry.name, {
-            ...link,
-            backupExists: link.backupExists || backedUp,
-            // A push may carry a new version (the library bumped it); record what's installed now.
-            version: entry.version,
-            contentHash: entry.meta.contentHash,
-            linkedAt: new Date().toISOString(),
-            buildId: entry.meta.buildId ?? "",
-            packageManager,
-            marked: true,
-          });
-
-          return {
-            consumerPath,
-            status: "updated",
-            copied: injectResult.copied,
-            removed: injectResult.removed,
-            skipped: injectResult.skipped,
-            binLinkCount: injectResult.binLinkCount,
-            cacheInvalidationCount: injectResult.cacheInvalidationCount,
-            reason: null,
-            error: null,
-          } satisfies PushConsumerResult;
-        } catch (err) {
-          const message = err instanceof Error ? err.message : String(err);
-          consola.warn(
-            `Failed to push to ${consumerPath}: ${message}`
-          );
-          return {
-            consumerPath,
-            status: "failed",
-            copied: 0,
-            removed: 0,
-            skipped: 0,
-            binLinkCount: 0,
-            cacheInvalidationCount: 0,
-            error: message,
-            reason: null,
-          } satisfies PushConsumerResult;
-        }
-      })
+      consumerLimit(() => pushToConsumer(entry, consumerPath, options.force))
     )
   );
 
@@ -395,6 +296,88 @@ export async function pushStoreEntry(
 
   if (options.emitOutput !== false) output(summary);
   return summary;
+}
+
+type LinkToPush = { link: LinkEntry } | { result: PushConsumerResult };
+
+function linkToPush(consumerPath: string, packageName: string, read: ConsumerStateRead): LinkToPush {
+  if (!read.reliable) {
+    const reason = unreliableStateMessage(consumerPath, read.reason);
+    consola.warn(`Failed to push to ${consumerPath}: ${reason}`);
+    return { result: consumerResult(consumerPath, "failed", { error: reason }) };
+  }
+  const link = read.state.links[packageName];
+  if (!link) {
+    verbose(`[push] No link found for ${packageName} in ${consumerPath}, skipping`);
+    return { result: consumerResult(consumerPath, "skipped", { reason: "not linked in consumer state" }) };
+  }
+  return { link };
+}
+
+function consumerResult(
+  consumerPath: string,
+  status: "failed" | "skipped",
+  detail: { reason?: string; error?: string }
+): PushConsumerResult {
+  return {
+    consumerPath,
+    status,
+    copied: 0,
+    removed: 0,
+    skipped: 0,
+    binLinkCount: 0,
+    cacheInvalidationCount: 0,
+    reason: detail.reason ?? null,
+    error: detail.error ?? null,
+  };
+}
+
+async function pushToConsumer(
+  entry: StoreEntry,
+  consumerPath: string,
+  force: boolean | undefined
+): Promise<PushConsumerResult> {
+  try {
+    const unlocked = linkToPush(consumerPath, entry.name, await readConsumerState(consumerPath));
+    if ("result" in unlocked) return unlocked.result;
+    return await withLinkLock(consumerPath, entry.name, async (read) => {
+      const locked = linkToPush(consumerPath, entry.name, read);
+      if ("result" in locked) return locked.result;
+      const { link } = locked;
+
+      const projectPackageManager = await inspectProjectPackageManager(consumerPath);
+      const packageManager = projectPackageManager.resolve(link.packageManager).packageManager;
+      const backedUp = await refreshBackupFromInstall(consumerPath, entry, packageManager, link);
+      const injectResult = await inject(entry, consumerPath, packageManager, { force });
+
+      await addLink(consumerPath, entry.name, {
+        ...link,
+        backupExists: link.backupExists || backedUp,
+        version: entry.version,
+        contentHash: entry.meta.contentHash,
+        linkedAt: new Date().toISOString(),
+        buildId: entry.meta.buildId ?? "",
+        packageManager,
+        marked: true,
+      });
+
+      return {
+        consumerPath,
+        status: "updated",
+        copied: injectResult.copied,
+        removed: injectResult.removed,
+        skipped: injectResult.skipped,
+        binLinkCount: injectResult.binLinkCount,
+        cacheInvalidationCount: injectResult.cacheInvalidationCount,
+        reason: null,
+        error: null,
+      } satisfies PushConsumerResult;
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    consola.warn(`Failed to push to ${consumerPath}: ${message}`);
+    return consumerResult(consumerPath, "failed", { error: message });
+  }
 }
 
 function createEmptySummary(
