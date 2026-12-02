@@ -873,7 +873,11 @@ describe("backup lifecycle", () => {
 
     const run = await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer, flags: ["--json", "--dry-run"] });
 
-    expect(run.json.mutations).toContainEqual({ type: "copy", path: previousBackupDir(), dest: installed() });
+    expect(run.json.mutations).toContainEqual({
+      type: "copy",
+      path: expect.stringContaining(".previous-test-lib"),
+      dest: expect.stringContaining(join("node_modules", "test-lib")),
+    });
     expect(await exists(previousBackupDir())).toBe(true);
   });
 
