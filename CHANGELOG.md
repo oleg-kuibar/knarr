@@ -4,6 +4,9 @@
 
 ### Fixes
 
+- `knarr migrate` restores the range yalc replaced (`yalc.lock`'s `replaced`) instead of deleting the dependency from `package.json`. A `replaced` value that is not a plain version range or dist-tag is ignored with a warning, and the entry is removed as before.
+- `knarr migrate` removes `node_modules/<package>` links into `.yalc/` instead of leaving them dangling after `.yalc/` is deleted.
+- `knarr migrate --dry-run` no longer asks for `--yes` without a TTY.
 - `knarr dev --all` rebuilds a changed package's dependents once each, in dependency order. It walked direct dependents one at a time, so in a workspace where `ui` depends on `core` and `utils`, and `utils` on `core`, a save in `core` built `ui` against the old `utils` and then built `ui` again.
 - A dependency cycle error names the cycle itself (`Dependency cycle detected: @bt/core → @bt/utils → @bt/core`) and prints once. It listed every package that depended on the cycle, and `push --all` and `dev --all` printed it twice. `CycleError.cycle` holds that path, first node repeated at the end.
 - The startup build under `dev --all` and `push --all --watch` prefixes every line with its package name, as later watch cycles do, and names each package it skips because a dependency failed to build. Build result lines (`Build succeeded`, `Build failed with code 2`) carry the prefix in every watch cycle.
