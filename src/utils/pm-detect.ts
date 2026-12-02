@@ -1,7 +1,8 @@
 import { readFile, stat } from "node:fs/promises";
-import { join, dirname } from "node:path";
+import { join, dirname, relative } from "node:path";
 import type { PackageManager } from "../types.js";
-import { parseJsonObject, stringField } from "./json.js";
+import { parseJsonObject, stringField, type JsonObject } from "./json.js";
+import { scanJs } from "./source-scan.js";
 
 /** Valid package manager names */
 const VALID_PMS: ReadonlySet<string> = new Set(["npm", "pnpm", "yarn", "bun"]);
@@ -15,6 +16,68 @@ const LOCKFILES: [string, PackageManager][] = [
   ["package-lock.json", "npm"],
   ["npm-shrinkwrap.json", "npm"],
 ];
+
+const DENO_CONFIGS = ["deno.json", "deno.jsonc"];
+
+interface DenoConfig {
+  file: string;
+  settings: JsonObject | null;
+}
+
+/**
+ * Why Deno would resolve npm packages from its own cache instead of the
+ * node_modules Knarr writes, or null when it reads node_modules ("manual").
+ * Deno uses the nearest deno.json(c), or its workspace root, and defaults to
+ * "manual" when package.json exists and "none" otherwise.
+ */
+export async function denoIgnoresNodeModules(projectDir: string): Promise<string | null> {
+  const config = await findDenoConfig(projectDir);
+  if (!config?.settings) return null;
+  const label = relative(projectDir, config.file);
+  const raw = config.settings["nodeModulesDir"];
+  const mode = raw === true ? "auto" : raw === false ? "none" : typeof raw === "string" ? raw : undefined;
+  if (mode !== undefined) return mode === "manual" ? null : `${label} sets "nodeModulesDir": ${JSON.stringify(raw)}`;
+  if (await findExistingFile(projectDir, ["package.json"])) return null;
+  return `${label} has no "nodeModulesDir" and there is no package.json, so Deno uses "none"`;
+}
+
+async function findDenoConfig(projectDir: string): Promise<DenoConfig | null> {
+  let nearest: DenoConfig | null = null;
+  for (let dir = projectDir; ; dir = dirname(dir)) {
+    const config = await readDenoConfig(dir);
+    nearest ??= config;
+    if (config?.settings?.["workspace"] !== undefined) return config;
+    if (dirname(dir) === dir) return nearest;
+  }
+}
+
+async function readDenoConfig(dir: string): Promise<DenoConfig | null> {
+  for (const name of DENO_CONFIGS) {
+    const file = join(dir, name);
+    const content = await readFile(file, "utf-8").catch(() => null);
+    if (content !== null) return { file, settings: parseJsonc(content) };
+  }
+  return null;
+}
+
+function parseJsonc(content: string): JsonObject | null {
+  const text = content.replace(/^\uFEFF/, "");
+  const scan = scanJs(text);
+  if (!scan.wellFormed) return null;
+  const chars = text.split("");
+  for (let i = 0; i < chars.length; i++) if (scan.isComment(i)) chars[i] = " ";
+  let comma = -1;
+  for (const [i, ch] of scan.codeChars()) {
+    if (/\s/.test(ch)) continue;
+    if (comma >= 0 && (ch === "}" || ch === "]")) chars[comma] = " ";
+    comma = ch === "," ? i : -1;
+  }
+  try {
+    return parseJsonObject(chars.join(""));
+  } catch {
+    return null;
+  }
+}
 
 const YARN_PNP_MANIFESTS = [".pnp.cjs", ".pnp.js", ".pnp.loader.mjs"];
 const YARN_PROJECT_ARTIFACTS = [".yarnrc.yml", ...YARN_PNP_MANIFESTS];
