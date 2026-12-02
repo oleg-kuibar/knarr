@@ -104,7 +104,8 @@ async function publishLocked(
 
   let result: PublishResult;
   try {
-    if (options.preflight) await enforcePreflight(packageDir, options.preflight);
+    const buildSkipped = isDryRun() && hasBuildHook(pkg, options);
+    if (options.preflight && !buildSkipped) await enforcePreflight(packageDir, options.preflight);
     result = await storePackedFiles(packageDir, pkg, options);
   } catch (err) {
     await runPostHooks(packageDir, pkg, options).catch((hookErr: unknown) => {
@@ -121,6 +122,10 @@ async function publishLocked(
   }
 
   return result;
+}
+
+function hasBuildHook(pkg: PackageJson, options: PublishOptions): boolean {
+  return Boolean(pkg.scripts?.["preknarr"] || (options.runScripts !== false && pkg.scripts?.["prepack"]));
 }
 
 async function runPostHooks(packageDir: string, pkg: PackageJson, options: PublishOptions): Promise<void> {

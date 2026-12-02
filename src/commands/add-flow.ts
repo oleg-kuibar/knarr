@@ -143,7 +143,7 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
     buildSkipped = buildResult.skipped;
     consola.info(`Publishing from ${fromPath}...`);
     published = await publish(fromPath, {
-      preflight: preflightMode(options.check !== false, false),
+      preflight: isDryRun() && buildRan ? undefined : preflightMode(options.check !== false, false),
     });
   }
 
@@ -153,9 +153,9 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
     : await findStoreEntry(packageName);
   const previewable =
     published?.name === packageName && (!pinnedVersion || published.version === pinnedVersion);
-  if (!entry && published && previewable && isDryRun()) {
+  if (published && previewable && isDryRun() && (!entry || !published.unchanged)) {
     consola.info(
-      `[dry-run] Would link ${published.name}@${published.version} -> node_modules/${packageName} (consumer changes are not listed until the package is in the store)`
+      `[dry-run] Would link ${published.name}@${published.version} -> node_modules/${packageName} (consumer changes are not listed until this build is in the store)`
     );
     return finish(published.version, { copied: 0, skipped: 0, binLinkCount: 0 }, []);
   }
@@ -230,9 +230,11 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
   if (!needsInit) await ensureRestoreHook(consumerPath);
   await warnIfUndeclared(consumerPath, packageName);
 
-  const nextSteps = sourcePath ? [...manualSteps, `cd ${sourcePath} && knarr dev`] : manualSteps;
+  const nextSteps = [...manualSteps];
   if (sourcePath) {
-    consola.info(`Next: ${devLoopHint(sourcePath, process.cwd(), await workspaceRootFor(sourcePath))}`);
+    const devStep = devLoopHint(sourcePath, process.cwd(), await workspaceRootFor(sourcePath));
+    consola.info(`Next: ${devStep}`);
+    nextSteps.push(devStep);
   }
 
   const { copied, skipped, binLinkCount } = result;

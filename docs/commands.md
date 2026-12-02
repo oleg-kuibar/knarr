@@ -4,7 +4,7 @@
 
 Every command prints exactly one JSON document on stdout under `--json`, including when there is nothing to do and when a confirmation is declined. Watch modes (`knarr push --watch` and `knarr dev`) print one compact JSON line per push, so their stdout is NDJSON. Every NDJSON line carries an `event` key naming what it reports, `"push"` today, so a reader switches on it instead of guessing from the other keys. Everything else goes to stderr: child-process output from build commands, installs and lifecycle hooks, and every warning and error. Progress lines are dropped. When a command exits non-zero, stdout holds either the one document that reports the failure or nothing at all, never a partial document.
 
-Usage errors are the second case. With `--json`, an unknown flag, an invalid flag value, two flags that contradict each other, an unknown command and a missing command all print nothing on stdout and report on stderr, so the banner and the usage text never land in a pipe. `--version --json` prints `{ version }` and `--help --json` prints `{ usage }`, each the one document for that run.
+Usage errors are the second case. With `--json`, an unknown flag, a missing or invalid flag value, two flags that contradict each other, an empty or extra argument, an unknown command and a missing command all print nothing on stdout and report on stderr, so the banner and the usage text never land in a pipe. `--version --json` prints `{ version }` and `--help --json` prints `{ usage }`, each the one document for that run.
 
 ## When `.knarr/state.json` cannot be read
 
@@ -37,7 +37,7 @@ Flags:
 | `-y, --yes` | Skip confirmation prompts, use detected defaults |
 | `--role <role>` | Project role: `"consumer"` or `"library"`. Any other value exits 1. |
 
-JSON output: `{ packageManager, role, buildCmd, configUpdated, nextSteps, elapsed }`.
+JSON output: `{ packageManager, role, buildCmd, configUpdated, nextSteps, elapsed }`. `nextSteps` includes the bundler config lines Knarr could not add itself.
 
 ---
 
@@ -152,6 +152,8 @@ Under the hood:
 The `.knarr-injected` marker is how `remove`, `restore`, `push` and `update` tell a Knarr copy apart from one your package manager installed. Leave it alone. Deleting it makes Knarr treat its own copy as your package manager's and back it up over the original. A reinstall replaces the whole directory and removes the marker with it, which is exactly what Knarr needs to see.
 
 JSON output: `{ package, version, copied, skipped, binLinkCount, elapsed, buildCmd, buildRan, buildSkipped, nextSteps, missingDependencies }`. `buildCmd` is `null` when no build was configured or detected. `missingDependencies` lists each dependency the package needs that the project lacks, as `{ name, range, status }`. `status` is `installed`, `failed` (the install ran and failed), `skipped` (not confirmed), `local` (link it with `knarr add`) or `manual` (its range is not one Knarr installs). Under `--json` Knarr does not prompt, so without `--yes` every installable dependency is `skipped`, and the install command prints on stderr. The package manager's own output goes to stderr too, so stdout stays one JSON document. When Knarr can't rewrite a bundler or Tailwind config, such as a wrapped `next.config`, it leaves the file alone, warns on stderr and lists the manual step first in `nextSteps`.
+
+With `--dry-run`, no build runs, so the entry points a build would create are not checked. When the build is not in the store yet, the preview names the link and lists no consumer files.
 
 ---
 
@@ -624,13 +626,15 @@ These flags can be passed to any Knarr command:
 
 | Flag | Alias | Description |
 |---|---|---|
-| `--verbose` | `-v` | Enable verbose debug logging. Logs skipped files, symlink resolution, store operations, and timing. |
+| `--verbose` | `-v` | Enable verbose debug logging. Logs skipped files, symlink resolution, store operations, and timing to stderr. |
 | `--dry-run` | | Preview changes without writing files. Prints a grouped summary of all mutations that would have been performed (copies, removes, mkdir, bin links, lock acquisitions, lifecycle hooks, commands). Watch modes preview the initial build/push once and exit without starting file watchers. |
 | `--json` | | Output machine-readable JSON to stdout. Suppresses human-readable log output. |
 | `--version` | | Print Knarr's version and exit 0. Accepted on any command. |
 | `--help` | `-h` | Print the command's usage and exit 0. With `--json`, prints `{ usage }`. |
 
 Any other flag is a usage error. Knarr exits 1 without running the command and names the closest flag it knows, so `knarr publish --dryrun` reports the typo instead of publishing. A script that passed a flag Knarr ignored now fails loudly. Each flag is matched by its own name, its camelCase spelling, its alias, and `--no-<flag>` for a boolean, and `--flag=value` works wherever `--flag value` does.
+
+A value flag without a value (`--build-id=` or `--build-id ""`), an empty argument and an argument the command does not take are usage errors too, so `knarr reset my-lib --yes` does not reset every link. Prompts read from stdin and write to stderr.
 
 Examples:
 

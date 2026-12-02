@@ -1,5 +1,5 @@
 import { beforeAll, beforeEach, afterEach, describe, expect, it } from "vitest";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
@@ -115,7 +115,43 @@ async function writeWorkspace(): Promise<string> {
   return root;
 }
 
+function knarrWithClosedStdout(args: string[], cwd: string): Promise<CliRun> {
+  return new Promise((done) => {
+    const child = spawn(process.execPath, [CLI, ...args], {
+      cwd,
+      env: { ...process.env, KNARR_HOME: knarrHome, NO_COLOR: "1", CI: "1" },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stderr = "";
+    child.stdout.destroy();
+    child.stderr.setEncoding("utf-8").on("data", (chunk: string) => (stderr += chunk));
+    child.on("close", (code) => done({ status: code ?? 1, stdout: "", stderr }));
+  });
+}
+
 describe("the --json contract on the built CLI", () => {
+  it.each([["list"], ["doctor"]])("%s survives a reader that closes the pipe early", async (command) => {
+    const { app } = await linkLibrary();
+
+    const run = await knarrWithClosedStdout([command], app);
+
+    expect(run.stderr).not.toContain("EPIPE");
+    expect(run.stderr).not.toContain("Unhandled");
+  });
+
+  it("puts verbose logs and stacks on stderr", async () => {
+    const lib = await writeLibrary(join(fixtures, "lib"), "contract-lib");
+
+    const ok = knarr(["publish", "--json", "--verbose"], lib);
+    expect(oneDocument(ok)).toMatchObject({ name: "contract-lib" });
+    expect(ok.stderr).toContain("[");
+
+    await writeFile(join(lib, "package.json"), "{}");
+    const failed = knarr(["publish", "--json", "--verbose"], lib);
+    expect(failed.status).toBe(1);
+    expect(failed.stdout).not.toContain("    at ");
+  });
+
   it("keeps a lifecycle hook's stdout off the JSON document", async () => {
     const lib = await writeLibrary(join(fixtures, "lib"), "contract-lib", {
       preknarr: "echo HOOK",

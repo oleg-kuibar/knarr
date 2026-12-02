@@ -27,12 +27,12 @@ export function knarrCommand(
 
 /**
  * A path to show in a `cd` hint: relative to `cwd` when that is shorter and
- * stays on the same drive, quoted when it contains spaces.
+ * stays on the same drive, quoted when a shell would not read it as one word.
  */
 export function displayPath(target: string, cwd: string = process.cwd()): string {
   const rel = relative(cwd, target);
   const chosen = rel === "" ? "." : !isAbsolute(rel) && rel.length < target.length ? rel : target;
-  return /\s/.test(chosen) ? `"${chosen}"` : chosen;
+  return /^[\w./\\:@%+,-]+$/.test(chosen) ? chosen : `"${chosen}"`;
 }
 
 /**

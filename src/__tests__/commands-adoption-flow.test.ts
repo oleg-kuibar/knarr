@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { chmod, lstat, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
-import { delimiter, join } from "node:path";
+import { basename, delimiter, join } from "node:path";
 import { platform } from "node:os";
 import { exists } from "../utils/fs.js";
 import { suppressHumanOutput } from "../utils/output.js";
@@ -268,7 +268,9 @@ describe("add --from: building the source", () => {
 
     expect(run.stderr).toContain("--skip-build was provided; ignoring --build");
     expect(run.value).toMatchObject({ buildCmd: null, buildRan: false, buildSkipped: true });
-    expect(run.value?.nextSteps).toEqual([`cd ${lib} && knarr dev`]);
+    expect(run.value?.nextSteps).toEqual([
+      expect.stringMatching(new RegExp(`^cd .*${basename(lib)} && (npx )?knarr dev$`)),
+    ]);
     expect(await linkedContent()).toContain("one");
   });
 
@@ -357,6 +359,28 @@ describe("add --from: building the source", () => {
 
     expect(run.exitCode).toBeUndefined();
     expect(run.stdout).toContain("Would link test-lib@1.0.0");
+  });
+
+  it("previews a build it would run instead of checking for that build's output", async () => {
+    await rm(join(lib, "dist"), { recursive: true });
+
+    const unbuilt = await add(["--dry-run"], { packageArg: "test-lib", from: lib, build: "node build.js" });
+    expect(unbuilt.exitCode).toBeUndefined();
+    expect(unbuilt.stdout).toContain("Would link test-lib@1.0.0");
+
+    const skipped = await add(["--dry-run"], { packageArg: "test-lib", from: lib, skipBuild: true });
+    expect(skipped.stderr).toContain("MISSING_PATH");
+    expect(skipped.exitCode).toBe(1);
+  });
+
+  it("does not preview the old build in the store as the one it would link", async () => {
+    await add([], { packageArg: "test-lib", from: lib });
+    await writeFile(join(lib, "dist", "added.js"), "export {};\n");
+
+    const run = await add(["--dry-run"], { packageArg: "test-lib", from: lib });
+
+    expect(run.stdout).toContain("not listed until this build is in the store");
+    expect(run.stdout).not.toContain("already up to date");
   });
 
   it.each([
@@ -869,6 +893,19 @@ describe("init", () => {
     expect(run.stderr).toContain("Install failed. Run manually: npm install -D knarr@0.0.0-dev");
     expect(run.stdout).toContain('import knarr from "knarr/vite"');
     expect(await readFile(config, "utf-8")).toBe(content);
+  });
+
+  it.each([
+    ["vite.config.ts", "export default function config() {\n  return {};\n}\n", "plugins: [knarr()]"],
+    ["webpack.config.js", "module.exports = {};\n", "Add the Knarr plugin to webpack.config.js by hand"],
+    ["astro.config.mjs", "export default {};\n", "vite: { plugins: [knarr()] }"],
+  ])("lists the manual edit of %s in the JSON nextSteps", async (file, content, step) => {
+    await writeFile(join(consumer, file), content);
+    await installFakeNpm(0);
+
+    const run = await runCli(initCommand, ["--yes", "--role", "consumer"], { cwd: consumer });
+
+    expect(run.json.nextSteps).toContainEqual(expect.stringContaining(step));
   });
 
   it("previews a Vite consumer under --dry-run without writing", async () => {
