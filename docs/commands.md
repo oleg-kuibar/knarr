@@ -481,6 +481,7 @@ Checks performed:
 | Yarn linker | Yarn's `nodeLinker` mode is one Knarr supports (only on Yarn projects) |
 | Bundler | A bundler config was detected |
 | Vite integration | The Knarr Vite plugin is in the Vite config (only when a Vite, Vitest, Astro or Nuxt config was detected). For Astro and Nuxt, `--fix` leaves the config alone and the check prints the edit to make |
+| Webpack integration | The Knarr webpack plugin is in the webpack or rspack config (only when one was detected). `--fix` leaves the config alone and the check prints the lines to add |
 | Next.js integration: *package* | One per linked package: it is in `transpilePackages` (only when a Next.js config was detected) |
 | .gitignore | `.knarr/` is listed |
 | Postinstall restore | `package.json` restores links after installs |

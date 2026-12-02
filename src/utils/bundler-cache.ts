@@ -11,6 +11,7 @@ import { objectField, readJsonObject } from "./json.js";
 const CACHE_DIRS: Partial<Record<NonNullable<BundlerType>, string[]>> = {
   next: [".next/cache", ".next/dev/cache/webpack"],
   webpack: ["node_modules/.cache"],
+  rspack: ["node_modules/.cache/rspack"],
 };
 
 const VITE_CACHE_ROOTS = [join("node_modules", ".vite"), join(".angular", "cache"), join("node_modules", ".cache", "storybook")];

@@ -21,7 +21,7 @@ import {
 } from "../utils/paths.js";
 import { inspectProjectPackageManager } from "../utils/package-manager.js";
 import { hasPinnedKnarr, KNARR_DEV_DEPENDENCY } from "../utils/knarr-install.js";
-import { detectBundler, viteFrameworkInstructions } from "../utils/bundler-detect.js";
+import { detectBundler, manualPluginSetup } from "../utils/bundler-detect.js";
 import {
   ensureGitignore,
   ensureRestoreHook,
@@ -455,21 +455,20 @@ export async function runDoctorDiagnostics(
     }
   }
 
-  const frameworkInstructions = viteFrameworkInstructions(
+  const pluginSetup = await manualPluginSetup(
     bundler,
     resolvedPackageManager.formatCommand(resolvedPackageManager.installCommand(["knarr"], { dev: true }))
   );
-  if (frameworkInstructions && bundler.configFile) {
-    const { hasKnarrVitePlugin } = await import("../utils/vite-config.js");
-    const vite = await hasKnarrVitePlugin(bundler.configFile);
+  if (pluginSetup) {
+    const name = `${pluginSetup.integration} integration`;
     await addCheck(
-      vite.configured
-        ? { name: "Vite integration", status: "pass", message: "Knarr plugin configured" }
+      pluginSetup.configured
+        ? { name, status: "pass", message: "Knarr plugin configured" }
         : {
-            name: "Vite integration",
+            name,
             status: "warn",
-            message: frameworkInstructions,
-            unfixableReason: `doctor does not rewrite ${basename(bundler.configFile)}.`,
+            message: pluginSetup.instructions,
+            unfixableReason: `doctor does not rewrite ${basename(pluginSetup.configFile)}.`,
           }
     );
   }

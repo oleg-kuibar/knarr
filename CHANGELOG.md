@@ -29,6 +29,10 @@
 - A push that changes a linked package's entry file reaches the page in a running Vite dev server. Importers kept the old path until a restart.
 - The Vite plugin picks up a `knarr add` that runs while the dev server starts, and a first `knarr add` in a project without `.knarr/`. The file watcher could miss both.
 - A file watcher error, such as Windows `EBUSY` during a push, is logged instead of ending the Vite dev server.
+- A push that changes a linked package's entry file reaches a running webpack with the Knarr plugin. webpack kept the old entry file until a restart.
+- rspack 2 with its persistent cache builds the linked package after `knarr add`. It kept serving the original package, which it had cached before the link, also after a restart.
+- `knarr push` clears rspack's persistent cache, and recognises `webpack.config.mjs`, `.cjs`, `.mts` and `.cts`.
+- `knarr add`, `knarr use`, `knarr init` and `knarr doctor` ask for the Knarr plugin in webpack and rspack projects. `init` said no config was needed. `add` no longer prints the Astro or Nuxt lines when the plugin is already there, and lists manual plugin lines in `--json` output.
 
 ## 1.0.0-canary.8
 
