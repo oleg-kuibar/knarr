@@ -5,6 +5,7 @@ import { exists } from "./fs.js";
 import { normalizePath } from "./paths.js";
 import type { OwnRecord, PackageJson } from "../types.js";
 import { asPackageJson, isJsonObject, ownRecord, readJsonObject, type JsonObject } from "./json.js";
+import { parseYaml, type YamlValue } from "./yaml.js";
 
 export interface WorkspacePackage {
   name: string;
@@ -53,71 +54,31 @@ export async function findWorkspacePackageRoot(startDir: string): Promise<string
   return (await findWorkspaceRoot(startDir)) ?? await findPackageJsonWorkspaceRoot(startDir);
 }
 
-/**
- * Parse pnpm-workspace.yaml for catalog definitions.
- * Handles the flat key-value structure that catalogs use:
- *
- *   catalog:          (default catalog)
- *     react: ^18.0.0
- *
- *   catalogs:         (named catalogs)
- *     react17:
- *       react: ^17.0.0
- *
- * This is a minimal line-by-line parser — no YAML library needed since
- * catalogs only use flat string key-value pairs (no anchors, multiline, etc).
- */
+/** The catalogs `catalog:` specifiers resolve against, from pnpm-workspace.yaml. */
 export async function parseCatalogs(workspaceRoot: string): Promise<Catalogs> {
-  const result: Catalogs = { default: ownRecord(), named: ownRecord() };
-  const filePath = join(workspaceRoot, "pnpm-workspace.yaml");
-
-  let content: string;
-  try {
-    content = await readFile(filePath, "utf-8");
-  } catch {
-    return result;
+  const manifest = await readPnpmWorkspaceManifest(workspaceRoot);
+  const named: Catalogs["named"] = ownRecord();
+  const catalogs = manifest.get("catalogs");
+  if (catalogs instanceof Map) {
+    for (const [name, entries] of catalogs) named[name] = stringEntries(entries);
   }
+  const unnamed = manifest.get("catalog");
+  return { default: unnamed === undefined ? (named["default"] ?? ownRecord()) : stringEntries(unnamed), named };
+}
 
-  const lines = content.split(/\r?\n/);
-
-  let state: "top" | "default-catalog" | "named-catalogs" = "top";
-  let headerIndent: number | null = null;
-  let currentNamedCatalog: OwnRecord<string> | undefined;
-
-  for (const line of lines) {
-    if (line.trim() === "" || line.trim().startsWith("#")) continue;
-
-    const indent = line.length - line.trimStart().length;
-
-    if (indent === 0) {
-      state = line.startsWith("catalog:")
-        ? "default-catalog"
-        : line.startsWith("catalogs:") ? "named-catalogs" : "top";
-      headerIndent = null;
-      currentNamedCatalog = undefined;
-      continue;
-    }
-
-    if (state === "default-catalog") {
-      const kv = parseKeyValue(line);
-      if (kv) result.default[kv[0]] = kv[1];
-      continue;
-    }
-
-    if (state === "named-catalogs") {
-      headerIndent ??= indent;
-      if (indent <= headerIndent) {
-        const trimmed = line.trim();
-        currentNamedCatalog = trimmed.endsWith(":") ? ownRecord() : undefined;
-        if (currentNamedCatalog) result.named[trimmed.slice(0, -1)] = currentNamedCatalog;
-        continue;
-      }
-      const kv = parseKeyValue(line);
-      if (kv && currentNamedCatalog) currentNamedCatalog[kv[0]] = kv[1];
-    }
+function stringEntries(value: YamlValue): OwnRecord<string> {
+  const entries: OwnRecord<string> = ownRecord();
+  if (!(value instanceof Map)) return entries;
+  for (const [key, entry] of value) {
+    if (typeof entry === "string" && entry !== "") entries[key] = entry;
   }
+  return entries;
+}
 
-  return result;
+async function readPnpmWorkspaceManifest(workspaceRoot: string): Promise<Map<string, YamlValue>> {
+  const content = await readFile(join(workspaceRoot, "pnpm-workspace.yaml"), "utf-8").catch(() => "");
+  const manifest = parseYaml(content);
+  return manifest instanceof Map ? manifest : new Map<string, YamlValue>();
 }
 
 /**
@@ -129,12 +90,9 @@ export async function findWorkspacePackages(startDir: string): Promise<string[]>
   // Try pnpm-workspace.yaml first
   const pnpmRoot = await findWorkspaceRoot(startDir);
   if (pnpmRoot) {
-    const allPatterns = await parsePnpmWorkspacePackages(pnpmRoot);
-    const positive = allPatterns.filter((p) => !p.startsWith("!"));
-    const negations = allPatterns.filter((p) => p.startsWith("!")).map((p) => p.slice(1));
-    if (positive.length > 0) {
-      return resolveWorkspaceGlobs(pnpmRoot, positive, negations);
-    }
+    const packages = (await readPnpmWorkspaceManifest(pnpmRoot)).get("packages");
+    const patterns = Array.isArray(packages) ? packages.filter((p): p is string => typeof p === "string") : [];
+    if (patterns.some((p) => !p.startsWith("!"))) return resolveWorkspaceGlobs(pnpmRoot, patterns);
   }
 
   // Fall back to npm/yarn workspaces field in package.json
@@ -143,65 +101,10 @@ export async function findWorkspacePackages(startDir: string): Promise<string[]>
 
   try {
     const workspaces = workspacePatterns(await readJsonObject(join(rootDir, "package.json")));
-    if (workspaces.length === 0) return [];
-    const positive = workspaces.filter((p) => !p.startsWith("!"));
-    const negations = workspaces.filter((p) => p.startsWith("!")).map((p) => p.slice(1));
-    return resolveWorkspaceGlobs(rootDir, positive, negations);
+    return await resolveWorkspaceGlobs(rootDir, workspaces);
   } catch {
     return [];
   }
-}
-
-function parseFlowSequence(body: string): string[] {
-  return body
-    .split(",")
-    .map((item) => item.trim().replace(/^["']|["']$/g, ""))
-    .filter((item) => item !== "");
-}
-
-/**
- * Parse pnpm-workspace.yaml for the `packages:` field, in block or flow style.
- * Returns glob patterns like ["packages/*", "apps/*"].
- * Negation patterns (e.g., "!packages/internal") are preserved.
- */
-async function parsePnpmWorkspacePackages(workspaceRoot: string): Promise<string[]> {
-  const filePath = join(workspaceRoot, "pnpm-workspace.yaml");
-  let content: string;
-  try {
-    content = await readFile(filePath, "utf-8");
-  } catch {
-    return [];
-  }
-
-  const patterns: string[] = [];
-  let inPackages = false;
-
-  for (const line of content.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (trimmed === "" || trimmed.startsWith("#")) continue;
-
-    const indent = line.length - line.trimStart().length;
-    if (indent === 0) {
-      const flowSequence = trimmed.match(/^packages:\s*\[(.*)\]$/);
-      if (flowSequence) {
-        patterns.push(...parseFlowSequence(flowSequence[1] ?? ""));
-        inPackages = false;
-        continue;
-      }
-      inPackages = trimmed === "packages:";
-      continue;
-    }
-
-    if (inPackages && indent >= 2) {
-      // Lines like `  - "packages/*"` or `  - packages/*`
-      const match = trimmed.match(/^-\s+["']?([^"']+)["']?$/);
-      if (match?.[1]) {
-        patterns.push(match[1]);
-      }
-    }
-  }
-
-  return patterns;
 }
 
 function workspacePatterns(rootPkg: JsonObject): string[] {
@@ -258,74 +161,31 @@ async function findPackageJsonWorkspaceRoot(startDir: string): Promise<string | 
 }
 
 /**
- * Resolve workspace glob patterns to actual package directories.
- * Each pattern like "packages/*" is expanded to actual directories containing package.json.
- * Negation patterns (e.g., "packages/internal") are excluded from the results.
+ * The directories under `rootDir` that hold a package.json and match the workspace `patterns`.
  */
-async function resolveWorkspaceGlobs(rootDir: string, patterns: string[], negations: string[] = []): Promise<string[]> {
-  const results: string[] = [];
+async function resolveWorkspaceGlobs(rootDir: string, patterns: string[]): Promise<string[]> {
+  const isExcluded = picomatch(patterns.filter((p) => p.startsWith("!")).map((p) => cleanPattern(p.slice(1))));
+  const found = new Set<string>();
 
-  for (const pattern of patterns) {
-    // If pattern has a wildcard, expand it
-    if (pattern.includes("*")) {
-      // Find the static prefix before the first wildcard
-      const parts = pattern.split("/");
-      let staticPrefix = rootDir;
-      const globParts: string[] = [];
-      let foundGlob = false;
-      for (const part of parts) {
-        if (foundGlob || part.includes("*")) {
-          foundGlob = true;
-          globParts.push(part);
-        } else {
-          staticPrefix = join(staticPrefix, part);
-        }
-      }
-
-      if (globParts.length === 1 && globParts[0] === "*") {
-        // Simple case: "packages/*" → list immediate subdirs
-        try {
-          const entries = await readdir(staticPrefix, { withFileTypes: true });
-          for (const entry of entries) {
-            if (entry.isDirectory()) {
-              const pkgDir = join(staticPrefix, entry.name);
-              if (await exists(join(pkgDir, "package.json"))) {
-                results.push(pkgDir);
-              }
-            }
-          }
-        } catch {
-          // directory doesn't exist
-        }
-      } else {
-        // Complex glob: use picomatch
-        const isMatch = picomatch(pattern);
-        const candidates = await collectDirs(rootDir, 8);
-        for (const candidate of candidates) {
-          const rel = normalizePath(relative(rootDir, candidate));
-          if (isMatch(rel) && await exists(join(candidate, "package.json"))) {
-            results.push(candidate);
-          }
-        }
-      }
-    } else {
-      // Literal path
-      const pkgDir = resolve(rootDir, pattern);
-      if (await exists(join(pkgDir, "package.json"))) {
-        results.push(pkgDir);
-      }
+  for (const pattern of patterns.filter((p) => !p.startsWith("!")).map(cleanPattern)) {
+    const { base, glob, isGlob } = picomatch.scan(pattern);
+    const baseDir = resolve(rootDir, isGlob ? base : pattern);
+    const isMatch = isGlob ? picomatch(glob) : null;
+    const depth = glob.includes("**") ? 8 : glob.split("/").length;
+    const candidates = isMatch
+      ? (await collectDirs(baseDir, depth)).filter((dir) => isMatch(normalizePath(relative(baseDir, dir))))
+      : [baseDir];
+    for (const dir of candidates) {
+      if (isExcluded(normalizePath(relative(rootDir, dir)))) continue;
+      if (await exists(join(dir, "package.json"))) found.add(dir);
     }
   }
 
-  const unique = [...new Set(results)];
-  if (negations.length === 0) return unique;
+  return [...found];
+}
 
-  // Apply negation patterns to filter out excluded directories
-  const isExcluded = picomatch(negations);
-  return unique.filter((dir) => {
-    const rel = normalizePath(relative(rootDir, dir));
-    return !isExcluded(rel);
-  });
+function cleanPattern(pattern: string): string {
+  return pattern.replace(/^(?:\.\/+)+(?=.)/, "").replace(/(?<=.)\/+$/, "");
 }
 
 /** Collect directories up to a given depth */
@@ -458,33 +318,4 @@ export function buildReverseAdjacency(
     }
   }
   return reverse;
-}
-
-/** Parse a YAML key-value line like `  react: ^18.0.0` */
-function parseKeyValue(line: string): [string, string] | null {
-  const trimmed = line.trim();
-  const colonIdx = trimmed.indexOf(":");
-  if (colonIdx <= 0) return null;
-  const key = trimmed.slice(0, colonIdx).trim();
-  const value = stripYamlInlineComment(trimmed.slice(colonIdx + 1)).trim();
-  if (!key || !value) return null;
-  // Remove optional quotes around key and value
-  const unquotedKey = key.replace(/^["']|["']$/g, "");
-  const unquoted = value.replace(/^["']|["']$/g, "");
-  return [unquotedKey, unquoted];
-}
-
-function stripYamlInlineComment(value: string): string {
-  let quote: "\"" | "'" | null = null;
-  for (let i = 0; i < value.length; i++) {
-    const char = value[i];
-    if ((char === "\"" || char === "'") && value[i - 1] !== "\\") {
-      quote = quote === char ? null : quote ?? char;
-      continue;
-    }
-    if (!quote && char === "#" && (i === 0 || /\s/.test(value[i - 1] ?? ""))) {
-      return value.slice(0, i);
-    }
-  }
-  return value;
 }
