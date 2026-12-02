@@ -422,10 +422,36 @@ describe("denoIgnoresNodeModules", () => {
     ["deno.jsonc", '{\n  // npm packages\n  "imports": {}\n}', true, null],
     ["deno.jsonc", '{ "imports": {} }', false, 'deno.jsonc has no "nodeModulesDir" and there is no package.json, so Deno uses "none"'],
     ["deno.json", '{ "nodeModulesDir": "manual" }', false, null],
-  ])("%s %s with package.json %s gives %s", async (file, content, hasPackageJson, expected) => {
+    ["deno.jsonc", '{\n  // "nodeModulesDir": "auto",\n  "imports": {}\n}', true, null],
+    ["deno.jsonc", '{\n  // "nodeModulesDir": "auto",\n  "nodeModulesDir": "manual",\n}', true, null],
+    ["deno.jsonc", '{ /* "nodeModulesDir": "none" */ "nodeModulesDir": "manual" }', true, null],
+    ["deno.jsonc", '{ "tasks": { "x": "echo \\"nodeModulesDir\\": \\"auto\\"" }, }', true, null],
+    ["deno.json", '{ "compilerOptions": { "nodeModulesDir": "auto" }, "nodeModulesDir": "manual" }', true, null],
+    ["deno.json", '{ "nodeModulesDir": false }', true, 'deno.json sets "nodeModulesDir": false'],
+    ["deno.json", '{ "nodeModulesDir": true }', false, 'deno.json sets "nodeModulesDir": true'],
+    ["deno.json", '﻿{ "nodeModulesDir": "auto" }', true, 'deno.json sets "nodeModulesDir": "auto"'],
+    ["deno.json", '{ not json', false, null],
+  ])("%s %j with package.json %s gives %s", async (file, content, hasPackageJson, expected) => {
     await writeFile(join(tempDir, file), content);
     if (hasPackageJson) await writeFile(join(tempDir, "package.json"), "{}");
     expect(await denoIgnoresNodeModules(tempDir)).toBe(expected);
+  });
+
+  it("reads the setting from the workspace root over a member's own config", async () => {
+    const app = join(tempDir, "app");
+    await mkdir(app);
+    await writeFile(join(tempDir, "deno.json"), '{ "workspace": ["./app"], "nodeModulesDir": "auto" }');
+    await writeFile(join(app, "deno.json"), "{}");
+    await writeFile(join(app, "package.json"), "{}");
+    expect(await denoIgnoresNodeModules(app)).toBe(`${join("..", "deno.json")} sets "nodeModulesDir": "auto"`);
+  });
+
+  it("finds the nearest config in a parent directory", async () => {
+    const app = join(tempDir, "app");
+    await mkdir(app);
+    await writeFile(join(tempDir, "deno.jsonc"), '{ "nodeModulesDir": "none" }');
+    await writeFile(join(app, "package.json"), "{}");
+    expect(await denoIgnoresNodeModules(app)).toBe(`${join("..", "deno.jsonc")} sets "nodeModulesDir": "none"`);
   });
 
   it("says nothing without a Deno config", async () => {
