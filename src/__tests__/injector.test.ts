@@ -7,6 +7,7 @@ import { getStoreEntry } from "../core/store.js";
 import {
   backupExisting,
   checkMissingDeps,
+  findMissingDependencies,
   copyBackupIntoPlace,
   discardBackup,
   inject,
@@ -265,6 +266,27 @@ describe("checkMissingDeps", () => {
 
     expect((await checkMissingDeps(entry, consumer, "pnpm")).sort()).toEqual(["absent", "requiredPeer"]);
     expect((await checkMissingDeps(entry, consumer)).sort()).toEqual(["absent", "requiredPeer", "sibling"]);
+  });
+
+  it("ignores a dependency key that carries a version", async () => {
+    await pnpmConsumer();
+    const entry = await publishLib({
+      dependencies: { "react@16.0.0": "*", "@scope/pkg@1.0.0": "*", absent: "^1.0.0" },
+    });
+
+    expect(await checkMissingDeps(entry, consumer)).toEqual(["absent"]);
+  });
+
+  it("reports each missing dependency with the range the package declares", async () => {
+    const entry = await publishLib({
+      dependencies: { absent: "^1.2.0" },
+      peerDependencies: { requiredPeer: ">=18 <20" },
+    });
+
+    expect(await findMissingDependencies(entry, consumer)).toEqual([
+      { name: "absent", range: "^1.2.0" },
+      { name: "requiredPeer", range: ">=18 <20" },
+    ]);
   });
 
   it("reports nothing for a package without dependencies", async () => {

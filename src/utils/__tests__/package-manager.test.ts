@@ -171,5 +171,33 @@ describe("inspectProjectPackageManager", () => {
       resolved.installCommand(["left-pad && rm -rf /"])
     ).toThrow("Invalid package name");
     expect(() => resolved.installCommand([])).toThrow("No dependencies provided");
+    expect(() => resolved.installCommand(["knarr@latest && rm -rf /"])).toThrow(
+      "Invalid dependency range"
+    );
+    for (const range of ["workspace:*", "file:../x", "git+https://x/y.git", "npm:x@1", '1" & calc & "', "%PATH%", "1\ncalc", " "]) {
+      expect(() => resolved.installCommand([`left-pad@${range}`])).toThrow("Invalid dependency range");
+    }
+  });
+
+  it("pins an exact version, scoped or not", async () => {
+    const resolved = (
+      await inspectProjectPackageManager(projectDir)
+    ).resolve();
+
+    expect(
+      resolved.formatCommand(
+        resolved.installCommand(["knarr@1.0.0-canary.7", "@scope/lib@2.0.0"], { dev: true })
+      )
+    ).toBe("npm install -D knarr@1.0.0-canary.7 @scope/lib@2.0.0");
+  });
+
+  it("accepts semver ranges and dist-tags", async () => {
+    const resolved = (
+      await inspectProjectPackageManager(projectDir)
+    ).resolve();
+
+    expect(
+      resolved.installCommand(["a@^1.2.3", "b@~1.0.0-beta.1", "c@>=1 <2 || 3.x", "d@*", "e@latest"]).args
+    ).toEqual(["install", "a@^1.2.3", "b@~1.0.0-beta.1", "c@>=1 <2 || 3.x", "d@*", "e@latest"]);
   });
 });

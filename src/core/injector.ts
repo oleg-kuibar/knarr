@@ -389,6 +389,14 @@ export async function checkMissingDeps(
   consumerPath: string,
   pm?: PackageManager
 ): Promise<string[]> {
+  return (await findMissingDependencies(storeEntry, consumerPath, pm)).map((dep) => dep.name);
+}
+
+export async function findMissingDependencies(
+  storeEntry: StoreEntry,
+  consumerPath: string,
+  pm?: PackageManager
+): Promise<{ name: string; range: string }[]> {
   const pkg = await readPackageJson(storeEntry.packageDir);
   if (!pkg) return [];
 
@@ -401,16 +409,19 @@ export async function checkMissingDeps(
     ),
   };
 
-  if (Object.keys(allDeps).length === 0) return [];
-
-  const depNames = Object.keys(allDeps);
+  const deps = Object.entries(allDeps).filter(([name]) => !hasVersionSuffix(name));
   const results = await Promise.all(
-    depNames.map(async (dep) => ({
-      dep,
-      installed: await isDependencyInstalledForPackage(dep, storeEntry, consumerPath, pm),
+    deps.map(async ([name, range]) => ({
+      name,
+      range,
+      installed: await isDependencyInstalledForPackage(name, storeEntry, consumerPath, pm),
     }))
   );
-  return results.filter((r) => !r.installed).map((r) => r.dep);
+  return results.filter((r) => !r.installed).map(({ name, range }) => ({ name, range }));
+}
+
+function hasVersionSuffix(name: string): boolean {
+  return name.indexOf("@", 1) !== -1;
 }
 
 async function isDependencyInstalledForPackage(
