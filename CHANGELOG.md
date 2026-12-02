@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Linking over an installed package removes the directories its stale files leave empty. Linking a library over a registry copy of `expo-status-bar` left empty `android/`, `ios/` and `plugin/build/` folders behind.
+- The first `knarr add` or `knarr use` in a project whose `package.json` already has a `postinstall` script prints the "Existing postinstall script found" warning once instead of twice.
+
+### Docs
+
+- `docs/bundlers.md` covers Metro (React Native and Expo), Parcel, test runners and TypeScript build mode. Metro, Parcel and Jest need no config. Vitest needs the Knarr Vite plugin, and `tsc -b` does not see type changes in `node_modules`.
+
 ## 1.0.0-canary.7
 
 Eighth 1.0 release candidate, published under the `canary` dist-tag. It settles the surface that 1.0 freezes. The `--json` keys follow one naming rule, `readConsumerState()` says when it can't trust the state file, a missing entry point stops a publish, the public API is trimmed to what `docs/api.md` documents, `doPushAll()` returns what it pushed, `doctor --fix` no longer reports a failed repair as done, a failed command runs its cleanup before it exits 1, an error's suggestion prints on stderr where `--json` keeps it, the NDJSON stream carries only `push` events, and the Vite and Webpack plugins reload reliably after a link, including in WebContainers.

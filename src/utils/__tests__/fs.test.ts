@@ -307,6 +307,39 @@ describe("incrementalCopy", () => {
     expect(await exists(join(dest, "old.txt"))).toBe(false);
   });
 
+  it("removes directories that removed files leave empty, and keeps the rest", async () => {
+    const src = join(tempDir, "src");
+    const dest = join(tempDir, "dest");
+    await mkdir(join(src, "dist"), { recursive: true });
+    await mkdir(join(dest, "android", "src", "main"), { recursive: true });
+    await mkdir(join(dest, "dist"), { recursive: true });
+    await mkdir(join(dest, "empty-before"), { recursive: true });
+    await writeFile(join(src, "dist", "index.js"), "new");
+    await writeFile(join(dest, "android", "src", "main", "Module.kt"), "old");
+    await writeFile(join(dest, "dist", "stale.js"), "old");
+
+    await incrementalCopy(src, dest);
+
+    expect(await exists(join(dest, "android"))).toBe(false);
+    expect(await readFile(join(dest, "dist", "index.js"), "utf-8")).toBe("new");
+    expect(await exists(join(dest, "empty-before"))).toBe(true);
+  });
+
+  it("keeps emptied directories under --dry-run", async () => {
+    const src = join(tempDir, "src");
+    const dest = join(tempDir, "dest");
+    await mkdir(src, { recursive: true });
+    await mkdir(join(dest, "ios"), { recursive: true });
+    await writeFile(join(src, "a.txt"), "aaa");
+    await writeFile(join(dest, "ios", "Module.swift"), "old");
+    process.argv = [...originalArgv, "--dry-run"];
+    initFlags();
+
+    await incrementalCopy(src, dest);
+
+    expect(await exists(join(dest, "ios", "Module.swift"))).toBe(true);
+  });
+
   it("keeps a nested node_modules the package manager owns", async () => {
     const src = join(tempDir, "src");
     const dest = join(tempDir, "dest");

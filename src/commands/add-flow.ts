@@ -202,8 +202,7 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
   };
   await addLink(consumerPath, packageName, linkEntry);
   await registerConsumer(packageName, consumerPath).catch(warnOnRefusedRegistryWrite);
-  // Keep installs from silently dropping the link (refreshes the recorded CLI path).
-  await ensureRestoreHook(consumerPath);
+  if (!needsInit) await ensureRestoreHook(consumerPath);
   await warnIfUndeclared(consumerPath, packageName);
 
   const nextSteps = sourcePath

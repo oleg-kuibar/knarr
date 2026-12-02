@@ -191,6 +191,28 @@ No config needed. Watch mode picks up mtime changes on resolved files:
 rollup -c --watch
 ```
 
+## Parcel
+
+No config needed. Parcel's watcher sees the copied files, and `parcel build` reads them fresh.
+
+## Metro (React Native, Expo)
+
+No config needed. Metro does not follow symlinks out of the project, which is why `npm link` and `yarn link` break React Native apps. Knarr's copies are real files inside the project, so Metro resolves and watches them like any other dependency. Pushes, new files, new `exports` subpaths, and `knarr remove` reach a running Metro server without `--clear`, on npm and pnpm.
+
+Metro resolves the `react-native` field before `main`, so keep it pointing at a file your package publishes.
+
+## Test runners
+
+| Runner | Config needed | Notes |
+|---|---|---|
+| Vitest | Knarr Vite plugin | Without it, `vitest --watch` keeps reporting results for the old code after a push. Add `knarr()` to `plugins` in `vitest.config.*`, or rely on `vite.config.*` when Vitest uses it. |
+| Jest | None | Jest reads the copied files on each run, and its transform cache keys on file contents, so the next run uses the pushed code. |
+| `node --watch` | None | Node restarts when an imported file changes. |
+
+## TypeScript
+
+`tsc --watch` and `tsc --noEmit` pick up changed `.d.ts` files. `tsc -b` (build mode) does not: its up-to-date check covers only the project's own inputs, so a type change in `node_modules` is invisible until something in the project changes. Use `tsc --noEmit` to type-check against a linked package, or run `tsc -b --force`.
+
 ## Summary
 
 ```mermaid
@@ -223,3 +245,5 @@ graph LR
 | esbuild | None | Poll-based watch sees mtime changes |
 | Turbopack | None | Files are inside project root |
 | Rollup | None | Watch mode tracks resolved files |
+| Parcel | None | Watcher sees the copied files |
+| Metro | None | Files are real and inside the project |
