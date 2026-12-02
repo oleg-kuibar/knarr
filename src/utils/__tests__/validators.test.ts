@@ -1,10 +1,54 @@
 import { describe, it, expect } from "vitest";
 import {
   isKnarrMeta,
+  isRegistryRange,
   isLinkEntry,
   parseConsumerState,
   parseConsumersRegistry,
 } from "../validators.js";
+
+describe("isRegistryRange", () => {
+  it.each(["1.2.3", "^1.0.0", "~1.2", ">=1.0.0 <2.0.0", "1.x || 2.x", "*", "latest", "1.0.0-beta.1+build.5", "1.0.0 - 2.0.0"])(
+    "accepts %j",
+    (range) => {
+      expect(isRegistryRange(range)).toBe(true);
+    }
+  );
+
+  it.each([
+    "",
+    "   ",
+    ".",
+    "..",
+    ".hidden",
+    "../lib",
+    "-1.0.0",
+    " 1.0.0",
+    "workspace:*",
+    "catalog:",
+    "file:../lib",
+    "link:../lib",
+    "git+https://example.com/x.git",
+    "github:user/repo",
+    "user/repo#main",
+    "npm:left-pad@1.3.0",
+    "https://example.com/x.tgz",
+    "1.0.0 && calc",
+    '1.0.0" & calc & "',
+    "%COMSPEC%",
+    "!PATH!",
+    "$(calc)",
+    "`calc`",
+    "1.0.0;calc",
+    "1.0.0\ncalc",
+    "1.0.0\rcalc",
+    "1.0.0\u0000",
+    "1.0.0 --registry=https://evil.example",
+    "x".repeat(257),
+  ])("rejects %j", (range) => {
+    expect(isRegistryRange(range)).toBe(false);
+  });
+});
 
 describe("isKnarrMeta", () => {
   it("returns true for valid meta", () => {

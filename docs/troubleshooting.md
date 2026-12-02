@@ -89,7 +89,7 @@ pnpm install
 knarr restore
 ```
 
-2. Check that the package is actually installed via pnpm before linking with Knarr. Knarr injects into an existing `node_modules/<pkg>` directory -- it does not create one from scratch.
+2. Check that the package is installed via pnpm. If the app declares it, Knarr writes into its virtual-store copy and recreates a missing `node_modules/<pkg>` symlink. If the app does not depend on the package yet, Knarr creates a plain `node_modules/<pkg>` directory, which works but is not a pnpm-managed install. If the app declares the package and the virtual store lacks it, Knarr warns and does the same; run `pnpm install` and `knarr add <pkg>` to fix that.
 
 3. Run `knarr doctor` to verify detection:
 

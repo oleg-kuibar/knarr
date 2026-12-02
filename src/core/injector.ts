@@ -7,6 +7,7 @@ import { getNodeModulesPackagePath, getConsumerBackupPath } from "../utils/paths
 import {
   INJECTED_MARKER,
   atomicWriteFile,
+  diffTrees,
   incrementalCopy,
   removeDir,
   ensureDir,
@@ -17,6 +18,8 @@ import {
   isPathInside,
   resolvesInside,
 } from "../utils/fs.js";
+import type { TreeDiff } from "../utils/fs.js";
+import { getStoreEntry } from "./store.js";
 import { createBinLinks, removeBinLinks } from "../utils/bin-linker.js";
 import { isDryRun, verbose } from "../utils/logger.js";
 import { recordMutation } from "../utils/dry-run.js";
@@ -168,6 +171,46 @@ export async function linkedTargetIsKnarrCopy(
   );
   if (!(await exists(join(installedDir, "package.json")))) return true;
   return isInjectedCopy(installedDir);
+}
+
+const DRIFT_PATHS_SHOWN = 3;
+
+export type CopyDrift =
+  | { kind: "differs"; detail: string }
+  | { kind: "unreadable"; reason: string };
+
+/**
+ * What differs between a linked package's installed copy and the store entry it was
+ * injected from, or `null` when the copy matches. `differs` names the first few paths per
+ * kind; it uses the comparison `inject()` runs, so `knarr restore` repairs exactly what it
+ * reports. `unreadable` carries the error that stopped the comparison. Either result is
+ * dropped as `null` when the store entry was republished while the comparison ran.
+ */
+export async function describeCopyDrift(entry: StoreEntry, installedDir: string): Promise<CopyDrift | null> {
+  let drift: CopyDrift | null;
+  try {
+    const detail = summarizeTreeDiff(await diffTrees(entry.packageDir, installedDir));
+    drift = detail === null ? null : { kind: "differs", detail };
+  } catch (err) {
+    drift = { kind: "unreadable", reason: err instanceof Error ? err.message : String(err) };
+  }
+  const current = await getStoreEntry(entry.name, entry.version);
+  return current?.meta.contentHash === entry.meta.contentHash ? drift : null;
+}
+
+function summarizeTreeDiff({ missing, modified, extra }: TreeDiff): string | null {
+  const parts = [
+    { label: "missing", paths: missing },
+    { label: "modified", paths: modified },
+    { label: "unexpected", paths: extra },
+  ]
+    .filter(({ paths }) => paths.length > 0)
+    .map(({ label, paths }) => {
+      const shown = [...paths].sort().slice(0, DRIFT_PATHS_SHOWN).map((p) => p.replaceAll("\\", "/"));
+      const more = paths.length > shown.length ? `, +${paths.length - shown.length} more` : "";
+      return `${paths.length} ${label} (${shown.join(", ")}${more})`;
+    });
+  return parts.length === 0 ? null : parts.join(", ");
 }
 
 /**
@@ -346,6 +389,14 @@ export async function checkMissingDeps(
   consumerPath: string,
   pm?: PackageManager
 ): Promise<string[]> {
+  return (await findMissingDependencies(storeEntry, consumerPath, pm)).map((dep) => dep.name);
+}
+
+export async function findMissingDependencies(
+  storeEntry: StoreEntry,
+  consumerPath: string,
+  pm?: PackageManager
+): Promise<{ name: string; range: string }[]> {
   const pkg = await readPackageJson(storeEntry.packageDir);
   if (!pkg) return [];
 
@@ -358,16 +409,19 @@ export async function checkMissingDeps(
     ),
   };
 
-  if (Object.keys(allDeps).length === 0) return [];
-
-  const depNames = Object.keys(allDeps);
+  const deps = Object.entries(allDeps).filter(([name]) => !hasVersionSuffix(name));
   const results = await Promise.all(
-    depNames.map(async (dep) => ({
-      dep,
-      installed: await isDependencyInstalledForPackage(dep, storeEntry, consumerPath, pm),
+    deps.map(async ([name, range]) => ({
+      name,
+      range,
+      installed: await isDependencyInstalledForPackage(name, storeEntry, consumerPath, pm),
     }))
   );
-  return results.filter((r) => !r.installed).map((r) => r.dep);
+  return results.filter((r) => !r.installed).map(({ name, range }) => ({ name, range }));
+}
+
+function hasVersionSuffix(name: string): boolean {
+  return name.indexOf("@", 1) !== -1;
 }
 
 async function isDependencyInstalledForPackage(
