@@ -136,7 +136,7 @@ Flags:
 | `--build <cmd>` | Build command to run before publishing `--from` |
 | `--skip-build` | Skip build auto-detection before publishing `--from` |
 | `--no-check` | Skip pre-flight validation checks before publishing `--from` |
-| `-y, --yes` | Auto-accept prompts (install missing deps without asking) |
+| `-y, --yes` | Auto-accept prompts (install missing deps without asking; required to install them under `--json`) |
 
 Under the hood:
 
@@ -146,12 +146,12 @@ Under the hood:
 4. Copies files from store into `node_modules/`, after writing a `.knarr-injected` marker file there
 5. Creates `.bin/` entries if the package has a `bin` field, skipping with a warning any name already owned by another package
 6. Records the link in `.knarr/state.json` and `~/.knarr/consumers.json`
-7. **Prompts to install** missing transitive dependencies (use `--yes` to auto-install)
+7. **Prompts to install** missing transitive dependencies at the range the package declares, such as `left-pad@^1.0.0` (use `--yes` to auto-install). A dependency that is a local package, either in the store or a member of the library's workspace, is not fetched from the registry; Knarr prints the `knarr add` command that links it instead. A dependency whose range uses a protocol (`workspace:`, `catalog:`, `file:`, `link:`, `npm:`, git or a URL) is not installed; Knarr asks you to install it yourself. After any install, Knarr re-applies the project's other links, because `npm install` removes packages that are not in `package.json`
 8. **Auto-injects** the Knarr Vite plugin into your Vite config if detected
 
 The `.knarr-injected` marker is how `remove`, `restore`, `push` and `update` tell a Knarr copy apart from one your package manager installed. Leave it alone. Deleting it makes Knarr treat its own copy as your package manager's and back it up over the original. A reinstall replaces the whole directory and removes the marker with it, which is exactly what Knarr needs to see.
 
-JSON output: `{ package, version, copied, skipped, binLinkCount, elapsed, buildCmd, buildRan, buildSkipped, nextSteps }`. `buildCmd` is `null` when no build was configured or detected.
+JSON output: `{ package, version, copied, skipped, binLinkCount, elapsed, buildCmd, buildRan, buildSkipped, nextSteps, missingDependencies }`. `buildCmd` is `null` when no build was configured or detected. `missingDependencies` lists each dependency the package needs that the project lacks, as `{ name, range, status }`. `status` is `installed`, `failed` (the install ran and failed), `skipped` (not confirmed), `local` (link it with `knarr add`) or `manual` (its range is not one Knarr installs). Under `--json` Knarr does not prompt, so without `--yes` every installable dependency is `skipped`, and the install command prints on stderr. The package manager's own output goes to stderr too, so stdout stays one JSON document. When Knarr can't rewrite a bundler or Tailwind config, such as a wrapped `next.config`, it leaves the file alone, warns on stderr and lists the manual step first in `nextSteps`.
 
 ---
 
