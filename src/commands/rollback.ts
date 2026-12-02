@@ -2,8 +2,7 @@ import { defineCommand } from "citty";
 import { resolve } from "node:path";
 import { consola } from "../utils/console.js";
 import { pc } from "../utils/colors.js";
-import { listHistory, restoreHistoryEntry, resolveHistoryLimit } from "../core/history.js";
-import { getStoreEntry } from "../core/store.js";
+import { listHistory, restoreHistoryEntry, resolveHistoryLimit, withStoreEntryLock } from "../core/history.js";
 import { resolvePublishManifest } from "../core/publisher.js";
 import { pushStoreEntry } from "../core/push-engine.js";
 import type { PushSummary } from "../core/push-engine.js";
@@ -66,7 +65,8 @@ export default defineCommand({
       throw new UserError("package.json missing name or version field");
     }
 
-    const entries = await listHistory(pkg.name, pkg.version);
+    const { name, version } = pkg;
+    const entries = await withStoreEntryLock(name, version, () => listHistory(name, version));
     if (entries.length === 0) {
       consola.info("No build history available");
       outputRollback({ rolledBack: false });
@@ -124,29 +124,21 @@ export default defineCommand({
       return;
     }
 
-    consola.success(
-      `Restored ${pkg.name}@${pkg.version} to build ${targetBuildId}`
-    );
+    const label = `${pkg.name}@${pkg.version} to build ${targetBuildId}`;
+    if (isDryRun()) consola.info(`Dry-run: would restore ${label}`);
+    else consola.success(`Restored ${label}`);
 
     let pushSummary: PushSummary | null = null;
     let pushError: string | undefined;
 
     // Auto-push to all consumers
     try {
-      const entry = await getStoreEntry(pkg.name, pkg.version);
-      if (entry) {
-        pushSummary = await pushStoreEntry(entry, {
-          force: true,
-          emitOutput: false,
-        });
-        if (pushSummary.failedConsumerCount > 0) {
-          process.exitCode = 1;
-        }
-      } else {
-        pushError = `Store entry missing after rollback for ${pkg.name}@${pkg.version}`;
-        consola.warn(pushError);
-        process.exitCode = 1;
-      }
+      const { packageDir: restoredDir, ...meta } = restored;
+      pushSummary = await pushStoreEntry(
+        { name: pkg.name, version: pkg.version, packageDir: restoredDir, meta },
+        { force: true, emitOutput: false }
+      );
+      if (pushSummary.failedConsumerCount > 0) process.exitCode = 1;
     } catch (err) {
       pushError = err instanceof Error ? err.message : String(err);
       consola.warn(

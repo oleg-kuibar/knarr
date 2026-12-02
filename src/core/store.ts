@@ -58,7 +58,7 @@ export async function findStoreEntry(
   );
 }
 
-const PUBLISH_TEMP_SUFFIX = /\.(?:tmp-\d+|old)-(\d{13})$/;
+const PUBLISH_TEMP_SUFFIX = /\.(?:tmp-\d+|old|restore-old-\d+)-(\d{13})$/;
 
 export function publishTempDir(finalDir: string, kind: "tmp" | "old"): string {
   const owner = kind === "tmp" ? `tmp-${process.pid}` : "old";
@@ -68,6 +68,11 @@ export function publishTempDir(finalDir: string, kind: "tmp" | "old"): string {
 export function publishTempDirStartedAt(dirName: string): number | null {
   const startedAt = PUBLISH_TEMP_SUFFIX.exec(dirName)?.[1];
   return startedAt === undefined ? null : Number(startedAt);
+}
+
+export async function isOnlyCopyOfEntry(storeDirPath: string): Promise<boolean> {
+  const entryDir = storeDirPath.replace(/\.old-\d{13}$/, "");
+  return entryDir !== storeDirPath && !(await exists(entryDir));
 }
 
 function parseStoreDirName(dirName: string): { name: string; version: string } | null {
