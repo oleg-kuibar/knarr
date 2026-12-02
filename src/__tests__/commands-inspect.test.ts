@@ -331,9 +331,30 @@ describe("knarr check", () => {
       {
         code: "MISSING_PATH",
         severity: "error",
-        message: '"main" points to "dist/missing.js" which does not exist',
+        message: '"main" points to "dist/missing.js" which is not in the published files',
       },
     ]);
+  });
+
+  it("exits 1 when main points into src while files publishes only dist", async () => {
+    await mkdir(join(sb.lib, "src"), { recursive: true });
+    await writeFile(join(sb.lib, "src", "index.js"), "export {};");
+    await writeJson(join(sb.lib, "package.json"), { name: "test-lib", version: "1.0.0", type: "module", files: ["dist"], main: "./src/index.js" });
+
+    const run = await runCli(checkCommand, [sb.lib], { cwd: sb.consumer });
+    expect(run.exitCode).toBe(1);
+    expect(run.json).toEqual({
+      passed: false,
+      issues: [{ code: "MISSING_PATH", severity: "error", message: '"main" points to "./src/index.js" which is not in the published files' }],
+    });
+  });
+
+  it("passes when main is in the published files", async () => {
+    await writeJson(join(sb.lib, "package.json"), { name: "test-lib", version: "1.0.0", files: ["dist"], main: "./dist/index.js" });
+
+    const run = await runCli(checkCommand, [sb.lib], { cwd: sb.consumer });
+    expect(run.exitCode).toBeUndefined();
+    expect(run.json).toEqual({ issues: [], passed: true });
   });
 
   it("exits 1 with BIN_PATH_MISSING when a bin target does not exist", async () => {

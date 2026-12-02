@@ -579,7 +579,7 @@ JSON output: `{ rolledBack, buildId, pushSucceeded, pushSummary, pushError }`. `
 
 ## `knarr check`
 
-Validate package configuration before publishing. Checks that entry points, exports paths, types, and bin paths exist on disk.
+Validate package configuration before publishing. Checks that entry points, exports paths, types, and bin paths are in the files the package publishes.
 
 ```bash
 knarr check                # check current directory
@@ -592,18 +592,20 @@ Checks performed:
 |---|---|---|
 | `NO_PACKAGE_JSON` | error | The directory has a package.json |
 | `INVALID_PACKAGE_JSON` | error | The package.json parses as JSON |
-| `MISSING_PATH` | error | `main`, `module`, `types`, `typings` and a string `exports` resolve to a file |
-| `EXPORTS_PATH_MISSING` | error | Every target in the `exports` map resolves on disk |
-| `BIN_PATH_MISSING` | error | `bin` entry points exist on disk |
+| `MISSING_PATH` | error | `main`, `module`, `types`, `typings`, a string `react-native` and a string `exports` resolve to a published file |
+| `EXPORTS_PATH_MISSING` | error | Every target in the `exports` map resolves to a published file |
+| `BIN_PATH_MISSING` | error | `bin` entry points are published |
 | `EMPTY_FILES` | warn | `files` field is present in package.json |
 | `TYPES_CONDITION_ORDER` | warn | `types` condition comes before `import`/`require`/`default` |
 
-Paths are checked against the tree that will be published. `publishConfig.main`, `publishConfig.exports` and the other path overrides win over the top-level fields, and a `publishConfig.directory` is checked from that directory, using its own package.json when it has one.
+Paths are checked against the files that will be published, the same list `npm pack` produces. A file that exists on disk but that `files` or `.npmignore` leaves out is an error, so `main: "./src/index.js"` next to `files: ["dist"]` fails. `publishConfig.main`, `publishConfig.exports` and the other path overrides win over the top-level fields, and a `publishConfig.directory` is checked from that directory, using its own package.json when it has one.
 
 A path counts as resolved the way the runtime resolves it, not as a literal file name:
 
 - `main` and `module` resolve as the path itself, with a `.js`, `.json` or `.node` extension added, or as a directory holding `index` with one of those extensions. So `main: "lib/index"` and `module: "lib"` are fine.
 - `types` and `typings` resolve the same way with `.d.ts`, so `typings: "types/index"` is fine.
+- `react-native` resolves the way Metro resolves it: the path itself, or with a `.js`, `.jsx`, `.ts`, `.tsx`, `.json`, `.mjs` or `.cjs` extension, optionally after an `.ios`, `.android` or `.native` suffix, or as a directory holding such an `index`. The object form of `react-native` is not checked.
+- A leading `./` and Windows `\` separators are ignored when a path is compared with the published files.
 - An `exports` target containing `*` is checked only as far as the directory in front of the `*`, because the rest is substituted per subpath. A target ending in `/` is checked as a directory.
 - An `exports` target that is an array is an error only when none of its entries resolve, because the runtime needs one. A `null` target is not exported and is never an error.
 

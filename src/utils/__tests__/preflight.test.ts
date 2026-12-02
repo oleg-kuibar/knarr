@@ -86,11 +86,11 @@ describe("runPreflightChecks", () => {
   it("errors for each top-level entry field that points nowhere", async () => {
     await writePackage({ name: "x", files: ["dist"], main: "dist/a.js", module: "dist/b.mjs", typings: "dist/c.d.ts", exports: "./dist/d.js", bin: "dist/e.js" });
     expect(await messages()).toEqual([
-      '"main" points to "dist/a.js" which does not exist',
-      '"module" points to "dist/b.mjs" which does not exist',
-      '"typings" points to "dist/c.d.ts" which does not exist',
-      '"exports" points to "./dist/d.js" which does not exist',
-      '"bin" points to "dist/e.js" which does not exist',
+      '"main" points to "dist/a.js" which is not in the published files',
+      '"module" points to "dist/b.mjs" which is not in the published files',
+      '"typings" points to "dist/c.d.ts" which is not in the published files',
+      '"exports" points to "./dist/d.js" which is not in the published files',
+      '"bin" points to "dist/e.js" which is not in the published files',
     ]);
     expect(await codes()).toEqual([
       "MISSING_PATH",
@@ -108,7 +108,7 @@ describe("runPreflightChecks", () => {
       {
         code: "BIN_PATH_MISSING",
         severity: "error",
-        message: '"bin.x-cli" points to "dist/cli.js" which does not exist',
+        message: '"bin.x-cli" points to "dist/cli.js" which is not in the published files',
       },
     ]);
   });
@@ -139,6 +139,11 @@ describe("runPreflightChecks", () => {
     expect(await codes()).toEqual([]);
   });
 
+  it("reports entry points as missing when publishConfig.directory does not exist yet", async () => {
+    await writePackage({ name: "x", files: ["out"], main: "index.js", publishConfig: { directory: "out" } });
+    expect(await codes()).toEqual(["MISSING_PATH"]);
+  });
+
   it("resolves types through its index and ignores typings when types is a string", async () => {
     await writePackage({ name: "x", files: ["dist"], types: "dist", typings: "missing.d.ts" }, ["dist/index.d.ts"]);
     expect(await codes()).toEqual([]);
@@ -146,7 +151,7 @@ describe("runPreflightChecks", () => {
 
   it("errors when no candidate for types exists", async () => {
     await writePackage({ name: "x", files: ["dist"], types: "dist", typings: "missing.d.ts" }, ["dist/index.js"]);
-    expect(await messages()).toEqual(['"types" points to "dist" which does not exist']);
+    expect(await messages()).toEqual(['"types" points to "dist" which is not in the published files']);
   });
 
   it("accepts extensionless main, module and typings the way Node and TypeScript resolve them", async () => {
@@ -179,7 +184,7 @@ describe("runPreflightChecks", () => {
   it("errors when a wildcard export's static directory is missing", async () => {
     await writePackage({ name: "x", files: ["dist"], exports: { "./*": "./nope/*.js" } }, ["dist/a.js"]);
     expect(await messages()).toEqual([
-      'exports["./*"] points to "./nope/*.js" which does not exist',
+      'exports["./*"] points to "./nope/*.js" which is not in the published files',
     ]);
   });
 
@@ -221,8 +226,8 @@ describe("runPreflightChecks", () => {
       ["dist/a.js"],
     );
     expect(await messages()).toEqual([
-      'exports["."] points to "./dist/missing.js" which does not exist',
-      'exports["./c"].import points to "./dist/missing.mjs" which does not exist',
+      'exports["."] points to "./dist/missing.js" which is not in the published files',
+      'exports["./c"].import points to "./dist/missing.mjs" which is not in the published files',
     ]);
   });
 
@@ -237,9 +242,9 @@ describe("runPreflightChecks", () => {
       },
     });
     expect(await messages()).toEqual([
-      'exports["./a"] points to "./dist/a.js" which does not exist',
-      'exports["./b"].import points to "./dist/b.mjs" which does not exist',
-      'exports["./b"].require points to "./dist/b.cjs" which does not exist',
+      'exports["./a"] points to "./dist/a.js" which is not in the published files',
+      'exports["./b"].import points to "./dist/b.mjs" which is not in the published files',
+      'exports["./b"].require points to "./dist/b.cjs" which is not in the published files',
     ]);
   });
 
@@ -258,9 +263,50 @@ describe("runPreflightChecks", () => {
     expect(await codes()).toEqual([]);
   });
 
+  it("errors when main exists on disk but files leaves it out of the published files", async () => {
+    await writePackage(
+      { name: "x", type: "module", main: "./src/index.js", types: "src/index.d.ts", files: ["dist"] },
+      ["src/index.js", "src/index.d.ts", "dist/index.js"],
+    );
+    expect(await runPreflightChecks(dir)).toEqual([
+      { code: "MISSING_PATH", severity: "error", message: '"main" points to "./src/index.js" which is not in the published files' },
+      { code: "MISSING_PATH", severity: "error", message: '"types" points to "src/index.d.ts" which is not in the published files' },
+    ]);
+  });
+
+  it("errors when an exports target or its wildcard directory is left out of the published files", async () => {
+    await writePackage(
+      { name: "x", files: ["dist"], exports: { ".": "./src/index.js", "./*": "./src/*.js", "./dist": "./dist/a.js" } },
+      ["src/index.js", "src/b.js", "dist/a.js"],
+    );
+    expect(await codes()).toEqual(["EXPORTS_PATH_MISSING", "EXPORTS_PATH_MISSING"]);
+  });
+
+  it("matches declared paths with a leading ./ or Windows separators against the published files", async () => {
+    await writePackage(
+      { name: "x", files: ["dist"], main: String.raw`.\dist\index.js`, types: "./dist/", exports: { ".": "./dist/index.js", "./*": "./dist/*" } },
+      ["dist/index.js", "dist/index.d.ts"],
+    );
+    expect(await codes()).toEqual([]);
+  });
+
+  it("checks a string react-native field the way Metro resolves it and ignores the object form", async () => {
+    await writePackage({ name: "x", files: ["dist"], main: "dist/index.js", "react-native": "./dist/nope.js" }, ["dist/index.js"]);
+    expect(await messages()).toEqual(['"react-native" points to "./dist/nope.js" which is not in the published files']);
+
+    await writePackage({ name: "x", files: ["dist"], main: "dist/index.js", "react-native": "./src/index.ts" }, ["src/index.ts"]);
+    expect(await messages()).toEqual(['"react-native" points to "./src/index.ts" which is not in the published files']);
+
+    await writePackage({ name: "x", files: ["src"], main: "src/index.js", "react-native": "src/index" }, ["src/index.js", "src/index.native.tsx"]);
+    expect(await codes()).toEqual([]);
+
+    await writePackage({ name: "x", files: ["dist"], main: "dist/index.js", "react-native": { "./dist/index.js": "./dist/gone.js" } });
+    expect(await codes()).toEqual([]);
+  });
+
   it("checks each named bin and skips non-string values", async () => {
     await writePackage({ name: "x", files: ["bin"], bin: { good: "bin/good.js", bad: "bin/bad.js", odd: 42 } }, ["bin/good.js"]);
-    expect(await messages()).toEqual(['"bin.bad" points to "bin/bad.js" which does not exist']);
+    expect(await messages()).toEqual(['"bin.bad" points to "bin/bad.js" which is not in the published files']);
   });
 });
 

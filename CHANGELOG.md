@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Fixed
+
+- `knarr check` and the pre-flight before `knarr publish`, `knarr push`, `knarr add --from` and `knarr use` now check entry points against the files `npm pack` publishes, not the package directory. `main: "./src/index.js"` next to `files: ["dist"]` passed, and the consumer then got `ERR_MODULE_NOT_FOUND`; a `types` that `files` left out passed the same way. Both now fail with the field and the path. The top-level `react-native` field is checked too, when it is a string, because Metro prefers it over `main`. The message for a missing path now reads "which is not in the published files" instead of "which does not exist".
 ### Fixes
 
 - `knarr migrate` restores the range yalc replaced (`yalc.lock`'s `replaced`) instead of deleting the dependency from `package.json`. A `replaced` value that is not a plain version range or dist-tag is ignored with a warning, and the entry is removed as before.
