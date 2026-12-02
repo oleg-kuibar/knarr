@@ -59,6 +59,7 @@ function makeEnv(): NodeJS.ProcessEnv {
     ...process.env,
     KNARR_HOME: KNARRHome,
     CI: "1",
+    pnpm_config_fetch_timeout: "15000",
     // Force no color to simplify output assertions
     NO_COLOR: "1",
     FORCE_COLOR: "0",
