@@ -220,10 +220,10 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
       marked: true,
       configEdits,
     };
+    await registerConsumer(packageName, consumerPath).catch(warnOnRefusedRegistryWrite);
     await addLink(consumerPath, packageName, linkEntry);
     return { result, manualSteps };
   });
-  await registerConsumer(packageName, consumerPath).catch(warnOnRefusedRegistryWrite);
   if (installRan && !isDryRun()) {
     await relinkAfterInstall(consumerPath, projectPackageManager, packageName);
   }

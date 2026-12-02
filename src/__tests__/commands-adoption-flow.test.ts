@@ -465,11 +465,10 @@ describe("add: missing transitive dependencies", () => {
     expect((await add([], { packageArg: "test-lib" })).exitCode).toBeUndefined();
     await libWithDependency();
     const bin = await tempDir("fake-npm");
-    const lockDir = join(".knarr", "test-lib.link.lk");
     if (platform() === "win32") {
-      await writeFile(join(bin, "npm.cmd"), `@if exist "${lockDir}" exit /b 1\r\n@exit /b 0\r\n`);
+      await writeFile(join(bin, "npm.cmd"), `@dir /b "%KNARR_HOME%\\locks" 2>nul | findstr . >nul && exit /b 1\r\n@exit /b 0\r\n`);
     } else {
-      await writeFile(join(bin, "npm"), `#!/bin/sh\n[ -e "${lockDir}" ] && exit 1\nexit 0\n`);
+      await writeFile(join(bin, "npm"), `#!/bin/sh\n[ -n "$(ls "$KNARR_HOME/locks")" ] && exit 1\nexit 0\n`);
       await chmod(join(bin, "npm"), 0o755);
     }
     process.env.PATH = `${bin}${delimiter}${originalPath ?? ""}`;
