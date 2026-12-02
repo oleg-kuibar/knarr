@@ -178,6 +178,20 @@ describe.each(layouts)("members of a $name workspace that share an installed pac
     expect((await readConsumerState(mobile)).state.links["test-lib"]?.backupExists).toBe(true);
   });
 
+  it("keep the shared copy when remove runs in a member without a link, after an add that was killed", async () => {
+    await add(web);
+    const statePath = join(web, ".knarr", "state.json");
+    const state = JSON.parse(await readFile(statePath, "utf-8"));
+    await writeFile(statePath, JSON.stringify({ ...state, links: {} }));
+    await rm(join(home, "consumers.json"));
+
+    expect(await remove(mobile)).toContain("Another project may use that copy");
+    expect([await contentIn(web), await contentIn(mobile)]).toEqual([LINKED, LINKED]);
+
+    await remove(web);
+    expect([await contentIn(web), await contentIn(mobile)]).toEqual(["registry", "registry"]);
+  });
+
   it("refuse a package that another project's store holds", async () => {
     const foreign = await makeTempDir("members-foreign");
     try {

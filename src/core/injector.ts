@@ -194,16 +194,28 @@ async function ensureInjectedMarker(targetDir: string, packageName: string): Pro
   );
 }
 
-async function isRealDirectory(path: string): Promise<boolean> {
-  return lstat(path).then((stats) => stats.isDirectory(), () => false);
+async function entryKind(path: string): Promise<"directory" | "link" | "other" | null> {
+  try {
+    const stats = await lstat(path);
+    if (stats.isSymbolicLink()) return "link";
+    return stats.isDirectory() ? "directory" : "other";
+  } catch (err) {
+    if (isNodeError(err) && (err.code === "ENOENT" || err.code === "ENOTDIR")) return null;
+    throw err;
+  }
 }
 
 async function isInjectedCopy(targetDir: string): Promise<boolean> {
   return exists(join(targetDir, INJECTED_MARKER));
 }
 
-async function hasPackageManagerInstall(targetDir: string): Promise<boolean> {
-  return (await exists(join(targetDir, "package.json"))) && !(await isInjectedCopy(targetDir));
+async function entriesBesideMarker(targetDir: string): Promise<string[]> {
+  const entries = await readdir(targetDir).catch((): string[] => []);
+  return entries.filter((entry) => entry !== INJECTED_MARKER && !entry.startsWith(`${INJECTED_MARKER}.tmp-`));
+}
+
+async function holdsOwnPackage(targetDir: string): Promise<boolean> {
+  return !(await isInjectedCopy(targetDir)) && (await entriesBesideMarker(targetDir)).length > 0;
 }
 
 function predatesMarker(link: { marked?: boolean }): boolean {
@@ -219,9 +231,9 @@ function predatesMarker(link: { marked?: boolean }): boolean {
  * The answer is the `.knarr-injected` marker `inject()` writes, so a reinstall reads as
  * fresh even when the registry ships the same bytes Knarr published. A link entry with
  * `marked` unset was made by a Knarr that wrote no marker, so its installed copy counts
- * as Knarr's until the next inject records one. A directory without a `package.json`,
- * or no directory at all, is never a package manager's install, so it also counts as
- * Knarr's and the backup is restored rather than dropped after `node_modules` was wiped.
+ * as Knarr's until the next inject records one. An empty directory, or none at all, is
+ * nobody's install, so it also counts as Knarr's and the backup is restored rather than
+ * dropped after `node_modules` was wiped.
  * `copyBackupIntoPlace` writes the marker before it deletes anything and removes it once
  * the restored copy is complete, so a restore that stopped partway is retried instead of kept.
  */
@@ -238,7 +250,7 @@ export async function linkedTargetIsKnarrCopy(
     link.version,
     { warnOnFallback: false }
   );
-  return !(await hasPackageManagerInstall(installedDir));
+  return !(await holdsOwnPackage(installedDir));
 }
 
 const DRIFT_PATHS_SHOWN = 3;
@@ -287,12 +299,13 @@ function summarizeTreeDiff({ missing, modified, extra }: TreeDiff): string | nul
  *
  * A directory carrying the `.knarr-injected` marker is Knarr's own, so it is never backed
  * up and an existing backup is kept. That keeps the original through a retried link whose
- * first attempt copied only part of the package. A directory without a `package.json` is
- * what an interrupted run left behind, so an existing backup is kept too. Anything else is
- * what the package manager installed, and it replaces any existing backup, so an orphan backup from an abandoned
- * link never outranks what is installed now. With nothing installed at all, a leftover
- * backup is dropped rather than carried into the new link, because restoring it would put
- * back a package the package manager never installed.
+ * first attempt copied only part of the package. An empty directory is what
+ * an interrupted run left behind, so an existing backup is kept too. Anything else is the
+ * user's own package, and it replaces any existing backup, so an orphan backup from an
+ * abandoned link never outranks what is installed now. With no `node_modules` entry at
+ * all, a leftover backup is dropped rather than carried into the new link, because
+ * restoring it would put back a package the package manager never installed. A backup of
+ * a link is the exception: `inject` removes the link before it writes the copy.
  *
  * A backup left aside by a replacement that was interrupted partway is moved back into
  * place first, so a failed call never costs you the backup.
@@ -308,15 +321,16 @@ export async function backupExisting(
     warnOnFallback: false,
   });
   await recoverInterruptedBackup(backupDir);
-  if (!(await exists(installedDir))) {
-    await removeDir(backupDir);
-    return false;
-  }
-  const isInstall = await hasPackageManagerInstall(installedDir);
-  const isInjected = !isInstall && (await isInjectedCopy(installedDir));
-  if (isInstall || (!isInjected && !(await exists(backupDir)))) {
+  if (await holdsOwnPackage(installedDir)) {
     await writeBackup(installedDir, backupDir);
     return true;
+  }
+  const nothingInstalled =
+    !(await exists(installedDir)) &&
+    (await entryKind(getNodeModulesPackagePath(consumerPath, packageName))) === null;
+  if (nothingInstalled && (await entryKind(backupDir)) !== "link") {
+    await removeDir(backupDir);
+    return false;
   }
   for (const sharer of await findTargetSharers(consumerPath, packageName)) {
     const sharedBackup = await resolveBackupDir(sharer.consumerPath, packageName);
@@ -359,8 +373,8 @@ async function installedRealPath(consumerPath: string, packageName: string): Pro
 /**
  * Back up a package the user's package manager reinstalled over a Knarr link, so that
  * `remove` restores that install rather than an older one. A no-op while the installed
- * copy still carries the `.knarr-injected` marker or has no `package.json`, and for a link made by a Knarr that
- * wrote no marker, whose installed copy cannot be told apart from its own.
+ * copy still carries the `.knarr-injected` marker or is empty, and for a link made by a
+ * Knarr that wrote no marker, whose installed copy cannot be told apart from its own.
  */
 export async function refreshBackupFromInstall(
   consumerPath: string,
@@ -372,7 +386,7 @@ export async function refreshBackupFromInstall(
   const installedDir = await resolveInjectionTarget(consumerPath, storeEntry.name, pm, storeEntry.version, {
     warnOnFallback: false,
   });
-  if (!(await hasPackageManagerInstall(installedDir))) return false;
+  if (!(await holdsOwnPackage(installedDir))) return false;
   await writeBackup(installedDir, await resolveBackupDir(consumerPath, storeEntry.name));
   verbose(`[restore] Backed up the freshly installed ${storeEntry.name}`);
   for (const sharer of await findTargetSharers(consumerPath, storeEntry.name)) {
@@ -449,7 +463,7 @@ export async function copyBackupIntoPlace(
     await removeBinLinks(consumerPath, currentPkg);
   }
   const restoresDirectory = (await lstat(backupDir)).isDirectory();
-  if (await isRealDirectory(targetDir)) {
+  if ((await entryKind(targetDir)) === "directory") {
     await ensureInjectedMarker(targetDir, packageName);
     for (const entry of await readdir(targetDir)) {
       if (entry !== INJECTED_MARKER) await removeDir(join(targetDir, entry));
@@ -474,20 +488,28 @@ export async function copyBackupIntoPlace(
   return true;
 }
 
-/**
- * Whether `node_modules` holds a copy Knarr injected that no link records, as an
- * interrupted `add` leaves it. A copy another registered consumer links is not one, and
- * nothing counts while the consumers registry cannot be read.
- */
-export async function hasUnrecordedCopy(
-  consumerPath: string,
-  packageName: string,
-  pm: PackageManager
-): Promise<boolean> {
-  const targetDir = await resolveInjectionTarget(consumerPath, packageName, pm, undefined, { warnOnFallback: false });
-  if (!(await isInjectedCopy(targetDir))) return false;
-  if ((await readConsumersRegistrySafe()).problem) return false;
-  return (await findTargetSharers(consumerPath, packageName)).length === 0;
+export type UnrecordedCopy = "restorable" | "removable" | "shared";
+
+export async function findUnrecordedCopy(consumerPath: string, packageName: string): Promise<UnrecordedCopy | null> {
+  const leftover = await classifyUnrecordedCopy(consumerPath, packageName);
+  if (leftover === null) return null;
+  if ((await readConsumersRegistrySafe()).problem) return null;
+  return (await findTargetSharers(consumerPath, packageName)).length === 0 ? leftover : null;
+}
+
+async function classifyUnrecordedCopy(consumerPath: string, packageName: string): Promise<UnrecordedCopy | null> {
+  const directPath = getNodeModulesPackagePath(consumerPath, packageName);
+  const installed = await entryKind(directPath);
+  const injected = await isInjectedCopy(directPath);
+  const backupDir = await resolveBackupDir(consumerPath, packageName);
+  const backup = (await entryKind(backupDir)) ?? (await entryKind(interruptedBackupPath(backupDir)));
+  if (backup !== null) {
+    const detachedLink = installed === null && backup === "link";
+    const emptied = installed === "directory" && (await entriesBesideMarker(directPath)).length === 0;
+    return injected || detachedLink || emptied ? "restorable" : null;
+  }
+  if (!injected) return null;
+  return installed === "directory" ? "removable" : "shared";
 }
 
 /**

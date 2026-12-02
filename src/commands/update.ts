@@ -2,7 +2,7 @@ import { defineCommand } from "citty";
 import { resolve } from "node:path";
 import { consola } from "../utils/console.js";
 import pLimit from "../utils/concurrency.js";
-import { readConsumerState, addLink, registerConsumer, unreliableStateMessage, warnOnRefusedRegistryWrite, withLinkLock } from "../core/tracker.js";
+import { readConsumerState, addLink, registerLinkedConsumer, unreliableStateMessage, withLinkLock } from "../core/tracker.js";
 import { findStoreEntry } from "../core/store.js";
 import { inject, refreshBackupFromInstall } from "../core/injector.js";
 import { Timer } from "../utils/timer.js";
@@ -91,7 +91,6 @@ export default defineCommand({
             verbose(`[update] ${packageName} was unlinked meanwhile, skipping`);
             return "skipped" as const;
           }
-          await registerConsumer(packageName, consumerPath).catch(warnOnRefusedRegistryWrite);
           // Find the latest store entry for this package
           const entry = await findStoreEntry(packageName);
           if (!entry) {
@@ -133,6 +132,7 @@ export default defineCommand({
               marked: true,
             };
             await addLink(consumerPath, packageName, updatedLink);
+            await registerLinkedConsumer(packageName, consumerPath);
 
             await warnVersionMismatch(consumerPath, packageName, entry.version);
 

@@ -299,14 +299,33 @@ export async function registerConsumer(
   consumerPath: string
 ): Promise<void> {
   const regPath = getConsumersPath();
+  const normalized = normalizePath(consumerPath);
+  if (await isRegistered(packageName, normalized)) return;
   await withFileLock(regPath, async () => {
     const registry = await readConsumersRegistryForWrite();
     const consumers = registry[packageName] ?? [];
-    const normalized = normalizePath(consumerPath);
     if (consumers.some((p) => samePath(p, normalized))) return;
     registry[packageName] = [...consumers, normalized];
     await writeConsumersRegistry(registry);
   });
+}
+
+async function isRegistered(packageName: string, normalizedPath: string): Promise<boolean> {
+  const parsed = await readFile(getConsumersPath(), "utf-8")
+    .then((content) => parseConsumersRegistry(parseJson(content)))
+    .catch(() => null);
+  if (parsed === null || !("registry" in parsed)) return false;
+  return (parsed.registry[packageName] ?? []).some((p) => samePath(p, normalizedPath));
+}
+
+export async function registerLinkedConsumer(packageName: string, consumerPath: string): Promise<void> {
+  try {
+    await registerConsumer(packageName, consumerPath);
+  } catch (err) {
+    consola.warn(
+      `Could not register this project for pushes of ${packageName}: ${err instanceof Error ? err.message : String(err)}`
+    );
+  }
 }
 
 /** Unregister a consumer for a package */

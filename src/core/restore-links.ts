@@ -4,7 +4,7 @@ import { verbose } from "../utils/logger.js";
 import type { ProjectPackageManager } from "../utils/package-manager.js";
 import { getStoreEntry } from "./store.js";
 import { inject, refreshBackupFromInstall } from "./injector.js";
-import { addLink, registerConsumer, unreliableStateMessage, warnOnRefusedRegistryWrite, withLinkLock } from "./tracker.js";
+import { addLink, registerLinkedConsumer, unreliableStateMessage, withLinkLock } from "./tracker.js";
 
 const restoreLimit = pLimit(4);
 
@@ -38,7 +38,6 @@ export async function restoreLinks(
         }
 
         try {
-          await registerConsumer(packageName, consumerPath).catch(warnOnRefusedRegistryWrite);
           const packageManager = projectPackageManager.resolve(
             link.packageManager
           ).packageManager;
@@ -53,6 +52,7 @@ export async function restoreLinks(
             packageManager,
             marked: true,
           });
+          await registerLinkedConsumer(packageName, consumerPath);
           verbose(`[restore] ${packageName}@${link.version}: ${result.copied} files`);
           return { packageName, success: true, copied: result.copied };
         } catch (err) {
