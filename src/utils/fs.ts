@@ -376,19 +376,10 @@ export async function incrementalCopy(
   destDir: string,
   options: IncrementalCopyOptions = {}
 ): Promise<{ copied: number; removed: number; skipped: number }> {
-  const diff = await diffTrees(srcDir, destDir, options);
+  const found = await diffTrees(srcDir, destDir, options);
 
   await Promise.all(
-    [...diff.missing, ...diff.modified].map((rel) =>
-      ioLimit(async () => {
-        if (!options.emptyDest) await removeDestinationConflicts(destDir, rel);
-        await copyWithCoW(join(srcDir, rel), join(destDir, rel));
-      })
-    )
-  );
-
-  await Promise.all(
-    diff.extra.map((rel) =>
+    found.extra.map((rel) =>
       ioLimit(async () => {
         const destFile = join(destDir, rel);
         verbose(`[remove] ${rel} (no longer in source)`);
@@ -410,6 +401,20 @@ export async function incrementalCopy(
             throw err;
           });
         }
+      })
+    )
+  );
+
+  const diff =
+    found.extra.length > 0 && !isDryRun()
+      ? { ...(await diffTrees(srcDir, destDir, options)), extra: found.extra }
+      : found;
+
+  await Promise.all(
+    [...diff.missing, ...diff.modified].map((rel) =>
+      ioLimit(async () => {
+        if (!options.emptyDest) await removeDestinationConflicts(destDir, rel);
+        await copyWithCoW(join(srcDir, rel), join(destDir, rel));
       })
     )
   );

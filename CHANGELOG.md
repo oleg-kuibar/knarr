@@ -13,6 +13,7 @@
 - `knarr add` no longer destroys the project's other links when it installs a missing dependency. `npm install` removes every package that is not in `package.json`, Knarr's injected copies included, and skips the `postinstall` that would put them back. Knarr now re-applies the other links after the install.
 - `knarr add` and `knarr use` print the manual step for a bundler or Tailwind config they can't rewrite as a warning, so `--json` keeps it on stderr, and list it in `nextSteps`. Under `--json` the hint was dropped, and nothing said the config was left unchanged.
 - `knarr status`, `knarr explain` and `knarr doctor` now report files deleted from or edited in a linked package's installed copy, instead of reporting it healthy. They compare the copy with the store entry the link records, the same way `knarr restore` does, and name the first few paths. Extra files that `knarr restore` would remove are reported too, but a nested `node_modules` is never read. A file that cannot be read is reported as `cannot compare with the store` instead of stopping the command.
+- A file renamed only by case, such as `Button.js` to `button.js`, no longer disappears from the consumer's copy on Windows and macOS. Push and restore now remove files that left the package before they copy, so the copy keeps the new name.
 
 ## 1.0.0-canary.7
 

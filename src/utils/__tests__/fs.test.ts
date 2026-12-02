@@ -309,6 +309,23 @@ describe("incrementalCopy", () => {
     expect(await exists(join(dest, "old.txt"))).toBe(false);
   });
 
+  it.each([
+    ["with new content", "new content"],
+    ["with the same content", "old"],
+  ])("keeps a file renamed only by case %s", async (_case, content) => {
+    const src = join(tempDir, "src");
+    const dest = join(tempDir, "dest");
+    await mkdir(src, { recursive: true });
+    await mkdir(dest, { recursive: true });
+    await writeFile(join(dest, "Button.js"), "old");
+    await writeFile(join(src, "button.js"), content);
+
+    await incrementalCopy(src, dest);
+
+    expect(await readdir(dest)).toEqual(["button.js"]);
+    expect(await readFile(join(dest, "button.js"), "utf-8")).toBe(content);
+  });
+
   it("keeps a nested node_modules the package manager owns", async () => {
     const src = join(tempDir, "src");
     const dest = join(tempDir, "dest");
