@@ -7,6 +7,9 @@
 - `knarr check` and the pre-flight before `knarr publish`, `knarr push`, `knarr add --from` and `knarr use` now check entry points against the files `npm pack` publishes, not the package directory. `main: "./src/index.js"` next to `files: ["dist"]` passed, and the consumer then got `ERR_MODULE_NOT_FOUND`; a `types` that `files` left out passed the same way. Both now fail with the field and the path. The top-level `react-native` field is checked too, when it is a string, because Metro prefers it over `main`. The message for a missing path now reads "which is not in the published files" instead of "which does not exist".
 ### Fixes
 
+- `knarr push` now also clears the webpack cache that `next dev --webpack` keeps in `.next/dev/cache/webpack`, so a restarted dev server serves the pushed code. To pick up pushes without a restart, add `KnarrWebpackPlugin` in `next.config`'s `webpack(config)` (see the bundler guide).
+- `KnarrWebpackPlugin` now works in rspack watch mode and `rspack serve`. rspack's watcher ignored all of `node_modules`, so a push never triggered a rebuild. The plugin now ignores `node_modules` except linked packages, unless you set `watchOptions.ignored` yourself.
+- The bundler guide no longer says plain webpack picks up pushes on its own. Webpack and rspack need `KnarrWebpackPlugin` for watch mode and the dev server.
 - `knarr migrate` restores the range yalc replaced (`yalc.lock`'s `replaced`) instead of deleting the dependency from `package.json`. A `replaced` value that is not a plain version range or dist-tag is ignored with a warning, and the entry is removed as before.
 - `knarr migrate` removes `node_modules/<package>` links into `.yalc/` instead of leaving them dangling after `.yalc/` is deleted.
 - `knarr migrate --dry-run` no longer asks for `--yes` without a TTY.

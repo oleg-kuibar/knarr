@@ -39,6 +39,13 @@ describe("invalidateBundlerCache", () => {
     expect(existsSync(join(dir, "node_modules/.vite"))).toBe(true);
   });
 
+  it("clears the webpack cache next dev keeps under .next/dev and leaves Turbopack's", async () => {
+    await project(["next.config.mjs"], [".next/dev/cache/webpack", ".next/dev/cache/turbopack"]);
+    expect(await invalidateBundlerCache(dir)).toBe(1);
+    expect(existsSync(join(dir, ".next/dev/cache/webpack"))).toBe(false);
+    expect(existsSync(join(dir, ".next/dev/cache/turbopack"))).toBe(true);
+  });
+
   it("counts nothing when the bundler has no cache on disk or none is detected", async () => {
     expect(await invalidateBundlerCache(dir)).toBe(0);
     resetBundlerDetectionCache();
