@@ -8,7 +8,7 @@ import { recordMutation } from "./dry-run.js";
 import { objectField, readJsonObject } from "./json.js";
 
 const CACHE_DIRS: Partial<Record<NonNullable<BundlerType>, string[]>> = {
-  next: [".next/cache"],
+  next: [".next/cache", ".next/dev/cache/webpack"],
   webpack: ["node_modules/.cache"],
 };
 
@@ -29,12 +29,6 @@ export async function invalidateBundlerCache(
   consumerPath: string,
   packageName: string
 ): Promise<number> {
-  if (isDryRun()) {
-    verbose(`[dry-run] would invalidate bundler caches for ${consumerPath}`);
-    recordMutation({ type: "cache-invalidate", path: consumerPath });
-    return 0;
-  }
-
   let bundlers = bundlerCache.get(consumerPath);
   if (!bundlers) {
     bundlers = await detectAllBundlers(consumerPath);
@@ -60,6 +54,11 @@ export async function invalidateBundlerCache(
 }
 
 async function removeCacheDir(cacheDir: string, bundler: string): Promise<boolean> {
+  if (isDryRun()) {
+    verbose(`[dry-run] would invalidate ${bundler} cache: ${cacheDir}`);
+    recordMutation({ type: "cache-invalidate", path: cacheDir });
+    return false;
+  }
   try {
     await removeDir(cacheDir);
     verbose(`[inject] Invalidated ${bundler} cache: ${cacheDir}`);

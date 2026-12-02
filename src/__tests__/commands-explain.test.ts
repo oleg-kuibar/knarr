@@ -3,7 +3,7 @@ import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import explainCommand from "../commands/explain.js";
 import { publish } from "../core/publisher.js";
-import { createSandbox, destroySandbox, linkLib, readRegistry, runCli, writeJson, writeRegistry, type Sandbox } from "./helpers/cli.js";
+import { breakInstalledCopy, createSandbox, destroySandbox, linkLib, linkLibWithCli, readRegistry, runCli, writeJson, writeRegistry, type Sandbox } from "./helpers/cli.js";
 
 let sb: Sandbox;
 
@@ -102,14 +102,46 @@ describe("knarr explain", () => {
     });
   });
 
+  it("fails a copy with deleted or modified files and suggests a restore", async () => {
+    await linkLibWithCli(sb);
+    await breakInstalledCopy(sb);
+    const pkg = await explainLib();
+    const issue = "node_modules copy differs from the store: 1 missing (dist/index.js), 1 modified (dist/cli.js)";
+    expect(pkg).toMatchObject({
+      status: "fail",
+      summary: issue,
+      issues: [issue],
+      suggestedAction: "Run 'knarr restore'.",
+    });
+  });
+
+  it("fails a copy the package manager replaced and suggests a restore", async () => {
+    await linkLib(sb);
+    await rm(installed(), { recursive: true, force: true });
+    await mkdir(installed(), { recursive: true });
+    await writeJson(join(installed(), "package.json"), { name: "test-lib", version: "1.0.0" });
+    const pkg = await explainLib();
+    expect(pkg).toMatchObject({
+      status: "fail",
+      summary: "node_modules copy was replaced by the package manager",
+      issues: ["node_modules copy was replaced by the package manager"],
+      suggestedAction: "Run 'knarr restore'.",
+    });
+  });
+
   it("warns when node_modules holds a different version", async () => {
     await linkLib(sb);
+    await writeFile(join(sb.lib, "dist", "index.js"), "module.exports = \"newer\";");
+    await publish(sb.lib);
     await writeJson(join(installed(), "package.json"), { name: "test-lib", version: "0.9.0" });
     const pkg = await explainLib();
     expect(pkg).toMatchObject({
       status: "warn",
-      issues: ["node_modules has v0.9.0 but link expects v1.0.0"],
-      suggestedAction: "Run 'knarr restore'.",
+      issues: [
+        "store has newer content than the current link",
+        "node_modules has v0.9.0 but link expects v1.0.0",
+      ],
+      suggestedAction: "Run 'knarr update test-lib'.",
     });
   });
 
@@ -118,7 +150,10 @@ describe("knarr explain", () => {
     await writeFile(join(installed(), "package.json"), "{not json");
     const pkg = await explainLib();
     expect(pkg.nodeModules).toMatchObject({ exists: true, packageVersion: null });
-    expect(pkg.status).toBe("ok");
+    expect(pkg).toMatchObject({
+      status: "fail",
+      issues: ["node_modules copy differs from the store: 1 modified (package.json)"],
+    });
   });
 
   it("suggests re-publishing when the store entry is gone", async () => {

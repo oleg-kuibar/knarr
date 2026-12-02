@@ -51,6 +51,13 @@ describe("invalidateBundlerCache", () => {
     expect(existsSync(join(dir, "node_modules/.vite"))).toBe(true);
   });
 
+  it("clears the webpack cache next dev keeps under .next/dev and leaves Turbopack's", async () => {
+    await project(["next.config.mjs"], [".next/dev/cache/webpack", ".next/dev/cache/turbopack"]);
+    expect(await invalidateBundlerCache(dir, "my-lib")).toBe(1);
+    expect(existsSync(join(dir, ".next/dev/cache/webpack"))).toBe(false);
+    expect(existsSync(join(dir, ".next/dev/cache/turbopack"))).toBe(true);
+  });
+
   it("counts nothing when the bundler has no cache on disk or none is detected", async () => {
     expect(await invalidateBundlerCache(dir, "my-lib")).toBe(0);
     resetBundlerDetectionCache();
@@ -72,7 +79,15 @@ describe("invalidateBundlerCache", () => {
     await project(["next.config.js"], [".next/cache"]);
     expect(await invalidateBundlerCache(dir, "my-lib")).toBe(0);
     expect(existsSync(join(dir, ".next/cache", "entry"))).toBe(true);
-    expect(getMutations()).toEqual([{ type: "cache-invalidate", path: dir }]);
+    expect(getMutations()).toEqual([{ type: "cache-invalidate", path: join(dir, ".next/cache") }]);
+  });
+
+  it("records nothing under --dry-run when no bundler cache exists", async () => {
+    process.argv = ["node", "knarr", "--dry-run"];
+    initFlags();
+    await project(["next.config.js", "webpack.config.js"], []);
+    expect(await invalidateBundlerCache(dir, "my-lib")).toBe(0);
+    expect(getMutations()).toEqual([]);
   });
 
   it("removes Angular's dev-server pre-bundle that lists the pushed package", async () => {
@@ -139,6 +154,6 @@ describe("invalidateBundlerCache", () => {
     const deps = await depsCache("node_modules/.vite/vitest/da39a3ee/deps_ssr", optimized("my-lib"));
     expect(await invalidateBundlerCache(dir, "my-lib")).toBe(0);
     expect(existsSync(join(deps, "my-lib.js"))).toBe(true);
-    expect(getMutations()).toEqual([{ type: "cache-invalidate", path: dir }]);
+    expect(getMutations()).toEqual([{ type: "cache-invalidate", path: deps }]);
   });
 });

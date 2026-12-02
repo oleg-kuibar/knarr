@@ -59,16 +59,16 @@ If pnpm workspaces, `file:`, or pnpm's `injected` dependencies already fit your 
 | --- | --- |
 | `node_modules/<pkg>/` | Replaced with the published files. The original install is backed up, and `knarr remove` restores it. |
 | `.knarr/` | Link state and the restore script. Added to `.gitignore`. |
-| `package.json` | A `postinstall` hook that puts links back after `npm install` wipes them. It does nothing for teammates without Knarr. Dependencies are untouched. |
+| `package.json` | A `postinstall` hook that puts links back after `npm install` wipes them. It does nothing for teammates without Knarr. npm records `"hasInstallScript": true` in `package-lock.json` for it, and keeps doing so until `knarr reset` removes the hook. In a Vite or Webpack app, `add` also installs `knarr` as a devDependency for the plugin. If a linked library has dependencies the app is missing, Knarr installs them, which changes `package.json` and the lockfile. |
 | Bundler config | Vite: adds the `knarr/vite` plugin. Next.js: adds the package to `transpilePackages`. Tailwind v4: adds an `@source` line. Each is skipped with instructions if the config is too complex to edit safely, and `knarr remove` takes back only the entries `knarr add` wrote. |
-| Lockfile | Untouched. |
+| Lockfile | Changed only by the installs above: the devDependency for the plugin, and a linked library's missing dependencies. |
 
 ## Compatibility
 
 | | |
 | --- | --- |
 | Package managers | npm, pnpm (including its virtual store), Yarn 4 with `node-modules` or `pnpm` linker, Bun. Yarn PnP isn't supported because it has no `node_modules`. |
-| Bundlers | Vite, Webpack, rspack, Next.js. Others pick up the changed files in `node_modules` on their own. |
+| Bundlers | Vite, Webpack, rspack, Next.js. Others, including Metro (React Native, Expo), Parcel, esbuild, and Jest, pick up the changed files in `node_modules` on their own. |
 | Platforms | macOS, Linux, Windows. |
 | Node.js | 22.22 or newer. |
 

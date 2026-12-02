@@ -310,7 +310,7 @@ describe("runBuildCommand", () => {
   it("resolves with whether the command exited cleanly", async () => {
     expect(await runBuildCommand('node -e "process.exit(0)"', process.cwd())).toBe(true);
     expect(await runBuildCommand('node -e "process.exit(2)"', process.cwd(), "lib")).toBe(false);
-    expect(consola.error).toHaveBeenCalledWith("Build failed with code 2");
+    expect(consola.error).toHaveBeenCalledWith("lib: Build failed with code 2");
   });
 
   it("resolves false when the command cannot start", async () => {
