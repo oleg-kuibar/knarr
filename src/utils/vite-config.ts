@@ -90,6 +90,13 @@ function findLastImportEnd(content: string, scan: SourceScan): number {
   return lastEnd;
 }
 
+function usesKnarrIdentifier(content: string, scan: SourceScan): boolean {
+  for (const match of content.matchAll(/(?<![\w$.])knarr(?![\w$]|\s*:)/g)) {
+    if (scan.isCode(match.index)) return true;
+  }
+  return false;
+}
+
 function withKnarrImport(content: string): string {
   const importLine = `import knarr from "knarr/vite";\n`;
   const lastEnd = findLastImportEnd(content, scanJs(content));
@@ -161,6 +168,10 @@ export async function addKnarrVitePlugin(
   }
 
   const scan = scanJs(content);
+  if (usesKnarrIdentifier(content, scan)) {
+    return { modified: false, error: "the config already uses the name `knarr`" };
+  }
+
   const object = findConfigObject(content, scan);
   if (!object) {
     return { modified: false, error: "unrecognized Vite config pattern" };

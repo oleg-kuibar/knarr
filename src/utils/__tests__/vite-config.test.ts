@@ -611,3 +611,43 @@ describe("addKnarrVitePlugin", () => {
     expect(out).toContain("plugins: [\n    react(),\n    tailwindcss(),\n    knarr(),\n  ],");
   });
 });
+
+describe("a config that already uses the name knarr", () => {
+  let dir: string;
+  let config: string;
+
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), "knarr-vite-name-"));
+    config = join(dir, "vite.config.ts");
+  });
+  afterEach(() => rm(dir, { recursive: true, force: true }));
+
+  it.each([
+    ["a default import from another path", `import knarr from "../tools/plugin.js";
+export default { plugins: [knarr()] };
+`],
+    ["a named import", `import { knarr } from "./plugins.js";
+export default { plugins: [knarr()] };
+`],
+    ["a constant", `const knarr = () => ({ name: "k" });
+export default { plugins: [knarr()] };
+`],
+  ])("is left alone when it is %s", async (_case, source) => {
+    await writeFile(config, source);
+
+    const result = await addKnarrVitePlugin(config, installed);
+
+    expect(result).toEqual({ modified: false, error: "the config already uses the name `knarr`" });
+    expect(await readFile(config, "utf-8")).toBe(source);
+  });
+
+  it("is rewritten when knarr is only in a string, a comment, a key or a longer name", async () => {
+    await writeFile(config, `import myknarr from "knarr-theme";
+// knarr
+export default { define: { knarr: "1", x: cfg.knarr }, plugins: [myknarr()] };
+`);
+
+    expect(await addKnarrVitePlugin(config, installed)).toEqual({ modified: true });
+    expect(pluginNames(await readFile(config, "utf-8"))).toEqual(["myknarr", "knarr"]);
+  });
+});
