@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Fixed
+
+- `knarr add`, `knarr use` and `knarr init` configure a Vite config that holds a ternary inside an option, such as the SvelteKit scaffold's `runes` callback or `build: { sourcemap: process.env.CI ? false : true }`. Only a ternary that picks the config object itself, as the `defineConfig` argument, its callback body or the exported expression, still makes Knarr print manual instructions. When it does, `add` and `use` now say why, as `init` and `remove` do. `knarr remove` refuses the configs `add` refuses, and deletes only the `knarr()` entry (its whole line when it has one) and the `knarr/vite` import instead of reflowing the `plugins` array and the blank lines around the import. `add` no longer inserts a blank line after the import it adds below your own imports. (#168)
 ### Fixes
 
 - Astro, Nuxt and Vitest-only consumers now get Vite plugin support. Knarr recognised Vite only through `vite.config.*`, so these projects got no plugin and no instructions, and `knarr doctor` said "No bundler config detected". `knarr add`, `knarr use`, `knarr init` and `knarr remove` now handle `vitest.config.*` like `vite.config.*`. For `astro.config.*` and `nuxt.config.*`, they print the `vite: { plugins: [knarr()] }` edit instead of rewriting the config, and `knarr doctor` names the framework and checks for the plugin.

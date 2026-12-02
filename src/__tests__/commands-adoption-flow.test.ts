@@ -694,6 +694,7 @@ describe("add: bundler and Tailwind config", () => {
 
     const run = await add([], { packageArg: "test-lib" });
 
+    expect(run.stderr).toContain("Could not edit vite.config.ts (config too complex (dynamic export (function))). Add manually:");
     expect(run.stderr).toContain('import knarr from "knarr/vite"');
     expect(await readFile(config, "utf-8")).toBe(content);
   });
@@ -849,7 +850,7 @@ describe("init", () => {
   });
 
   it.each([
-    ["vite.config.ts", "export default function config() {\n  return {};\n}\n", "Add the Vite plugin for automatic dev server restarts"],
+    ["vite.config.ts", "export default function config() {\n  return {};\n}\n", "Could not edit vite.config.ts (config too complex (dynamic export (function))). Add the Vite plugin for automatic dev server restarts"],
     ["vitest.config.ts", "export default function config() {\n  return {};\n}\n", "Detected bundler: Vite (vitest.config.ts)"],
     ["astro.config.mjs", "export default {};\n", "vite: { plugins: [knarr()] }"],
     ["nuxt.config.ts", "export default {};\n", "Nuxt runs on Vite. Add the Knarr plugin to nuxt.config.ts by hand"],

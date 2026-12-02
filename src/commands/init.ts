@@ -197,7 +197,7 @@ export default defineCommand({
           await installKnarrDevDependency(projectDir, resolvedPackageManager);
         } else if (viteResult.error) {
           consola.info(
-            `Add the Vite plugin for automatic dev server restarts:\n` +
+            `Could not edit ${basename(bundler.configFile)} (${viteResult.error}). Add the Vite plugin for automatic dev server restarts:\n` +
               `  ${pc.cyan('import knarr from "knarr/vite"')}\n` +
               `  ${pc.cyan("plugins: [knarr()]")}`
           );

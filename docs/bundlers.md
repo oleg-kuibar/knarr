@@ -43,7 +43,7 @@ export default defineConfig({
 })
 ```
 
-> **Auto-injection:** Both `knarr add` and `knarr init` automatically add the Knarr Vite plugin to your config when they detect Vite, in the top-level `plugins` array of the config object you export. `knarr remove` removes it when the last Knarr-linked package is unlinked. When Knarr cannot read your config with certainty, it changes nothing and prints the edit for you to make by hand. You typically don't need to add it manually.
+> **Auto-injection:** Both `knarr add` and `knarr init` automatically add the Knarr Vite plugin to your config when they detect Vite, in the top-level `plugins` array of the config object you export. `knarr remove` removes it when the last Knarr-linked package is unlinked, deleting only the `knarr()` entry (its whole line when it has one) and the `knarr/vite` import. When Knarr cannot read your config with certainty, for example when a ternary picks which config object you export, it changes nothing and prints the reason and the edit for you to make by hand. You typically don't need to add it manually.
 
 Knarr looks for `vite.config.*` first, then `astro.config.*`, `nuxt.config.*` and `vitest.config.*`. A Vitest-only project gets the plugin in `vitest.config.*` the same way, so `vitest --watch` reruns after a push. Astro and Nuxt run Vite from their own config, which Knarr does not rewrite. For those, `knarr add`, `knarr init` and `knarr doctor` print the edit to make:
 

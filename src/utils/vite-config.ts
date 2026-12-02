@@ -1,8 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { atomicWriteFile } from "./fs.js";
 import {
+  closingIndex,
   entryTextEnd,
-  entryTextStart,
   findConfigObject,
   findTopLevelArray,
   parseArrayEntries,
@@ -39,11 +39,6 @@ export async function hasKnarrVitePlugin(
   }
 }
 
-function startsWithCode(entry: string, prefix: string): boolean {
-  const start = entryTextStart(entry);
-  return start !== -1 && entry.startsWith(prefix, start);
-}
-
 function formatPlugins(entries: string[], indent: string): string {
   const [only] = entries;
   if (only === undefined) return "[]";
@@ -56,19 +51,21 @@ function formatPlugins(entries: string[], indent: string): string {
   return `[\n${lines.join("\n")}\n${indent}]`;
 }
 
-function defineConfigUsesTernary(content: string, scan: SourceScan): boolean {
-  for (const call of content.matchAll(/(^|[^\w$])defineConfig\s*(?:<[^()]*>\s*)?\(/g)) {
-    const open = call.index + call[0].length - 1;
-    if (!scan.isCode(open)) continue;
-    const depth = scan.depthAt(open);
-    for (const [i, ch] of scan.codeChars(open + 1)) {
-      if (ch === ")" && scan.depthAt(i) === depth + 1) break;
-      if (ch === "?" && content[i - 1] !== "?" && content[i + 1] !== "?" && content[i + 1] !== ".") {
-        return true;
-      }
-    }
+function selectsConfigWithTernary(content: string, scan: SourceScan): boolean {
+  const heads = /(?<![\w$.])(?:defineConfig\s*(?:<[^()]*>\s*)?\(|export\s+default\s|module\.exports\s*=)/g;
+  for (const head of content.matchAll(heads)) {
+    if (scan.isCode(head.index) && hasTopLevelTernary(content, scan, head.index + head[0].length)) return true;
   }
+  return false;
+}
 
+function hasTopLevelTernary(content: string, scan: SourceScan, start: number): boolean {
+  const depth = scan.depthAt(start);
+  for (const [i, ch] of scan.codeChars(start)) {
+    if (scan.depthAt(i) !== depth) continue;
+    if (ch === ";" || ch === ")" || ch === "]" || ch === "}") return false;
+    if (ch === "?" && content[i - 1] !== "?" && content[i + 1] !== "?" && content[i + 1] !== ".") return true;
+  }
   return false;
 }
 
@@ -97,7 +94,7 @@ function withKnarrImport(content: string): string {
   const importLine = `import knarr from "knarr/vite";\n`;
   const lastEnd = findLastImportEnd(content, scanJs(content));
   if (lastEnd === 0) return importLine + "\n" + content;
-  return content.slice(0, lastEnd) + "\n" + importLine + content.slice(lastEnd);
+  return content.slice(0, lastEnd) + "\n" + importLine.trimEnd() + content.slice(lastEnd);
 }
 
 function withPluginsKey(content: string, object: ConfigObject, indent: string): string {
@@ -120,7 +117,7 @@ export function isComplexConfig(content: string): { complex: boolean; reason?: s
     return { complex: true, reason: "unterminated string, comment or bracket" };
   }
 
-  if (defineConfigUsesTernary(content, scan)) {
+  if (selectsConfigWithTernary(content, scan)) {
     return { complex: true, reason: "conditional defineConfig" };
   }
 
@@ -190,9 +187,60 @@ export async function addKnarrVitePlugin(
   return { modified: true };
 }
 
+const KNARR_IMPORT = /^import\s+[\w$]+\s+from\s+["']knarr\/vite["'];?[ \t]*(?:\r?\n|$)/m;
+
+function nearestCode(content: string, scan: SourceScan, from: number, step: 1 | -1): number {
+  for (let i = from; i >= 0 && i < content.length; i += step) {
+    if (scan.isCode(i) && content.charAt(i).trim()) return i;
+  }
+  return -1;
+}
+
+function withoutKnarrCall(content: string): string | null {
+  const scan = scanJs(content);
+  const object = findConfigObject(content, scan);
+  const plugins = object ? findTopLevelArray(content, scan, object, "plugins") : null;
+  if (plugins?.kind !== "array") return null;
+  const depth = scan.depthAt(plugins.start) + 1;
+
+  for (const match of content.matchAll(/(^|[^\w$.])knarr\s*\(/g)) {
+    const start = match.index + (match[1]?.length ?? 0);
+    if (start <= plugins.start || start >= plugins.end) continue;
+    if (!scan.isCode(start) || scan.depthAt(start) !== depth) continue;
+    const end = closingIndex(scan, match.index + match[0].length - 1, ")") + 1;
+    const prev = nearestCode(content, scan, start - 1, -1);
+    const next = nearestCode(content, scan, end, 1);
+    if (end === 0 || !"[,".includes(content.charAt(prev)) || !",]".includes(content.charAt(next))) continue;
+    return withoutEntry(content, start, end, prev, next);
+  }
+  return null;
+}
+
+function withoutEntry(content: string, start: number, end: number, prev: number, next: number): string {
+  const lineStart = content.lastIndexOf("\n", start - 1) + 1;
+  const newline = content.indexOf("\n", end);
+  const lineEnd = newline === -1 ? content.length : newline + 1;
+  const ownLine =
+    /^[ \t]*$/.test(content.slice(lineStart, start)) &&
+    /^[ \t]*,?[ \t]*(?:\/\/.*)?\r?\n?$/.test(content.slice(end, lineEnd)) &&
+    (next < lineEnd || content.charAt(next) === "]");
+  if (ownLine) return content.slice(0, lineStart) + content.slice(lineEnd);
+
+  if (content.charAt(next) === ",") {
+    let resume = next + 1;
+    while (/[ \t]/.test(content.charAt(resume))) resume++;
+    return content.slice(0, start) + content.slice(resume);
+  }
+  let from = start;
+  while (/[ \t]/.test(content.charAt(from - 1))) from--;
+  if (content.charAt(prev) === ",") return content.slice(0, prev) + content.slice(prev + 1, from) + content.slice(end);
+  return content.slice(0, from) + content.slice(end);
+}
+
 /**
- * Remove the knarr Vite plugin from a config file.
- * Removes the import line and the knarr() call from the plugins array.
+ * Remove the knarr Vite plugin from a config file: the `knarr()` entry (its
+ * whole line when it sits on one) and the `knarr/vite` import, leaving every
+ * other byte alone. Refuses the configs that `addKnarrVitePlugin` refuses.
  */
 export async function removeFromViteConfig(
   configPath: string,
@@ -208,36 +256,25 @@ export async function removeFromViteConfig(
     return { modified: false };
   }
 
-  const scan = scanJs(content);
-  if (!scan.wellFormed) {
-    return { modified: false, error: "unterminated string, comment or bracket" };
+  const complexity = isComplexConfig(content);
+  if (complexity.complex) {
+    return { modified: false, error: `config too complex (${complexity.reason})` };
   }
 
-  const importRegex = /^import\s+\w+\s+from\s+["']knarr\/vite["'];?\s*\n?/m;
-  const importMatch = importRegex.exec(content);
-  const hasImport = importMatch !== null && scan.isCode(importMatch.index);
-
-  const object = findConfigObject(content, scan);
-  const plugins = object
-    ? findTopLevelArray(content, scan, object, "plugins")
-    : ({ kind: "missing" } as const);
-  const entries = plugins.kind === "array" ? parseArrayEntries(plugins.inner) : [];
-  const call = entries.some((entry) => startsWithCode(entry, "knarr("));
-
-  if (plugins.kind !== "array" || !call) {
-    return hasImport ? { modified: false, error: "could not find the plugins array" } : { modified: false };
+  let updated = content;
+  for (let next = withoutKnarrCall(updated); next !== null; next = withoutKnarrCall(updated)) {
+    updated = next;
   }
 
-  const kept = entries.flatMap((entry) => {
-    if (!startsWithCode(entry, "knarr(")) return [entry];
-    const comments = entry.slice(0, entryTextStart(entry)).trim();
-    return comments ? [comments] : [];
-  });
-
-  const indent = detectIndent(content);
-  const rewritten =
-    content.slice(0, plugins.start) + formatPlugins(kept, indent) + content.slice(plugins.end);
-  const updated = hasImport ? rewritten.replace(importRegex, "") : rewritten;
+  const found = KNARR_IMPORT.exec(updated);
+  const knarrImport = found && scanJs(updated).isCode(found.index) ? found : null;
+  if (updated === content) {
+    return knarrImport ? { modified: false, error: "could not find the plugins array" } : { modified: false };
+  }
+  if (knarrImport) {
+    const rest = updated.slice(knarrImport.index + knarrImport[0].length);
+    updated = updated.slice(0, knarrImport.index) + (knarrImport.index === 0 ? rest.replace(/^\r?\n/, "") : rest);
+  }
 
   if (!scanJs(updated).wellFormed) {
     return { modified: false, error: "could not remove the plugin safely" };
