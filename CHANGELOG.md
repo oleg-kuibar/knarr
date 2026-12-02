@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- `knarr check` and the pre-flight before `knarr publish`, `knarr push`, `knarr add --from` and `knarr use` now check entry points against the files `npm pack` publishes, not the package directory. `main: "./src/index.js"` next to `files: ["dist"]` passed, and the consumer then got `ERR_MODULE_NOT_FOUND`; a `types` that `files` left out passed the same way. Both now fail with the field and the path. The top-level `react-native` field is checked too, when it is a string, because Metro prefers it over `main`. The message for a missing path now reads "which is not in the published files" instead of "which does not exist".
+
 ## 1.0.0-canary.7
 
 Eighth 1.0 release candidate, published under the `canary` dist-tag. It settles the surface that 1.0 freezes. The `--json` keys follow one naming rule, `readConsumerState()` says when it can't trust the state file, a missing entry point stops a publish, the public API is trimmed to what `docs/api.md` documents, `doPushAll()` returns what it pushed, `doctor --fix` no longer reports a failed repair as done, a failed command runs its cleanup before it exits 1, an error's suggestion prints on stderr where `--json` keeps it, the NDJSON stream carries only `push` events, and the Vite and Webpack plugins reload reliably after a link, including in WebContainers.
