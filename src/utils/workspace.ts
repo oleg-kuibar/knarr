@@ -349,7 +349,7 @@ async function collectDirs(dir: string, maxDepth: number): Promise<string[]> {
 /**
  * Build a workspace dependency graph for topological sorting.
  * Reads all workspace packages and builds an adjacency map of
- * in-workspace dependencies (both dependencies and devDependencies).
+ * in-workspace dependencies. An optional or peer dependency counts unless it closes a cycle.
  */
 export async function buildWorkspaceGraph(
   startDir: string
@@ -368,32 +368,46 @@ export async function buildWorkspaceGraph(
     }
   }
 
-  // Set of all workspace package names for filtering
-  const wsNames = new Set(packages.map((p) => p.name));
-
-  // Build adjacency: for each package, collect its in-workspace deps
-  const adjacency = new Map<string, Set<string>>();
-  for (const wp of packages) {
-    const deps = new Set<string>();
-    for (const field of ["dependencies", "devDependencies"] as const) {
-      const depMap = wp.pkg[field];
-      if (!depMap) continue;
-      for (const depName of Object.keys(depMap)) {
-        if (wsNames.has(depName)) {
-          deps.add(depName);
-        }
-      }
-    }
-    adjacency.set(wp.name, deps);
-  }
+  const adjacency = new Map<string, Set<string>>(packages.map((wp) => [wp.name, new Set()]));
+  const edgesFrom = (fields: readonly DependencyField[]): Edge[] =>
+    packages.flatMap((wp) =>
+      fields.flatMap((field) =>
+        Object.keys(wp.pkg[field] ?? {})
+          .filter((dep) => dep !== wp.name && adjacency.has(dep))
+          .map((dep): Edge => [wp.name, dep])
+      )
+    );
+  for (const [from, to] of edgesFrom(["dependencies", "devDependencies"])) adjacency.get(from)?.add(to);
+  addAcyclicEdges(adjacency, edgesFrom(["optionalDependencies", "peerDependencies"]));
 
   return { packages, adjacency };
+}
+
+type DependencyField = "dependencies" | "devDependencies" | "optionalDependencies" | "peerDependencies";
+type Edge = readonly [from: string, to: string];
+
+function reachableFrom(adjacency: Map<string, Set<string>>, start: string, through: (name: string) => boolean): Set<string> {
+  const reached = new Set<string>();
+  const pending = [...(adjacency.get(start) ?? [])];
+  for (let name = pending.pop(); name !== undefined; name = pending.pop()) {
+    if (reached.has(name)) continue;
+    reached.add(name);
+    if (through(name)) pending.push(...(adjacency.get(name) ?? []));
+  }
+  return reached;
+}
+
+function addAcyclicEdges(adjacency: Map<string, Set<string>>, edges: Edge[]): void {
+  for (const [from, to] of edges) {
+    if (from !== to && !reachableFrom(adjacency, to, () => true).has(from)) adjacency.get(from)?.add(to);
+  }
 }
 
 /**
  * Return a graph containing only publishable workspace packages.
  * Private packages cannot be pushed by push/dev --all because those commands do
- * not expose the publish --private override.
+ * not expose the publish --private override. A dependency reached through private
+ * packages counts unless it closes a cycle.
  */
 export function filterPublishableWorkspaceGraph(
   graph: WorkspaceGraph
@@ -409,6 +423,15 @@ export function filterPublishableWorkspaceGraph(
       new Set([...deps].filter((dep) => names.has(dep)))
     );
   }
+
+  addAcyclicEdges(
+    adjacency,
+    packages.flatMap((pkg) =>
+      [...reachableFrom(graph.adjacency, pkg.name, (dep) => !names.has(dep))]
+        .filter((dep) => names.has(dep))
+        .map((dep): Edge => [pkg.name, dep])
+    )
+  );
 
   return { packages, adjacency };
 }

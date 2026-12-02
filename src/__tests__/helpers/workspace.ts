@@ -5,10 +5,15 @@ import { tmpdir } from "node:os";
 export interface WorkspacePackageSpec {
   name: string;
   dependencies?: Record<string, string>;
+  devDependencies?: Record<string, string>;
+  optionalDependencies?: Record<string, string>;
+  peerDependencies?: Record<string, string>;
   scripts?: Record<string, string>;
   private?: boolean;
   knarr?: Record<string, unknown>;
 }
+
+const DEPENDENCY_FIELDS = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"] as const;
 
 export async function createWorkspace(specs: WorkspacePackageSpec[]): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "KNARR-ws-"));
@@ -26,7 +31,7 @@ export async function createWorkspace(specs: WorkspacePackageSpec[]): Promise<st
         main: "dist/index.js",
         files: ["dist"],
         ...(spec.private ? { private: true } : {}),
-        ...(spec.dependencies ? { dependencies: spec.dependencies } : {}),
+        ...Object.fromEntries(DEPENDENCY_FIELDS.flatMap((field) => (spec[field] ? [[field, spec[field]]] : []))),
         ...(spec.scripts ? { scripts: spec.scripts } : {}),
         ...(spec.knarr ? { knarr: spec.knarr } : {}),
       })

@@ -1,4 +1,3 @@
-import type { ChildProcess } from "node:child_process";
 import { readdir, stat } from "node:fs/promises";
 import { platform, release } from "node:os";
 import { join } from "node:path";
@@ -7,20 +6,10 @@ import { ringBell } from "../utils/bell.js";
 import { killProcessTree, spawnShell } from "../utils/shell.js";
 import type { WatchOptions } from "../types.js";
 
-/** Module-level references to active child processes for signal cleanup */
-const activeChildren = new Set<ChildProcess>();
-
 interface PollingEnvironment {
   platform: string;
   release: string;
   webcontainer: boolean;
-}
-
-/** Kill the active build process, and everything it spawned, if one is running */
-export async function killActiveBuild(): Promise<void> {
-  const children = [...activeChildren];
-  activeChildren.clear();
-  await Promise.all(children.map(killProcessTree));
 }
 
 const IGNORED_DIRS = new Set(["node_modules", ".git", ".knarr"]);
@@ -134,6 +123,7 @@ export async function startWatcher(
   let cycle = 0;
   let lastSuccessfulPush: Date | null = null;
   let hasPendingChanges = false;
+  let build: Build | null = null;
 
   const doBuild = async () => {
     if (closed || running) return;
@@ -157,7 +147,8 @@ export async function startWatcher(
     try {
       consola.info(`${prefix}Change cycle #${cycle} started`);
       if (options.buildCmd) {
-        const success = await runBuildCommand(options.buildCmd, watchDir, options.label);
+        build = startBuild(options.buildCmd, watchDir, options.label);
+        const success = await build.succeeded;
         if (closed) return;
         if (!success) {
           // The initial push happens before the watcher starts, so only
@@ -298,7 +289,7 @@ export async function startWatcher(
       closed = true;
       if (pollInterval) clearInterval(pollInterval);
       if (debounceTimer) clearTimeout(debounceTimer);
-      await killActiveBuild();
+      await build?.stop();
       await watcher.close();
     },
   };
@@ -312,31 +303,47 @@ export async function startWatcher(
  * Run a build command and return true if it succeeds.
  */
 export function runBuildCommand(cmd: string, cwd: string, label?: string): Promise<boolean> {
-  return new Promise((resolve) => {
-    const prefix = label ? `${label}: ` : "";
-    consola.start(`${prefix}Running: ${cmd}`);
-    const child = spawnShell(cmd, {
-      cwd,
-      stdio: "inherit",
-    });
+  return startBuild(cmd, cwd, label).succeeded;
+}
 
-    activeChildren.add(child);
+export interface Build {
+  succeeded: Promise<boolean>;
+  /** Kill the build and everything it spawned. Does nothing once it has ended. */
+  stop: () => Promise<void>;
+}
 
+export function startBuild(cmd: string, cwd: string, label?: string): Build {
+  const prefix = label ? `${label}: ` : "";
+  consola.start(`${prefix}Running: ${cmd}`);
+  const child = spawnShell(cmd, {
+    cwd,
+    stdio: "inherit",
+  });
+  let state: "running" | "stopped" | "ended" = "running";
+
+  const succeeded = new Promise<boolean>((resolve) => {
     child.on("close", (code) => {
-      activeChildren.delete(child);
-      if (code === 0) {
-        consola.success(`${prefix}Build succeeded`);
-        resolve(true);
-      } else {
-        consola.error(`${prefix}Build failed with code ${code}`);
-        resolve(false);
+      if (state === "running") {
+        if (code === 0) consola.success(`${prefix}Build succeeded`);
+        else consola.error(`${prefix}Build failed with code ${code}`);
       }
+      resolve(state === "running" && code === 0);
+      state = "ended";
     });
 
     child.on("error", (err) => {
-      activeChildren.delete(child);
-      consola.error(`${prefix}Build error: ${err.message}`);
+      if (state === "running") consola.error(`${prefix}Build error: ${err.message}`);
       resolve(false);
+      state = "ended";
     });
   });
+
+  return {
+    succeeded,
+    stop: async () => {
+      if (state !== "running") return;
+      state = "stopped";
+      await killProcessTree(child);
+    },
+  };
 }

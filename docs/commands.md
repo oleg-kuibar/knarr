@@ -260,7 +260,7 @@ Flags:
 | `--no-cascade` | Disable cascading rebuilds in `--all` mode (default: cascade enabled) |
 | `--no-check` | Skip pre-flight validation checks |
 
-**Cascading rebuilds:** When using `--all` in a workspace, cascading rebuilds are enabled by default. When package A changes and is pushed, every workspace package that depends on A, directly or through another package, is rebuilt and pushed once, in dependency order, so each builds against its dependencies' new output. A failed build skips the packages that depend on it. A state machine (idle/building/queued) per package prevents infinite loops. Use `--no-cascade` to disable this and watch packages independently.
+**Cascading rebuilds:** When using `--all` in a workspace, cascading rebuilds are enabled by default. When package A changes and is pushed, every workspace package that depends on A, directly or through another package (a private one too), is rebuilt and pushed once, in dependency order, so each builds against its dependencies' new output. `dependencies`, `devDependencies`, `optionalDependencies` and `peerDependencies` all count, except that an optional or peer dependency that points back at a dependent is ignored. A package never builds twice at once: a save during its build queues one more. A failed build skips the packages that depend on it. A state machine (idle/building/queued) per package prevents infinite loops. Use `--no-cascade` to disable this and watch packages independently.
 
 In `--all` mode, every watcher and build line is prefixed with its package name (`@scope/a: Running: pnpm build`), and a cascade prints `@scope/a changed, rebuilding dependents: @scope/b`. After `knarr use` links a package from a workspace, its "Next" hint points at `knarr dev --all` in the workspace root.
 
@@ -272,7 +272,7 @@ On startup, `knarr dev`:
 4. Starts watching for file changes
 5. On each change: coalesce → build → publish → push to all consumers
 
-Each watch cycle prints a compact start line and the shared push summary. Build and push failures do not stop the watcher; Knarr reports the failure, shows when the last successful push completed, and retries on your next save. On Windows, stopping the watcher stops the build it started, including what it runs under `cmd.exe`. On Linux and macOS it stops the shell that runs the build, and a build the shell forked can keep running until it finishes.
+Each watch cycle prints a compact start line and the shared push summary. Build and push failures do not stop the watcher; Knarr reports the failure, shows when the last successful push completed, and retries on your next save. Stopping the watcher stops the build it started and the processes that build started.
 
 This is the ideal workflow for library authors:
 
