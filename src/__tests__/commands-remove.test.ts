@@ -496,6 +496,24 @@ describe("an npm linked workspace whose member links to the same installed copy"
     expect(await realpath(memberInstalled())).toBe(await realpath(stored()));
   });
 
+  it("backs up the reinstalled files for both when the member restores first", async () => {
+    await rm(stored(), { recursive: true });
+    await mkdir(stored(), { recursive: true });
+    await writeJson(join(stored(), "package.json"), { name: "test-lib", version: "0.6.0" });
+    await rm(memberInstalled(), { recursive: true });
+    await symlink(stored(), memberInstalled(), linkType);
+
+    await runCli(restoreCommand, [], { cwd: member() });
+    expect((await lstat(backupDir())).isDirectory()).toBe(true);
+    expect(await backupVersion()).toBe("0.6.0");
+
+    await runCli(restoreCommand, [], { cwd: sb.consumer });
+    expect(await storedVersion()).toBe("1.0.0");
+    expect((await lstat(backupDir())).isDirectory()).toBe(true);
+    await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer });
+    expect(await storedVersion()).toBe("0.6.0");
+  });
+
   it("restores the store when an install has linked the member again", async () => {
     await rm(memberInstalled(), { recursive: true });
     await symlink(stored(), memberInstalled(), linkType);

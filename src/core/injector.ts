@@ -453,7 +453,7 @@ export async function refreshBackupFromInstall(
   await writeBackup(backupSource, await resolveBackupDir(consumerPath, storeEntry.name));
   verbose(`[restore] Backed up the freshly installed ${storeEntry.name}`);
   for (const sharer of await findTargetSharers(consumerPath, storeEntry.name)) {
-    if (sharer.state) await giveBackup(sharer.consumerPath, storeEntry.name, installedDir);
+    if (sharer.state) await giveBackup(sharer.consumerPath, storeEntry.name, await realpath(installedDir));
   }
   return true;
 }
