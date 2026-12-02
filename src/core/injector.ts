@@ -197,6 +197,11 @@ async function leadsOutsideNodeModules(consumerPath: string, packageName: string
   return !(await exists(targetDir)) || !(await resolvesInside(join(consumerPath, "node_modules"), targetDir));
 }
 
+async function directoryBehindLink(consumerPath: string, packageName: string, targetDir: string): Promise<string | null> {
+  if ((await entryKind(targetDir)) !== "link") return null;
+  return (await leadsOutsideNodeModules(consumerPath, packageName, targetDir)) ? null : realpath(targetDir);
+}
+
 async function ensureInjectedMarker(targetDir: string, packageName: string): Promise<void> {
   const markerPath = join(targetDir, INJECTED_MARKER);
   if (await exists(markerPath)) return;
@@ -361,7 +366,7 @@ export async function backupExisting(
   await assertNotAFile(installedDir);
   const backup = await recoverInterruptedBackup(backupDir);
   if (await holdsOwnPackage(consumerPath, packageName, installedDir)) {
-    await writeBackup(installedDir, backupDir);
+    await writeBackup((await directoryBehindLink(consumerPath, packageName, installedDir)) ?? installedDir, backupDir);
     return true;
   }
   const nothingInstalled =
@@ -374,7 +379,8 @@ export async function backupExisting(
   for (const sharer of await findTargetSharers(consumerPath, packageName)) {
     const sharedBackup = await resolveBackupDir(sharer.consumerPath, packageName);
     if ((await entryKind(sharedBackup)) === null) continue;
-    await writeBackup(sharedBackup, backupDir);
+    const replaced = await replacesLink(consumerPath, packageName, installedDir);
+    await writeBackup(replaced ? installedDir : sharedBackup, backupDir);
     return true;
   }
   return backup !== null;
@@ -399,10 +405,26 @@ export async function findTargetSharers(consumerPath: string, packageName: strin
     if ((await realpath(other).catch(() => null)) === project) continue;
     if ((await installedRealPath(other, packageName)) !== target) continue;
     const { state, reliable } = await readConsumerState(other);
-    if (!reliable) sharers.push({ consumerPath: other, state: null });
-    else if (state.links[packageName]) sharers.push({ consumerPath: other, state });
+    if (!reliable) {
+      sharers.push({ consumerPath: other, state: null });
+      continue;
+    }
+    const link = state.links[packageName];
+    if (!link) continue;
+    const targetDir = await resolveInjectionTarget(other, packageName, link.packageManager, link.version, {
+      warnOnFallback: false,
+    }).catch(() => null);
+    if (targetDir === null || !(await replacesLink(other, packageName, targetDir))) {
+      sharers.push({ consumerPath: other, state });
+    }
   }
   return sharers;
+}
+
+async function replacesLink(consumerPath: string, packageName: string, targetDir: string): Promise<boolean> {
+  return (
+    (await entryKind(targetDir)) === "link" && (await leadsOutsideNodeModules(consumerPath, packageName, targetDir))
+  );
 }
 
 async function installedRealPath(consumerPath: string, packageName: string): Promise<string | null> {
@@ -427,10 +449,11 @@ export async function refreshBackupFromInstall(
   });
   await assertNotAFile(installedDir);
   if (!(await holdsOwnPackage(consumerPath, storeEntry.name, installedDir))) return false;
-  await writeBackup(installedDir, await resolveBackupDir(consumerPath, storeEntry.name));
+  const backupSource = (await directoryBehindLink(consumerPath, storeEntry.name, installedDir)) ?? installedDir;
+  await writeBackup(backupSource, await resolveBackupDir(consumerPath, storeEntry.name));
   verbose(`[restore] Backed up the freshly installed ${storeEntry.name}`);
   for (const sharer of await findTargetSharers(consumerPath, storeEntry.name)) {
-    if (sharer.state) await giveBackup(sharer.consumerPath, storeEntry.name, installedDir);
+    if (sharer.state) await giveBackup(sharer.consumerPath, storeEntry.name, await realpath(installedDir));
   }
   return true;
 }
@@ -523,12 +546,16 @@ export async function copyBackupIntoPlace(
   if (backupDir === null) return false;
 
   await assertPackageParentInNodeModules(consumerPath, packageName);
-  const targetDir = await resolveInjectionTarget(consumerPath, packageName, pm, version);
+  const installedDir = await resolveInjectionTarget(consumerPath, packageName, pm, version);
+  const restoresDirectory = (await lstat(backupDir)).isDirectory();
+  const behindLink = await directoryBehindLink(consumerPath, packageName, installedDir);
+  const injectedBehindLink = behindLink !== null && (await isInjectedCopy(behindLink)) ? behindLink : null;
+  if (behindLink !== null && !restoresDirectory) return false;
+  const targetDir = injectedBehindLink ?? installedDir;
   const currentPkg = await readPackageJson(targetDir);
   if (currentPkg) {
     await removeBinLinks(consumerPath, currentPkg);
   }
-  const restoresDirectory = (await lstat(backupDir)).isDirectory();
   if ((await entryKind(targetDir)) === "directory") {
     await ensureInjectedMarker(targetDir, packageName);
     await removeAllButMarker(targetDir);
@@ -583,13 +610,14 @@ export async function listInterruptedLinks(consumerPath: string, state: Consumer
   return interrupted;
 }
 
-export async function isVirtualStoreCopy(
+export async function keepsInstalledCopy(
   consumerPath: string,
   packageName: string,
   pm: PackageManager,
   version: string
 ): Promise<boolean> {
   const targetDir = await resolveInjectionTarget(consumerPath, packageName, pm, version, { warnOnFallback: false });
+  if (await directoryBehindLink(consumerPath, packageName, targetDir)) return true;
   return (
     resolve(targetDir) !== resolve(getNodeModulesPackagePath(consumerPath, packageName)) &&
     (await isInjectedCopy(targetDir))

@@ -60,6 +60,7 @@
 - Relative symlinks inside an installed package stay relative in its backup and after `knarr remove`. They became absolute links to the place the package was copied from.
 - Closing the terminal stops the builds of `knarr dev` and `push --watch`, as Ctrl+C does.
 - A `consumers.json` that is not JSON is reported without printing part of its content.
+- `knarr remove` restores the installed package when npm's `install-strategy=linked` or Deno links `node_modules/<pkg>` into its own store. The backup was a copy of the link, so the linked build stayed and the installed files were lost.
 
 ## 1.0.0-canary.8
 
