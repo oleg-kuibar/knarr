@@ -2277,6 +2277,7 @@ describe("pnpm injection", () => {
     const { getStoreEntry } = await import("../core/store.js");
     const { inject, backupExisting } = await import("../core/injector.js");
     const { removeSinglePackage } = await import("../commands/remove.js");
+    const { addLink } = await import("../core/tracker.js");
 
     await writeFile(join(testConsumer, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
     await writeFile(
@@ -2313,10 +2314,15 @@ describe("pnpm injection", () => {
     await inject(entry!, testConsumer, "pnpm");
     expect(await exists(join(pnpmPkgDir, "dist", "index.js"))).toBe(true);
 
-    await removeSinglePackage(testConsumer, "test-lib", {
+    await addLink(testConsumer, "test-lib", {
+      version: "1.0.0",
+      contentHash: entry!.meta.contentHash,
+      linkedAt: new Date().toISOString(),
+      sourcePath: testLib,
       backupExists: true,
       packageManager: "pnpm",
     });
+    await removeSinglePackage(testConsumer, "test-lib");
 
     const topLevelEntry = await lstat(join(testConsumer, "node_modules", "test-lib"));
     expect(topLevelEntry.isSymbolicLink()).toBe(true);
