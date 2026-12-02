@@ -131,6 +131,7 @@ export default function knarrPlugin(options: KnarrVitePluginOptions = {}): Plugi
     warnSink(message);
   });
 
+  let loggedExclude = "";
   const liveTimers = new Set<ServerTimers>();
   const timersByEnvironment = new WeakMap<object, ServerTimers>();
 
@@ -167,7 +168,9 @@ export default function knarrPlugin(options: KnarrVitePluginOptions = {}): Plugi
           ...linkedPackages.filter((pkg) => !existingExclude.includes(pkg)),
         ];
 
-        console.log(`[knarr] Excluding from pre-bundling: ${newExclude.join(", ")}`);
+        const excludeList = newExclude.join(", ");
+        if (excludeList !== loggedExclude) console.log(`[knarr] Excluding from pre-bundling: ${excludeList}`);
+        loggedExclude = excludeList;
 
         const existingInclude = config.optimizeDeps?.include ?? [];
         const newInclude = linkedDependencyIncludes(join(root, "node_modules"), linkedPackages).filter(

@@ -5,6 +5,7 @@
 ### Fixed
 
 - Vite SSR frameworks now render a linked package's pushed code without a dev server restart. Vite externalizes packages in `node_modules/` for SSR, so Node's own module cache kept the first version of a Knarr-linked package and the server-rendered HTML stayed stale while the browser got the new code. The Vite plugin now adds linked ESM packages to `ssr.noExternal`, so Vite's SSR module runner loads them and re-evaluates them after each push. CommonJS linked packages stay external, because the module runner cannot evaluate CommonJS, and still need a restart for SSR. (#166)
+- The Vite plugin prints "Excluding from pre-bundling" once instead of once per environment, as in Nuxt's client and server builds. (#170)
 
 ## 1.0.0-canary.7
 

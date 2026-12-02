@@ -238,6 +238,19 @@ describe("knarr vite plugin config hook", () => {
     expect(runConfigHook({ ssr: { noExternal: ["user-pkg"] } })?.ssr).toEqual({ noExternal: ["esm-type", "esm-mjs"] });
   });
 
+  it("logs the excluded packages once when Vite resolves config for several environments", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const harness = createPlugin();
+    harness.config();
+    harness.config();
+    const excludeLogs = () => log.mock.calls.filter(([msg]) => String(msg).includes("Excluding from pre-bundling"));
+    expect(excludeLogs()).toHaveLength(1);
+
+    await writeConsumerState(root, ["@scope/lib"]);
+    harness.config();
+    expect(excludeLogs()).toHaveLength(2);
+  });
+
   it("enables polling in WebContainers unless the user already polls", () => {
     Object.defineProperty(process.versions, "webcontainer", { value: "1", configurable: true });
     try {
