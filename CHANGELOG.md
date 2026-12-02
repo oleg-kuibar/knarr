@@ -24,6 +24,11 @@
 - The current build no longer also appears in its own history after you republish an earlier build.
 - Knarr no longer follows links out of the project when it writes or deletes. A linked directory or file inside an injected package is replaced by a real copy; a push used to write the build into whatever it pointed at. `remove` and `restore` refuse a package whose scope directory links outside `node_modules`, as `add` already did. A `.knarr` or `.knarr/backups` that links outside the project is refused, a Next.js or webpack cache reached through such a link is left alone with a warning, and a bin that links outside its package keeps its file mode.
 - A bin entry that is not a path, or whose file is missing, no longer makes `add` and `push` fail.
+- A linked CommonJS package works in the Vite dev server. The Vite plugin excluded it from pre-bundling, so the browser got raw `exports` and the app did not load.
+- The Vite plugin leaves a linked package that `optimizeDeps.include` names pre-bundled, and a push to a pre-bundled package restarts the dev server with a fresh pre-bundle. Pushes to such packages were not picked up.
+- A push that changes a linked package's entry file reaches the page in a running Vite dev server. Importers kept the old path until a restart.
+- The Vite plugin picks up a `knarr add` that runs while the dev server starts, and a first `knarr add` in a project without `.knarr/`. The file watcher could miss both.
+- A file watcher error, such as Windows `EBUSY` during a push, is logged instead of ending the Vite dev server.
 
 ## 1.0.0-canary.8
 

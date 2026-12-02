@@ -154,7 +154,7 @@ export class KnarrWebpackPlugin {
 
     const syncPackages = () => {
       let changed = false;
-      for (const pkg of readLinkedPackages(stateFile)) {
+      for (const pkg of readLinkedPackages(stateFile).keys()) {
         if (!watchedPackages.has(pkg)) {
           watchedPackages.add(pkg);
           linkedSinceLastCompile.add(pkg);
