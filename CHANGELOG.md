@@ -54,6 +54,7 @@
 - `addLink()` and `registerConsumer()` refuse names and versions that no package can have. They wrote a `state.json` or `consumers.json` that Knarr then refused to read.
 - Publishing fails when the version ends like a temporary store directory, such as `1.0.0-beta.old-1700000000000`. The entry was hidden, and `clean` could delete it.
 - A publish that fails while it copies, such as on a full disk, reports that error and removes what it copied.
+- `knarr add`, `init` and `doctor --fix` leave a Vite config that already uses the name `knarr` alone and say so. They added a second `knarr` import, and Vite no longer started.
 
 ## 1.0.0-canary.8
 
