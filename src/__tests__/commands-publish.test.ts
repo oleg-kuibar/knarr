@@ -345,6 +345,29 @@ describe("input errors", () => {
     expect(run.stderr).not.toContain("Watching anyway");
   }, 5000);
 
+  it.each([
+    ["is not valid JSON", "{ not json", "is corrupt"],
+    ["comes from a newer Knarr", JSON.stringify({ version: "99", consumers: {} }), "newer version of Knarr"],
+  ])("push and rollback fail when consumers.json %s", async (_label, registry, message) => {
+    await linkLib(sb);
+    await writeFile(join(sb.lib, "dist", "index.js"), 'module.exports = "v2";');
+    await runCli(pushCommand, [], { cwd: sb.lib });
+    await writeFile(join(sb.home, "consumers.json"), registry);
+
+    for (const flags of [["--json"], ["--json", "--dry-run"]]) {
+      const push = await runCli(pushCommand, [], { cwd: sb.lib, flags });
+      expect(push.exitCode).toBe(1);
+      expect(push.stderr).toContain("Cannot push test-lib to its consumers.");
+      expect(push.stderr).toContain(message);
+    }
+    const dev = await runCli(devCommand, ["--skip-build"], { cwd: sb.lib, flags: ["--json", "--dry-run"] });
+    expect(dev.exitCode).toBe(1);
+    const rollback = await runCli(rollbackCommand, ["--yes"], { cwd: sb.lib });
+    expect(rollback.exitCode).toBe(1);
+    expect(rollback.json).toMatchObject({ rolledBack: true, pushSucceeded: false });
+    expect(rollback.json.pushError).toContain(message);
+  });
+
   it("joins a failed initial push and the watch notice with one period", async () => {
     const run = await runIn(sb.lib, [], () => runInitialWatchPush(() => Promise.reject(new Error("disk full."))));
 

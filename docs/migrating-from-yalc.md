@@ -47,6 +47,8 @@ This command:
 6. Deletes `yalc.lock`
 7. Prints next steps
 
+A `yalc.lock` or `package.json` that cannot be parsed stops it with exit code 1 before it changes anything.
+
 For a one-package migration, pass `--from` to publish the local package, link it, and clean up yalc in one pass:
 
 ```bash
