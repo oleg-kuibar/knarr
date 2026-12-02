@@ -47,6 +47,13 @@
 - `--dry-run` on a library that is not built yet previews the build and the link. `add`, `use` and `publish` failed on entry points the skipped build would create, and `add --from` previewed the files of the old build in the store.
 - `knarr init --json` lists the bundler config lines it could not add in `nextSteps`. The `cd` command in the `nextSteps` of `add` and `use` runs as printed: it is quoted where a shell needs it, uses `npx knarr` when `knarr` is not on PATH, and points at the workspace root for a workspace package.
 - A command that waits more than two seconds for another Knarr process says so.
+- A file that becomes executable without a content change is published and pushed.
+- JSON files that start with a byte order mark are read. Publishing such a `package.json` failed.
+- The API's `historyLimit` must be a whole number of 0 or more. `NaN` deleted every earlier build, and `-1` turned pruning off.
+- `publish()` with a relative directory records the absolute source path, so a later `add` or `status` run elsewhere finds the source.
+- `addLink()` and `registerConsumer()` refuse names and versions that no package can have. They wrote a `state.json` or `consumers.json` that Knarr then refused to read.
+- Publishing fails when the version ends like a temporary store directory, such as `1.0.0-beta.old-1700000000000`. The entry was hidden, and `clean` could delete it.
+- A publish that fails while it copies, such as on a full disk, reports that error and removes what it copied.
 
 ## 1.0.0-canary.8
 

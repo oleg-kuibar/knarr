@@ -484,7 +484,7 @@ async function restoreHistoryEntry(
 
 ### `resolveHistoryLimit(configValue?)`
 
-Resolve the effective history limit from config or default (3).
+Resolve the effective history limit from config or default (3). Throws unless it is a whole number of 0 or more.
 
 ```typescript
 function resolveHistoryLimit(configValue?: number): number

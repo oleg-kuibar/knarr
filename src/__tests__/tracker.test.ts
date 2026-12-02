@@ -79,6 +79,18 @@ describe("consumers registry keys", () => {
 
     expect(await getConsumers("constructor")).toEqual([normalizePath(consumer)]);
   });
+
+  it("refuses names and versions that are not a package's, which would make both files unreadable", async () => {
+    const { addLink, registerConsumer } = await import("../core/tracker.js");
+    const link = { version: "1.0.0", contentHash: "sha256v2:a", linkedAt: "", sourcePath: "", backupExists: false, packageManager: "npm" as const };
+
+    await expect(registerConsumer("../x", consumer)).rejects.toThrow("Invalid package name");
+    await expect(addLink(consumer, "../x", link)).rejects.toThrow("Invalid package name");
+    await expect(addLink(consumer, "lib", { ...link, version: "latest" })).rejects.toThrow("Invalid package version");
+
+    expect(await exists(registryPath)).toBe(false);
+    expect(await exists(join(consumer, ".knarr"))).toBe(false);
+  });
 });
 
 describe("consumer paths that differ only by case", () => {
