@@ -13,6 +13,7 @@
 - `knarr dev --all` no longer runs two builds of one package at the same time, which could push a half-written build, when a save lands while a cascade builds that package.
 - `knarr dev --all` and `push --all` follow `optionalDependencies`, `peerDependencies` and dependencies through private workspace packages, so dependents reached that way are rebuilt and pushed after what they depend on. A package that lists itself no longer counts as a dependency cycle.
 - Closing one `startWatcher()` watcher no longer kills builds it did not start, and Ctrl+C during a watch build no longer reports that build as failed.
+- On Windows, two Knarr commands that touch the same package or project at once no longer fail now and then with `EPERM: operation not permitted, mkdir ...lk`.
 - The current build no longer also appears in its own history after you republish an earlier build.
 - Knarr no longer follows links out of the project when it writes or deletes. A linked directory or file inside an injected package is replaced by a real copy; a push used to write the build into whatever it pointed at. `remove` and `restore` refuse a package whose scope directory links outside `node_modules`, as `add` already did. A `.knarr` or `.knarr/backups` that links outside the project is refused, a Next.js or webpack cache reached through such a link is left alone with a warning, and a bin that links outside its package keeps its file mode.
 - A bin entry that is not a path, or whose file is missing, no longer makes `add` and `push` fail.
