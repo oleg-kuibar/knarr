@@ -7,6 +7,7 @@ import {
   open,
   readdir,
   readFile,
+  readlink,
   realpath,
   rename,
   rm,
@@ -601,6 +602,13 @@ export async function copyDir(src: string, dest: string): Promise<void> {
     recordMutation({ type: "copy", path: src, dest });
     return;
   }
+  const isWindowsLink = process.platform === "win32" && (await lstat(src)).isSymbolicLink();
+  if (isWindowsLink && !(await stat(src).catch(() => null))) {
+    // Windows link types are fixed at creation, and fs.cp makes a file link
+    // when the target is missing. That link stays broken once it returns.
+    await copyLinkAsJunction(src, dest);
+    return;
+  }
   try {
     await cp(src, dest, { recursive: true });
   } catch (err) {
@@ -608,18 +616,14 @@ export async function copyDir(src: string, dest: string): Promise<void> {
     // fs.cp recreates a top-level directory link with symlink(), which fails
     // with EPERM even when the source is a junction (npm `file:` deps are).
     // Junctions need no privilege, so recreate the link as one.
-    if (
-      process.platform !== "win32" ||
-      !isNodeError(err) ||
-      err.code !== "EPERM" ||
-      err.syscall !== "symlink" ||
-      !(await lstat(src)).isSymbolicLink()
-    ) {
-      throw err;
-    }
-    const target = await realpath(src);
-    if (!(await stat(target)).isDirectory()) throw err;
-    await mkdir(dirname(dest), { recursive: true });
-    await symlink(target, dest, "junction");
+    if (!isWindowsLink || !isNodeError(err) || err.code !== "EPERM" || err.syscall !== "symlink") throw err;
+    if (!(await stat(src)).isDirectory()) throw err;
+    await copyLinkAsJunction(src, dest);
   }
+}
+
+async function copyLinkAsJunction(src: string, dest: string): Promise<void> {
+  const target = await realpath(src).catch(async () => resolve(dirname(src), await readlink(src)));
+  await mkdir(dirname(dest), { recursive: true });
+  await symlink(target, dest, "junction");
 }

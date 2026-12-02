@@ -85,11 +85,15 @@ if (entry) {
 }
 ```
 
-### `backupExisting(consumerPath, packageName, pm)`
+### `backupExisting(consumerPath, packageName, pm, version?)`
 
 Back up the currently installed version before overwriting it, for a package that is not linked yet.
 
 What is installed decides what happens. A directory carrying the `.knarr-injected` marker is Knarr's own, so it is never backed up and an existing backup is kept, which keeps the original through a link retried after a failed one. Anything else is what your package manager installed, and it replaces any existing backup, so an orphan backup from an abandoned link never outranks what is installed now. With nothing installed at all, a leftover backup is dropped rather than carried into the new link, because restoring it would put back a package your package manager never installed.
+
+A directory that holds no files counts as nothing installed. A file in the package's place is an error, and so is never replaced.
+
+Pass the `version` you will inject. With it, Knarr also finds a declared package whose `node_modules` link is missing in the pnpm or Yarn virtual store, as `inject` does. Without it, no virtual store is scanned.
 
 A backup left aside by a replacement that was interrupted partway is moved back into place first, so a failed call never costs you the backup.
 
@@ -99,7 +103,8 @@ Putting the backup back is not part of this API. Run `knarr remove`, which resto
 async function backupExisting(
   consumerPath: string,
   packageName: string,
-  pm: PackageManager
+  pm: PackageManager,
+  version?: string
 ): Promise<boolean>  // true if a backup exists afterwards
 ```
 

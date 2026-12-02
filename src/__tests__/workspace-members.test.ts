@@ -79,6 +79,11 @@ async function remove(member: string): Promise<string> {
   return `${run.stdout}\n${run.stderr}`;
 }
 
+async function rewriteState(member: string, edit: (state: any) => unknown): Promise<void> {
+  const path = join(member, ".knarr", "state.json");
+  await writeFile(path, JSON.stringify(edit(JSON.parse(await readFile(path, "utf-8")))));
+}
+
 function contentIn(member: string): Promise<string> {
   return readFile(join(member, "node_modules", "test-lib", "dist", "index.js"), "utf-8");
 }
@@ -190,6 +195,45 @@ describe.each(layouts)("members of a $name workspace that share an installed pac
 
     await remove(web);
     expect([await contentIn(web), await contentIn(mobile)]).toEqual(["registry", "registry"]);
+  });
+
+  describe("when the add of the first one was killed", () => {
+    beforeEach(async () => {
+      await add(web);
+      await add(mobile);
+      await rewriteState(web, (state) => ({ ...state, links: {} }));
+      await rm(getConsumerBackupPath(mobile, "test-lib"), { recursive: true });
+      await rewriteState(mobile, (state) => {
+        state.links["test-lib"].backupExists = false;
+        return state;
+      });
+    });
+
+    it("keep the shared copy when the other one leaves", async () => {
+      expect(await remove(mobile)).toContain("left it in place");
+      expect([await contentIn(web), await contentIn(mobile)]).toEqual([LINKED, LINKED]);
+
+      await remove(web);
+      expect([await contentIn(web), await contentIn(mobile)]).toEqual(["registry", "registry"]);
+    });
+
+    it("take over its backup when it links again and leaves", async () => {
+      await add(web);
+
+      await remove(web);
+      expect([await contentIn(web), await contentIn(mobile)]).toEqual([LINKED, LINKED]);
+      await remove(mobile);
+
+      expect([await contentIn(web), await contentIn(mobile)]).toEqual(["registry", "registry"]);
+    });
+
+    it("take over its backup when it leaves", async () => {
+      expect(await remove(web)).toContain("still linked in");
+      expect([await contentIn(web), await contentIn(mobile)]).toEqual([LINKED, LINKED]);
+
+      await remove(mobile);
+      expect([await contentIn(web), await contentIn(mobile)]).toEqual(["registry", "registry"]);
+    });
   });
 
   it("refuse a package that another project's store holds", async () => {
