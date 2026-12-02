@@ -5,6 +5,7 @@ import { consola } from "../utils/console.js";
 import { pc } from "../utils/colors.js";
 import { exists, atomicWriteFile } from "../utils/fs.js";
 import { inspectProjectPackageManager } from "../utils/package-manager.js";
+import { installKnarrDevDependency } from "../utils/knarr-install.js";
 import { detectBundler } from "../utils/bundler-detect.js";
 import { detectBuildCommand as detectBuildCmd } from "../utils/build-detect.js";
 import {
@@ -189,21 +190,7 @@ export default defineCommand({
         const viteResult = await addKnarrVitePlugin(bundler.configFile);
         if (viteResult.modified) {
           consola.success(`Added knarr plugin to ${basename(bundler.configFile)}`);
-          const installCmd = resolvedPackageManager.installCommand(["knarr"], {
-            dev: true,
-          });
-          const installDisplay = resolvedPackageManager.formatCommand(installCmd);
-          consola.info(
-            isDryRun()
-              ? "[dry-run] Would install knarr as devDependency"
-              : "Installing knarr as devDependency..."
-          );
-          const ok = await resolvedPackageManager.run(installCmd);
-          if (ok && !isDryRun()) {
-            consola.success("Installed knarr");
-          } else if (!ok) {
-            consola.warn(`Install failed. Run manually: ${installDisplay}`);
-          }
+          await installKnarrDevDependency(projectDir, resolvedPackageManager);
         } else if (viteResult.error) {
           consola.info(
             `Add the Vite plugin for automatic dev server restarts:\n` +

@@ -163,6 +163,17 @@ export async function linkLib(sandbox: Sandbox, consumer: string = sandbox.consu
   return run;
 }
 
+export async function linkLibWithCli(sandbox: Sandbox): Promise<void> {
+  await writeFile(join(sandbox.lib, "dist", "cli.js"), "console.log('cli');");
+  await linkLib(sandbox);
+}
+
+export async function breakInstalledCopy(sandbox: Sandbox): Promise<void> {
+  const dist = join(sandbox.consumer, "node_modules", "test-lib", "dist");
+  await rm(join(dist, "index.js"));
+  await writeFile(join(dist, "cli.js"), "console.log('CLI');");
+}
+
 export async function readJson(path: string): Promise<any> {
   return JSON.parse(await readFile(path, "utf-8"));
 }
