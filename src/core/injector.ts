@@ -15,6 +15,7 @@ import {
   copyDir,
   isNodeError,
   moveDir,
+  assertInsideProject,
   isPathInside,
   resolvesInside,
 } from "../utils/fs.js";
@@ -55,6 +56,7 @@ export async function inject(
   pm: PackageManager,
   options: InjectOptions = {}
 ): Promise<InjectResult> {
+  await assertPackageParentInNodeModules(consumerPath, storeEntry.name);
   const targetDir = await resolveInjectionTarget(
     consumerPath,
     storeEntry.name,
@@ -94,22 +96,29 @@ export async function inject(
   return { copied, removed, skipped, binLinkCount, cacheInvalidationCount };
 }
 
+async function assertPackageParentInNodeModules(consumerPath: string, packageName: string): Promise<void> {
+  const parent = dirname(getNodeModulesPackagePath(consumerPath, packageName));
+  if (await resolvesInside(join(consumerPath, "node_modules"), parent)) return;
+  throw new Error(
+    `Refusing to change ${packageName}: ${parent} is a linked parent directory that resolves to ${await realpath(parent)}, outside node_modules. ` +
+    "Knarr would overwrite or delete the files there. Replace that link with a real directory and run the command again."
+  );
+}
+
+async function resolveBackupDir(consumerPath: string, packageName: string): Promise<string> {
+  const backupDir = getConsumerBackupPath(consumerPath, packageName);
+  await assertInsideProject(consumerPath, dirname(backupDir));
+  return backupDir;
+}
+
 async function detachOutsideLink(
   consumerPath: string,
   targetDir: string,
   packageName: string
 ): Promise<boolean> {
   if (resolve(targetDir) !== resolve(getNodeModulesPackagePath(consumerPath, packageName))) return false;
-  const nodeModules = join(consumerPath, "node_modules");
-  if (await resolvesInside(nodeModules, targetDir)) return false;
+  if (await resolvesInside(join(consumerPath, "node_modules"), targetDir)) return false;
   const linkedTo = await realpath(targetDir);
-  const parentStaysInside = await resolvesInside(nodeModules, dirname(targetDir));
-  if (!parentStaysInside || !(await lstat(targetDir)).isSymbolicLink()) {
-    throw new Error(
-      `Refusing to inject ${packageName}: ${targetDir} resolves to ${linkedTo}, outside node_modules, through a linked parent directory. ` +
-      "Knarr would overwrite the files there. Replace that link with a real directory and run the command again."
-    );
-  }
   consola.warn(
     isDryRun()
       ? `node_modules/${packageName} is a link to ${linkedTo}. Knarr would replace the link with an injected copy and leave ${linkedTo} untouched.`
@@ -233,7 +242,7 @@ export async function backupExisting(
   packageName: string,
   pm: PackageManager
 ): Promise<boolean> {
-  const backupDir = getConsumerBackupPath(consumerPath, packageName);
+  const backupDir = await resolveBackupDir(consumerPath, packageName);
   const installedDir = await resolveInjectionTarget(consumerPath, packageName, pm, undefined, {
     // inject() resolves the same target right after and owns the fallback warning.
     warnOnFallback: false,
@@ -266,13 +275,13 @@ export async function refreshBackupFromInstall(
   });
   if (!(await exists(installedDir))) return false;
   if (await isInjectedCopy(installedDir)) return false;
-  await writeBackup(installedDir, getConsumerBackupPath(consumerPath, storeEntry.name));
+  await writeBackup(installedDir, await resolveBackupDir(consumerPath, storeEntry.name));
   verbose(`[restore] Backed up the freshly installed ${storeEntry.name}`);
   return true;
 }
 
 export async function discardBackup(consumerPath: string, packageName: string): Promise<void> {
-  const backupDir = getConsumerBackupPath(consumerPath, packageName);
+  const backupDir = await resolveBackupDir(consumerPath, packageName);
   await removeDir(backupDir);
   await removeDir(interruptedBackupPath(backupDir));
 }
@@ -323,10 +332,11 @@ export async function copyBackupIntoPlace(
   pm: PackageManager,
   version?: string
 ): Promise<boolean> {
-  const backupDir = getConsumerBackupPath(consumerPath, packageName);
+  const backupDir = await resolveBackupDir(consumerPath, packageName);
   await recoverInterruptedBackup(backupDir);
   if (!(await exists(backupDir))) return false;
 
+  await assertPackageParentInNodeModules(consumerPath, packageName);
   const targetDir = await resolveInjectionTarget(consumerPath, packageName, pm, version);
   const currentPkg = await readPackageJson(targetDir);
   if (currentPkg) {
@@ -368,6 +378,7 @@ export async function removeInjected(
   version?: string
 ): Promise<void> {
   const directPath = getNodeModulesPackagePath(consumerPath, packageName);
+  await assertPackageParentInNodeModules(consumerPath, packageName);
   const targetDir = await resolveInjectionTarget(consumerPath, packageName, pm, version);
   const pkg = await readPackageJson(targetDir);
   if (pkg) {

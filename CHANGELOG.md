@@ -9,6 +9,8 @@
 - On Windows, publishing and rolling back retry when another process holds a file in the store entry open, instead of failing with `EPERM`. A build that cannot be kept in history now gives a warning; it was dropped silently.
 - `knarr publish` and `knarr push` store the package again when its store entry has no files. They said "already up to date", so an entry damaged by a failed rollback could not be repaired.
 - The current build no longer also appears in its own history after you republish an earlier build.
+- Knarr no longer follows links out of the project when it writes or deletes. A linked directory or file inside an injected package is replaced by a real copy; a push used to write the build into whatever it pointed at. `remove` and `restore` refuse a package whose scope directory links outside `node_modules`, as `add` already did. A `.knarr` or `.knarr/backups` that links outside the project is refused, a Next.js or webpack cache reached through such a link is left alone with a warning, and a bin that links outside its package keeps its file mode.
+- A bin entry that is not a path, or whose file is missing, no longer makes `add` and `push` fail.
 
 ## 1.0.0-canary.8
 

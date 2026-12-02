@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, readFile, rm, stat, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir, platform } from "node:os";
 import {
@@ -9,6 +9,7 @@ import {
   parseShebangInterpreter,
 } from "../bin-linker.js";
 import { exists } from "../fs.js";
+import { asPackageJson, parseJsonObject } from "../json.js";
 import { initFlags } from "../logger.js";
 import { getMutations, resetMutations } from "../dry-run.js";
 import type { PackageJson } from "../../types.js";
@@ -17,6 +18,11 @@ describe("resolveBinEntries", () => {
   it("never names a bin 'undefined' for a malformed scoped name", () => {
     const pkg: PackageJson = { name: "@scope", version: "1.0.0", bin: "./cli.js" };
     expect(Object.keys(resolveBinEntries(pkg))).toEqual(["@scope"]);
+  });
+
+  it("skips bin entries that are not paths", () => {
+    const pkg = asPackageJson(parseJsonObject('{"name":"lib","version":"1.0.0","bin":{"good":"./cli.js","bad":5}}'));
+    expect(pkg && resolveBinEntries(pkg)).toEqual({ good: "./cli.js" });
   });
 
   it("returns empty object when no bin field", () => {
@@ -152,6 +158,23 @@ describe("createBinLinks and removeBinLinks", () => {
 
     const count = await createBinLinks(tempDir, "multi", pkg);
     expect(count).toBe(2);
+  });
+
+  it("links a bin whose file is not built yet", async () => {
+    const pkg: PackageJson = { name: "my-cli", version: "1.0.0", bin: { "my-cli": "dist/missing.js" } };
+
+    expect(await createBinLinks(tempDir, "my-cli", pkg)).toBe(1);
+  });
+
+  it.skipIf(platform() === "win32")("never changes the mode of a file the bin links to outside the package", async () => {
+    const outside = join(tempDir, "outside.js");
+    await writeFile(outside, "", { mode: 0o600 });
+    await symlink(outside, join(tempDir, "node_modules", "my-cli", "linked.js"));
+    const pkg: PackageJson = { name: "my-cli", version: "1.0.0", bin: { "my-cli": "linked.js" } };
+
+    await createBinLinks(tempDir, "my-cli", pkg);
+
+    expect((await stat(outside)).mode & 0o777).toBe(0o600);
   });
 
   it("skips bin entries that escape the package directory", async () => {

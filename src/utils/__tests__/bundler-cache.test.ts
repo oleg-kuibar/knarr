@@ -1,9 +1,10 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { invalidateBundlerCache, resetBundlerDetectionCache } from "../bundler-cache.js";
+import { consola } from "../console.js";
 import { initFlags } from "../logger.js";
 import { getMutations, resetMutations } from "../dry-run.js";
 
@@ -43,6 +44,25 @@ afterEach(async () => {
 });
 
 describe("invalidateBundlerCache", () => {
+  it("leaves a cache alone when a link takes it outside the project", async () => {
+    const outside = await mkdtemp(join(tmpdir(), "KNARR-bundler-outside-"));
+    const warn = vi.spyOn(consola, "warn").mockImplementation(() => {});
+    try {
+      await project(["next.config.js"], []);
+      await mkdir(join(outside, "cache"));
+      await writeFile(join(outside, "cache", "entry"), "precious");
+      await symlink(outside, join(dir, ".next"), process.platform === "win32" ? "junction" : "dir");
+
+      expect(await invalidateBundlerCache(dir, "my-lib")).toBe(0);
+
+      expect(existsSync(join(outside, "cache", "entry"))).toBe(true);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining(".next"));
+    } finally {
+      warn.mockRestore();
+      await rm(outside, { recursive: true, force: true });
+    }
+  });
+
   it("clears Next.js and webpack caches but keeps Vite's pre-bundle cache", async () => {
     await project(["next.config.js", "webpack.config.js", "vite.config.ts"], [".next/cache", "node_modules/.cache", "node_modules/.vite"]);
     expect(await invalidateBundlerCache(dir, "my-lib")).toBe(2);
