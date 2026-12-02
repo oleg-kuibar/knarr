@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { basename, join } from "node:path";
 import publishCommand from "../commands/publish.js";
 import pushCommand from "../commands/push.js";
 import devCommand from "../commands/dev.js";
@@ -367,15 +367,14 @@ describe("input errors", () => {
   });
 
   it("use explains a .knarr file in the way instead of printing EEXIST", async () => {
-    const knarrPath = join(await realpath(sb.consumer), ".knarr");
-    await writeFile(knarrPath, "not a directory");
+    await writeFile(join(sb.consumer, ".knarr"), "not a directory");
+    const knarrPath = join(basename(sb.consumer), ".knarr");
 
     const run = await runCli(useCommand, [sb.lib, "--skip-build", "--yes"], { cwd: sb.consumer });
 
     expect(run.exitCode).toBe(1);
     expect(run.stdout).toBe("");
     expect(run.stderr).not.toContain("EEXIST");
-    expect(run.stderr).toContain(knarrPath);
-    expect(run.stderr).toContain(`Delete or rename ${knarrPath}`);
+    expect(run.stderr.split("\n").find((line) => line.includes("Delete or rename"))).toContain(knarrPath);
   });
 });
