@@ -144,6 +144,16 @@ Then run `yarn install` to recreate `node_modules/`.
 
 With `nodeLinker: pnpm`, Knarr follows Yarn's `.store/` symlink chain automatically.
 
+## Does Knarr work with Deno?
+
+Only when Deno runs with `"nodeModulesDir": "manual"`. In that mode Deno resolves npm packages from the `node_modules/` that Knarr writes to. It is the default when the project has a `package.json`, and `"none"` is the default otherwise. With `"auto"` or `"none"`, Deno manages its own copies and never reads the linked package, and `npm:` imports still come from the registry. `knarr add` and `knarr use` warn when `deno.json` or `deno.jsonc` sets one of those modes.
+
+`deno install` does not run the Knarr `postinstall` hook until you allow it with `deno approve-scripts`. Run `knarr restore` after an install instead.
+
+## Does Knarr check peer dependency versions?
+
+No. `knarr add`, `knarr push` and `knarr doctor` warn when a required peer dependency of the linked package is missing from the consumer, but they don't compare its version with the peer range. A library that needs `react >=20` links into an app on React 19 without a warning.
+
 ## Can I use Knarr with private packages?
 
 Yes. By default, Knarr skips packages that have `"private": true` in `package.json`. To publish a private package, use the `--private` flag:
@@ -181,9 +191,10 @@ Usually you don't have to. `knarr init`, `use`, and `add` add a `postinstall` ho
 
 - The hook runs `.knarr/restore.cjs`, a local file (`.knarr/` is gitignored) that Knarr rewrites each time you link. It records the Knarr CLI that created the links, so it works after `npx knarr use` without a global install.
 - For teammates and CI without `.knarr/`, the hook does nothing and never fails the install.
-- If it can't find Knarr, it prints `[knarr] Linked packages were NOT restored` instead of failing silently.
+- If it can't find Knarr, it prints `[knarr] Linked packages were NOT restored` instead of failing silently. Yarn 4 hides a postinstall script's output, so you won't see that warning there.
 
-Two cases still need a manual `knarr restore`:
+Three cases still need a manual `knarr restore`:
 
+- Yarn 4 with `nodeLinker: pnpm` does not rerun the root `postinstall` after you delete `node_modules/` and run `yarn install`. Its install state lives in `.yarn/install-state.gz`, and Yarn skips the build step while that file says the project is already built. Nothing warns. Run `knarr restore`, or delete `.yarn/install-state.gz` before installing.
 - `npm install <pkg>` and `npm uninstall <pkg>` don't run the root `postinstall`, and they prune packages that aren't in `package.json`. A linked package that *is* declared in `package.json` survives them.
 - Projects set up by Knarr 0.1.x have the old hook (`knarr restore --silent || ...`), which only works with `knarr` on PATH. Run `knarr doctor --fix` or re-run `knarr use` to upgrade it.

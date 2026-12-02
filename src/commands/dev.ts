@@ -8,6 +8,7 @@ import {
   runInitialWorkspaceWatchBuilds,
   startWatchMode,
   startMultiWatchMode,
+  parseWatchDelays,
 } from "../core/push-engine.js";
 import { doPushAll } from "../core/batch-push.js";
 import { loadKnarrConfig } from "../utils/config.js";
@@ -76,6 +77,7 @@ export default defineCommand({
   async run({ args }) {
     suppressHumanOutput();
     setNdjsonOutput();
+    parseWatchDelays(args);
     const packageDir = resolve(".");
     const config = await loadKnarrConfig(packageDir);
     const pushOptions = {

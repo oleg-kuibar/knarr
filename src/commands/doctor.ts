@@ -11,7 +11,7 @@ import {
   updateConsumerState,
 } from "../core/tracker.js";
 import { getStoreEntry, listStoreEntries } from "../core/store.js";
-import { resolveInjectionTarget } from "../core/injector.js";
+import { describeCopyDrift, linkedTargetIsKnarrCopy, resolveInjectionTarget } from "../core/injector.js";
 import { exists, isNodeError } from "../utils/fs.js";
 import {
   getConsumerKnarrDir,
@@ -20,7 +20,8 @@ import {
   getStorePath,
 } from "../utils/paths.js";
 import { inspectProjectPackageManager } from "../utils/package-manager.js";
-import { detectBundler } from "../utils/bundler-detect.js";
+import { hasPinnedKnarr, KNARR_DEV_DEPENDENCY } from "../utils/knarr-install.js";
+import { detectBundler, viteFrameworkInstructions } from "../utils/bundler-detect.js";
 import {
   ensureGitignore,
   ensureRestoreHook,
@@ -311,40 +312,60 @@ export async function runDoctorDiagnostics(
       continue;
     }
 
-    if (!(await exists(nmPath))) {
+    const installed = await exists(nmPath);
+    const knarrCopy = installed && (await linkedTargetIsKnarrCopy(consumerPath, name, link));
+    if (!installed) {
       await addCheck({
         name: `node_modules: ${name}`,
         status: "fail",
         message: `Missing from node_modules. Run 'knarr restore'.`,
         unfixableReason: MANUAL_STEP.inject,
       });
+    } else if (!knarrCopy) {
+      await addCheck({
+        name: `node_modules: ${name}`,
+        status: "fail",
+        message: `The package manager replaced Knarr's copy. Run 'knarr restore'.`,
+        unfixableReason: MANUAL_STEP.inject,
+      });
     } else {
-      try {
-        const nmPkg = await readJsonObject(join(nmPath, "package.json"));
-        const nmName = stringField(nmPkg, "name");
-        const nmVersion = stringField(nmPkg, "version");
-        if (nmName && nmName !== name) {
-          await addCheck({
-            name: `node_modules: ${name}`,
-            status: "fail",
-            message: `node_modules target contains package "${nmName}". Run your package manager install, then 'knarr restore'.`,
-            unfixableReason: `Another package owns that directory, and Knarr will not overwrite "${nmName}".`,
-          });
-        } else if (nmVersion && nmVersion !== link.version) {
-          await addCheck({
-            name: `node_modules: ${name}`,
-            status: "warn",
-            message: `node_modules has v${nmVersion} but Knarr linked v${link.version}. Run 'knarr restore'.`,
-            unfixableReason: MANUAL_STEP.inject,
-          });
-        } else {
-          await addCheck({
-            name: `node_modules: ${name}`,
-            status: "pass",
-            message: "present",
-          });
-        }
-      } catch {
+      const nmPkg = await readJsonObject(join(nmPath, "package.json")).catch(() => null);
+      const nmName = nmPkg ? stringField(nmPkg, "name") : undefined;
+      const nmVersion = nmPkg ? stringField(nmPkg, "version") : undefined;
+      const foreign = !!nmName && nmName !== name;
+      const copyDrift =
+        !foreign && entry?.meta.contentHash === link.contentHash
+          ? await describeCopyDrift(entry, nmPath)
+          : null;
+      if (foreign) {
+        await addCheck({
+          name: `node_modules: ${name}`,
+          status: "fail",
+          message: `node_modules target contains package "${nmName}". Run your package manager install, then 'knarr restore'.`,
+          unfixableReason: `Another package owns that directory, and Knarr will not overwrite "${nmName}".`,
+        });
+      } else if (copyDrift?.kind === "differs") {
+        await addCheck({
+          name: `node_modules: ${name}`,
+          status: "fail",
+          message: `Copy differs from the store: ${copyDrift.detail}. Run 'knarr restore'.`,
+          unfixableReason: MANUAL_STEP.inject,
+        });
+      } else if (copyDrift?.kind === "unreadable") {
+        await addCheck({
+          name: `node_modules: ${name}`,
+          status: "warn",
+          message: `Cannot compare with the store: ${copyDrift.reason}`,
+          unfixableReason: "Knarr could not read the store entry or the installed copy. Fix the file permissions, then re-run doctor.",
+        });
+      } else if (nmVersion && nmVersion !== link.version) {
+        await addCheck({
+          name: `node_modules: ${name}`,
+          status: "warn",
+          message: `node_modules has v${nmVersion} but Knarr linked v${link.version}. Run 'knarr restore'.`,
+          unfixableReason: MANUAL_STEP.inject,
+        });
+      } else {
         await addCheck({
           name: `node_modules: ${name}`,
           status: "pass",
@@ -392,7 +413,7 @@ export async function runDoctorDiagnostics(
 
   const viteConfigFile = bundler.type === "vite" ? bundler.configFile : undefined;
   if (viteConfigFile) {
-    const { addKnarrVitePlugin, hasKnarrVitePlugin } = await import("../utils/vite-config.js");
+    const { addKnarrVitePlugin, hasKnarrVitePlugin, KNARR_NOT_INSTALLED } = await import("../utils/vite-config.js");
     const vite = await hasKnarrVitePlugin(viteConfigFile);
     if (vite.error) {
       await addCheck({
@@ -410,7 +431,15 @@ export async function runDoctorDiagnostics(
           unfixableReason: consumerSetupBlockedReason,
         },
         async () => {
-          const result = await addKnarrVitePlugin(viteConfigFile);
+          const result = await addKnarrVitePlugin(viteConfigFile, () => hasPinnedKnarr(consumerPath));
+          if (result.error === KNARR_NOT_INSTALLED) {
+            const install = resolvedPackageManager.formatCommand(
+              resolvedPackageManager.installCommand([KNARR_DEV_DEPENDENCY], { dev: true })
+            );
+            return {
+              declined: `The plugin imports knarr/vite, and doctor does not run installs. Run '${install}' and 'knarr restore', then re-run 'knarr doctor --fix'.`,
+            };
+          }
           if (result.error) return { declined: result.error };
           return result.modified
             ? `add Knarr Vite plugin to ${basename(viteConfigFile)}`
@@ -424,6 +453,25 @@ export async function runDoctorDiagnostics(
         message: "Knarr plugin configured",
       });
     }
+  }
+
+  const frameworkInstructions = viteFrameworkInstructions(
+    bundler,
+    resolvedPackageManager.formatCommand(resolvedPackageManager.installCommand(["knarr"], { dev: true }))
+  );
+  if (frameworkInstructions && bundler.configFile) {
+    const { hasKnarrVitePlugin } = await import("../utils/vite-config.js");
+    const vite = await hasKnarrVitePlugin(bundler.configFile);
+    await addCheck(
+      vite.configured
+        ? { name: "Vite integration", status: "pass", message: "Knarr plugin configured" }
+        : {
+            name: "Vite integration",
+            status: "warn",
+            message: frameworkInstructions,
+            unfixableReason: `doctor does not rewrite ${basename(bundler.configFile)}.`,
+          }
+    );
   }
 
   const nextConfigFile = bundler.type === "next" ? bundler.configFile : undefined;

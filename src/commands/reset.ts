@@ -78,9 +78,9 @@ export default defineCommand({
     verbose(`[reset] Removing ${links.length} linked package(s) from ${consumerPath}`);
     let removed = 0;
     const failed: string[] = [];
-    for (const [packageName, link] of links) {
+    for (const [packageName] of links) {
       try {
-        await removeSinglePackage(consumerPath, packageName, link);
+        await removeSinglePackage(consumerPath, packageName);
         removed++;
       } catch (err) {
         failed.push(packageName);

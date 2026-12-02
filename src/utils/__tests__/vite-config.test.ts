@@ -35,6 +35,31 @@ function topLevelPlugins(source: string): string[][] {
     );
 }
 
+function outsidePlugins(source: string): string {
+  const program = parseAst(source) as any;
+  const exported = program.body.find((node: any) => node.type === "ExportDefaultDeclaration")?.declaration;
+  const plugins = exported.properties.find((property: any) => property.key?.name === "plugins").value;
+  return source.slice(0, plugins.start) + "[]" + source.slice(plugins.end);
+}
+
+const installed = () => Promise.resolve(true);
+
+const sveltekitScaffold = [
+  "import { sveltekit } from '@sveltejs/kit/vite';",
+  "import { defineConfig } from 'vite';",
+  "",
+  "export default defineConfig({",
+  "\tplugins: [",
+  "\t\tsveltekit({",
+  "\t\t\tcompilerOptions: {",
+  "\t\t\t\trunes: ({ filename }) => filename.split(/[/\\\\]/).includes('node_modules') ? undefined : true",
+  "\t\t\t}",
+  "\t\t}),",
+  "\t],",
+  "});",
+  "",
+].join("\n");
+
 describe("vite config rewriting edge cases", () => {
   let dir: string;
   const configPath = () => join(dir, "vite.config.ts");
@@ -49,7 +74,7 @@ describe("vite config rewriting edge cases", () => {
 
   async function add(content: string) {
     await writeFile(configPath(), content);
-    const result = await addKnarrVitePlugin(configPath());
+    const result = await addKnarrVitePlugin(configPath(), installed);
     return { result, out: await readFile(configPath(), "utf-8") };
   }
 
@@ -70,7 +95,7 @@ describe("vite config rewriting edge cases", () => {
   });
 
   it("reports unreadable, already configured, and unrecognized configs without writing", async () => {
-    expect(await addKnarrVitePlugin(join(dir, "missing.ts"))).toEqual({ modified: false, error: "could not read config file" });
+    expect(await addKnarrVitePlugin(join(dir, "missing.ts"), installed)).toEqual({ modified: false, error: "could not read config file" });
     const configured = 'import knarr from "knarr/vite";\nexport default { plugins: [knarr()] };\n';
     expect(await add(configured)).toEqual({ result: { modified: false }, out: configured });
     const factory = "module.exports = createConfig();\n";
@@ -238,7 +263,7 @@ describe("vite config rewriting edge cases", () => {
     const { out } = await remove(added.out);
     expect(out).not.toContain("knarr");
     expect(() => parseAst(out)).not.toThrow();
-    expect(out).toContain("plugins: [react()],");
+    expect(out).toContain("plugins: [\n    react(),\n  ],");
     expect(out).toContain("define: { MODE: JSON.stringify(mode) },");
   });
 
@@ -334,7 +359,7 @@ describe("vite config rewriting edge cases", () => {
       'import react from "@vitejs/plugin-react";\nimport knarr from "knarr/vite";\n\nexport default {\n  plugins: [react(), knarr()],\n};\n',
     );
     expect(result).toEqual({ modified: true });
-    expect(out).toBe('import react from "@vitejs/plugin-react";\nexport default {\n  plugins: [react()],\n};\n');
+    expect(out).toBe('import react from "@vitejs/plugin-react";\n\nexport default {\n  plugins: [react()],\n};\n');
   });
 
   it("removes a lone plugin call to an empty array", async () => {
@@ -348,6 +373,59 @@ describe("vite config rewriting edge cases", () => {
     expect(await remove(plain)).toEqual({ result: { modified: false }, out: plain });
     const mention = '// see knarr/vite docs\nexport default { plugins: [react()] };\n';
     expect(await remove(mention)).toEqual({ result: { modified: false }, out: mention });
+  });
+
+  it("adds and removes knarr() in the SvelteKit scaffold, whose runes option holds a ternary", async () => {
+    const added = await add(sveltekitScaffold);
+    expect(added.result).toEqual({ modified: true });
+    expect(pluginNames(added.out)).toEqual(["sveltekit", "knarr"]);
+
+    expect(await remove(added.out)).toEqual({ result: { modified: true }, out: sveltekitScaffold });
+  });
+
+  it("adds knarr() when a build option holds a ternary", async () => {
+    const { result, out } = await add(
+      'import { defineConfig } from "vite";\nexport default defineConfig({\n  build: { sourcemap: process.env.CI ? false : true },\n  plugins: [react()],\n});\n',
+    );
+    expect(result).toEqual({ modified: true });
+    expect(topLevelPlugins(out)).toEqual([["react", "knarr"]]);
+  });
+
+  it("removes a knarr() line without reflowing the multi-line plugins array around it", async () => {
+    const withKnarr = sveltekitScaffold
+      .replace("from 'vite';\n", "from 'vite';\nimport knarr from \"knarr/vite\";\n")
+      .replace("\tplugins: [\n", "\tplugins: [\n\t\tknarr(),\n");
+    expect(await remove(withKnarr)).toEqual({ result: { modified: true }, out: sveltekitScaffold });
+  });
+
+  it.each([
+    ["first", "[knarr(), react()]"],
+    ["last", "[react(), knarr()]"],
+    ["only", "[knarr()]"],
+  ])("removes an inline knarr() entry that comes %s, leaving the rest of the line", async (_case, plugins) => {
+    const { out } = await remove(`import knarr from "knarr/vite";\nexport default { base: "/", plugins: ${plugins} };\n`);
+    expect(out).toBe(`export default { base: "/", plugins: ${plugins === "[knarr()]" ? "[]" : "[react()]"} };\n`);
+  });
+
+  it("refuses to remove from a config that add refuses, leaving it untouched", async () => {
+    const content = 'import knarr from "knarr/vite";\nexport default mergeConfig(base, defineConfig({\n  plugins: [\n    knarr(),\n  ],\n}));\n';
+    expect(await remove(content)).toEqual({
+      result: { modified: false, error: "config too complex (async or merged config)" },
+      out: content,
+    });
+  });
+
+  it("round-trips add then remove to a fixed point that keeps every byte outside the plugins array (property)", async () => {
+    await fc.assert(
+      fc.asyncProperty(config, async (c) => {
+        const before = render(c, callsOf(c));
+        const once = (await remove((await add(before)).out)).out;
+        expect(outsidePlugins(once)).toBe(outsidePlugins(before));
+        expect(topLevelPlugins(once)).toEqual([namesOf(c)]);
+        expect((await remove((await add(once)).out)).out).toBe(once);
+      }),
+      { numRuns: 200 }
+    );
   });
 
   it("adds knarr() to the real plugins array of any commented config (property)", async () => {
@@ -426,12 +504,6 @@ const callsOf = (c: Config) => c.plugins.map((p) => `${p.name}(${p.arg})`);
 const namesOf = (c: Config) => c.plugins.map((p) => p.name);
 
 describe("isComplexConfig", () => {
-  it("detects ternaries inside defineConfig without scanning with a broad regex", () => {
-    expect(
-      isComplexConfig("export default defineConfig({ plugins: condition ? [react()] : [] })")
-    ).toEqual({ complex: true, reason: "conditional defineConfig" });
-  });
-
   it("ignores question marks in strings inside defineConfig", () => {
     expect(
       isComplexConfig('export default defineConfig({ server: { proxy: "https://example.test?a=1" } })')
@@ -456,6 +528,24 @@ describe("isComplexConfig", () => {
     ).toEqual({ complex: false });
   });
 
+  it.each([
+    ["the defineConfig argument", "export default defineConfig(isDev ? { plugins: [] } : {})"],
+    ["a defineConfig callback body", "export default defineConfig(({ mode }) => mode === 'dev' ? dev : prod)"],
+    ["the exported expression", "const devConfig = { plugins: [] };\nexport default isDev ? devConfig : {};\n"],
+  ])("refuses a ternary that selects %s", (_case, content) => {
+    expect(isComplexConfig(content)).toEqual({ complex: true, reason: "conditional defineConfig" });
+  });
+
+  it.each([
+    ["a nested option", "export default defineConfig({ build: { sourcemap: process.env.CI ? false : true } })"],
+    ["a plugin callback", "export default defineConfig({ plugins: [svelte({ runes: (f) => f.includes('x') ? undefined : true })] })"],
+    ["a regex", "export default defineConfig({ test: { include: [/a?b/] } })"],
+    ["a block comment", "export default defineConfig(/* dev ? a : b */ { plugins: [] })"],
+    ["an optional call", "export default defineConfig(base?.() ?? {})"],
+  ])("accepts a question mark in %s", (_case, content) => {
+    expect(isComplexConfig(content)).toEqual({ complex: false });
+  });
+
   it("only scans actual defineConfig calls", () => {
     expect(
       isComplexConfig("const myDefineConfig = () => condition ? a : b;\nexport default defineConfig({ plugins: [] })")
@@ -477,15 +567,33 @@ describe("addKnarrVitePlugin", () => {
   async function rewrite(content: string): Promise<string> {
     const configPath = join(dir, "vite.config.js");
     await writeFile(configPath, content);
-    const result = await addKnarrVitePlugin(configPath);
+    const result = await addKnarrVitePlugin(configPath, installed);
     expect(result).toEqual({ modified: true });
     return readFile(configPath, "utf-8");
   }
 
+  it("installs knarr only for a config it will edit, and leaves the config alone when the install fails", async () => {
+    const configPath = join(dir, "vite.config.js");
+    const content = "export default { plugins: [] };\n";
+    await writeFile(configPath, content);
+    const calls: string[] = [];
+    const failing = () => {
+      calls.push("install");
+      return Promise.resolve(false);
+    };
+
+    expect(await addKnarrVitePlugin(configPath, failing)).toEqual({ modified: false, error: "knarr is not installed" });
+    expect(await readFile(configPath, "utf-8")).toBe(content);
+
+    await writeFile(configPath, "export default function config() {\n  return {};\n}\n");
+    expect((await addKnarrVitePlugin(configPath, failing)).error).toContain("config too complex");
+    expect(calls).toEqual(["install"]);
+  });
+
   it("formats an empty defineConfig({}) cleanly", async () => {
     const out = await rewrite('import { defineConfig } from "vite";\nexport default defineConfig({});\n');
     expect(out).toBe(
-      'import { defineConfig } from "vite";\nimport knarr from "knarr/vite";\n\nexport default defineConfig({\n  plugins: [knarr()],\n});\n'
+      'import { defineConfig } from "vite";\nimport knarr from "knarr/vite";\nexport default defineConfig({\n  plugins: [knarr()],\n});\n'
     );
   });
 

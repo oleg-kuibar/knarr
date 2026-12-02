@@ -28,7 +28,7 @@ What it does:
 2. **Adds `.knarr/` to `.gitignore`**
 3. **Wires up a `postinstall` restore hook** in `package.json` that re-applies links after installs. It runs the local `.knarr/restore.cjs`, works without a global `knarr`, and is a no-op for teammates without Knarr ([details](faq.md#what-happens-when-i-run-npm-install--pnpm-install))
 4. **Creates `.knarr/` state directory** and stores the confirmed package manager
-5. **Detects bundler** — if Vite, auto-injects the Knarr Vite plugin into your config. Other bundlers (Webpack, Turbopack, etc.) need no config.
+5. **Detects bundler** — if Vite, auto-injects the Knarr Vite plugin into your config. Turbopack, esbuild and Rollup need no config. Webpack and rspack need the Knarr webpack plugin, which you add yourself ([bundler guide](bundlers.md#webpack)).
 
 Flags:
 
@@ -136,7 +136,7 @@ Flags:
 | `--build <cmd>` | Build command to run before publishing `--from` |
 | `--skip-build` | Skip build auto-detection before publishing `--from` |
 | `--no-check` | Skip pre-flight validation checks before publishing `--from` |
-| `-y, --yes` | Auto-accept prompts (install missing deps without asking) |
+| `-y, --yes` | Auto-accept prompts (install missing deps without asking; required to install them under `--json`) |
 
 Under the hood:
 
@@ -146,12 +146,12 @@ Under the hood:
 4. Copies files from store into `node_modules/`, after writing a `.knarr-injected` marker file there
 5. Creates `.bin/` entries if the package has a `bin` field, skipping with a warning any name already owned by another package
 6. Records the link in `.knarr/state.json` and `~/.knarr/consumers.json`
-7. **Prompts to install** missing transitive dependencies (use `--yes` to auto-install)
-8. **Auto-injects** the Knarr Vite plugin into your Vite config if detected
+7. **Prompts to install** missing transitive dependencies at the range the package declares, such as `left-pad@^1.0.0` (use `--yes` to auto-install). A dependency that is a local package, either in the store or a member of the library's workspace, is not fetched from the registry; Knarr prints the `knarr add` command that links it instead. A dependency whose range uses a protocol (`workspace:`, `catalog:`, `file:`, `link:`, `npm:`, git or a URL) is not installed; Knarr asks you to install it yourself. After any install, Knarr re-applies the project's other links, because `npm install` removes packages that are not in `package.json`
+8. **Auto-injects** the Knarr Vite plugin into your `vite.config.*` or `vitest.config.*` if detected. For Astro and Nuxt it prints the `vite: { plugins: [knarr()] }` edit instead of rewriting their config
 
 The `.knarr-injected` marker is how `remove`, `restore`, `push` and `update` tell a Knarr copy apart from one your package manager installed. Leave it alone. Deleting it makes Knarr treat its own copy as your package manager's and back it up over the original. A reinstall replaces the whole directory and removes the marker with it, which is exactly what Knarr needs to see.
 
-JSON output: `{ package, version, copied, skipped, binLinkCount, elapsed, buildCmd, buildRan, buildSkipped, nextSteps }`. `buildCmd` is `null` when no build was configured or detected.
+JSON output: `{ package, version, copied, skipped, binLinkCount, elapsed, buildCmd, buildRan, buildSkipped, nextSteps, missingDependencies }`. `buildCmd` is `null` when no build was configured or detected. `missingDependencies` lists each dependency the package needs that the project lacks, as `{ name, range, status }`. `status` is `installed`, `failed` (the install ran and failed), `skipped` (not confirmed), `local` (link it with `knarr add`) or `manual` (its range is not one Knarr installs). Under `--json` Knarr does not prompt, so without `--yes` every installable dependency is `skipped`, and the install command prints on stderr. The package manager's own output goes to stderr too, so stdout stays one JSON document. When Knarr can't rewrite a bundler or Tailwind config, such as a wrapped `next.config`, it leaves the file alone, warns on stderr and lists the manual step first in `nextSteps`.
 
 ---
 
@@ -177,8 +177,8 @@ Flags:
 | `--all` | Push all workspace packages in dependency order |
 | `--build <cmd>` | Build command to run before publishing (watch mode) |
 | `--skip-build` | Watch output dirs directly, skip build command detection |
-| `--debounce <ms>` | Coalesce delay in milliseconds (default: `500`) |
-| `--cooldown <ms>` | Minimum time between builds in milliseconds (default: `500`) |
+| `--debounce <ms>` | Coalesce delay in milliseconds (default: `500`). A whole number, 0 or more; anything else exits 1. |
+| `--cooldown <ms>` | Minimum time between builds in milliseconds (default: `500`). A whole number, 0 or more; anything else exits 1. |
 | `--no-scripts` | Skip `prepack`/`postpack` lifecycle hooks |
 | `-f, --force` | Force copy all files, bypassing hash comparison |
 | `--notify` | Ring terminal bell on push completion (watch mode) |
@@ -199,7 +199,7 @@ With `--all`, `--json` prints one aggregate document instead of a summary per pa
 
 With `--watch`, each push prints its summary as one compact line, so stdout is NDJSON for as long as the watcher runs. `--all --watch` prints no aggregate document. Each package's push is its own line, so every line is a push summary with `event: "push"`.
 
-With `--watch`, Knarr resolves the build command, runs it once before the initial publish + push, then enters continuous watch mode. If that initial build fails, Knarr skips the initial push so stale output is not published, but the watcher still starts. A failed initial push, from a failing `prepack` or a consumer Knarr can't write to, is reported and the watcher starts too, so the next save retries it. File changes are detected immediately, then coalesced — rapid saves within the debounce window collapse into a single push. If new changes arrive while a push is in progress, Knarr automatically re-pushes after it finishes so the final state is always pushed.
+With `--watch`, Knarr resolves the build command, runs it once before the initial publish + push, then enters continuous watch mode. If that initial build fails, Knarr skips the initial push so stale output is not published, but the watcher still starts. A failed initial push, from a failing `prepack` or a consumer Knarr can't write to, is reported and the watcher starts too, so the next save retries it. A private package is the exception: `push` and `dev` can never publish it, so `push --watch` and `dev` exit 1 instead of watching. File changes are detected immediately, then coalesced — rapid saves within the debounce window collapse into a single push. If new changes arrive while a push is in progress, Knarr automatically re-pushes after it finishes so the final state is always pushed.
 
 **Build command auto-detection:** When no `--build` command is specified and `--skip-build` is not set, Knarr auto-detects the build command from `package.json` scripts (checks `build`, `compile`, `bundle`, `tsc` in order). If no build script is found, the watcher monitors paths from the `files` field (typically `dist/`). A `files` entry that is a glob is watched as the directory above its first glob segment, so `"dist/**/*.js"` watches `dist/`, and a root-level glob such as `"*.js"` watches the package directory. With a build command, it watches source directories that exist (`src/`, `lib/`, `source/`, `app/`, `pages/`, `components/`), skipping any that hold build output (listed in `files`, or the top-level directory of `main`, `module`, or `types`), and falls back to `src/` if none are left. Set `package.json#knarr.watchPatterns` to choose the paths yourself. Build failures get logged but don't kill the watcher.
 
@@ -252,15 +252,15 @@ Flags:
 | `--all` | Watch all workspace packages in dependency order |
 | `--build <cmd>` | Override build command (default: auto-detect from package.json) |
 | `--skip-build` | Watch output dirs directly, skip build command detection |
-| `--debounce <ms>` | Coalesce delay in milliseconds (default: `500`) |
-| `--cooldown <ms>` | Minimum time between builds in milliseconds (default: `500`) |
+| `--debounce <ms>` | Coalesce delay in milliseconds (default: `500`). A whole number, 0 or more; anything else exits 1. |
+| `--cooldown <ms>` | Minimum time between builds in milliseconds (default: `500`). A whole number, 0 or more; anything else exits 1. |
 | `--no-scripts` | Skip `prepack`/`postpack` lifecycle hooks |
 | `-f, --force` | Force copy all files, bypassing hash comparison |
 | `--notify` | Ring terminal bell on push completion |
 | `--no-cascade` | Disable cascading rebuilds in `--all` mode (default: cascade enabled) |
 | `--no-check` | Skip pre-flight validation checks |
 
-**Cascading rebuilds:** When using `--all` in a workspace, cascading rebuilds are enabled by default. When package A changes and is pushed, any workspace packages that depend on A are automatically rebuilt and pushed too. A state machine (idle/building/queued) per package prevents infinite loops. Use `--no-cascade` to disable this and watch packages independently.
+**Cascading rebuilds:** When using `--all` in a workspace, cascading rebuilds are enabled by default. When package A changes and is pushed, every workspace package that depends on A, directly or through another package, is rebuilt and pushed once, in dependency order, so each builds against its dependencies' new output. A failed build skips the packages that depend on it. A state machine (idle/building/queued) per package prevents infinite loops. Use `--no-cascade` to disable this and watch packages independently.
 
 In `--all` mode, every watcher and build line is prefixed with its package name (`@scope/a: Running: pnpm build`), and a cascade prints `@scope/a changed, rebuilding dependents: @scope/b`. After `knarr use` links a package from a workspace, its "Next" hint points at `knarr dev --all` in the workspace root.
 
@@ -376,13 +376,13 @@ Project mode and history mode exit 1 without results when `.knarr/state.json` ca
 
 ## `knarr status`
 
-Quickly check whether linked packages are healthy.
+Check whether linked packages are healthy.
 
 ```bash
 knarr status
 ```
 
-For each linked package, checks that the store entry exists, the content hash still matches, and the files are present in `node_modules/`. Use this when you want a fast health check.
+For each linked package, checks that the store entry exists, the content hash still matches, and the installed copy is still the one Knarr injected. A missing copy, or one the package manager replaced (for example by `npm ci`), is reported as an issue that suggests `knarr restore`. It also compares the installed files with the store entry the link records, by file list, size and bytes, and reports files that are missing, modified, or that `knarr restore` would remove, naming the first three of each. It skips that comparison while the store holds newer content, because `knarr update` fixes that first, and drops its result when the store entry is republished while it runs. It never looks inside a nested `node_modules`, which belongs to your package manager. When a file cannot be read, it reports `cannot compare with the store: <error>` instead. `knarr explain` and `knarr doctor` run the same comparison. Because it reads the contents of every installed file, it takes longer on large packages than `knarr list`.
 
 JSON output: `{ packages: [{ name, version, buildId, healthy, issues }] }`. An unreadable `.knarr/state.json` makes it exit 1 without results, as described under [When `.knarr/state.json` cannot be read](#when-knarrstatejson-cannot-be-read).
 
@@ -400,7 +400,7 @@ knarr explain @scope/lib
 
 `explain` is the deep diagnostic view. It shows the source path, linked version and build ID, store entry, content hash match, registered consumers, backup status, resolved `node_modules` target, package manager strategy, issues, and the suggested next action.
 
-Use `status` for a quick health check, `doctor` for setup diagnostics and repair, and `explain` when you need to understand the exact state of one link.
+Use `status` for a health check of every link, `doctor` for setup diagnostics and repair, and `explain` when you need to understand the exact state of one link.
 
 JSON output: `{ consumerPath, stateReliable, packages }`. Each package has `name`, `status`, `summary`, `suggestedAction`, `linked`, `version`, `buildId`, `sourcePath`, `sourceExists`, `packageManager`, `store`, `nodeModules`, `backup`, `consumers`, and `issues`.
 
@@ -480,7 +480,7 @@ Checks performed:
 | Package manager | The detected package manager |
 | Yarn linker | Yarn's `nodeLinker` mode is one Knarr supports (only on Yarn projects) |
 | Bundler | A bundler config was detected |
-| Vite integration | The Knarr Vite plugin is in the Vite config (only when a Vite config was detected) |
+| Vite integration | The Knarr Vite plugin is in the Vite config (only when a Vite, Vitest, Astro or Nuxt config was detected). For Astro and Nuxt, `--fix` leaves the config alone and the check prints the edit to make |
 | Next.js integration: *package* | One per linked package: it is in `transpilePackages` (only when a Next.js config was detected) |
 | .gitignore | `.knarr/` is listed |
 | Postinstall restore | `package.json` restores links after installs |
@@ -513,10 +513,13 @@ Detects yalc usage in the current project and cleans it up:
 
 1. Reads `yalc.lock` to identify previously linked packages
 2. Publishes and links a local source path when `--from` is provided
-3. Removes `file:.yalc/` references from `package.json`
-4. Deletes the `.yalc/` directory
-5. Deletes `yalc.lock`
-6. Prints next steps (`knarr init`, `knarr add`, or `knarr dev`)
+3. Replaces each `file:.yalc/` or `link:.yalc/` entry in `package.json` with the range yalc replaced, which `yalc.lock` records as `replaced`. Without a recorded range, or when the recorded value is anything but a plain version range or dist-tag (a `file:`, `git+`, `npm:` or URL spec, say), it removes the entry and warns
+4. Removes `node_modules/<package>` links that point into `.yalc/`, so none is left dangling. Run your package manager's install afterwards to get the restored dependencies
+5. Deletes the `.yalc/` directory
+6. Deletes `yalc.lock`
+7. Prints next steps (`knarr init`, `knarr add`, or `knarr dev`)
+
+A `--dry-run` never asks for confirmation, so it also runs without `--yes` when there is no TTY.
 
 Linking comes first so that a refused publish, such as a pre-flight error, leaves the yalc setup in place to retry with. If no yalc usage is detected, it exits without changes. See [Migrating from yalc](migrating-from-yalc.md) for a full guide.
 
@@ -576,7 +579,7 @@ JSON output: `{ rolledBack, buildId, pushSucceeded, pushSummary, pushError }`. `
 
 ## `knarr check`
 
-Validate package configuration before publishing. Checks that entry points, exports paths, types, and bin paths exist on disk.
+Validate package configuration before publishing. Checks that entry points, exports paths, types, and bin paths are in the files the package publishes.
 
 ```bash
 knarr check                # check current directory
@@ -589,18 +592,20 @@ Checks performed:
 |---|---|---|
 | `NO_PACKAGE_JSON` | error | The directory has a package.json |
 | `INVALID_PACKAGE_JSON` | error | The package.json parses as JSON |
-| `MISSING_PATH` | error | `main`, `module`, `types`, `typings` and a string `exports` resolve to a file |
-| `EXPORTS_PATH_MISSING` | error | Every target in the `exports` map resolves on disk |
-| `BIN_PATH_MISSING` | error | `bin` entry points exist on disk |
+| `MISSING_PATH` | error | `main`, `module`, `types`, `typings`, a string `react-native` and a string `exports` resolve to a published file |
+| `EXPORTS_PATH_MISSING` | error | Every target in the `exports` map resolves to a published file |
+| `BIN_PATH_MISSING` | error | `bin` entry points are published |
 | `EMPTY_FILES` | warn | `files` field is present in package.json |
 | `TYPES_CONDITION_ORDER` | warn | `types` condition comes before `import`/`require`/`default` |
 
-Paths are checked against the tree that will be published. `publishConfig.main`, `publishConfig.exports` and the other path overrides win over the top-level fields, and a `publishConfig.directory` is checked from that directory, using its own package.json when it has one.
+Paths are checked against the files that will be published, the same list `npm pack` produces. A file that exists on disk but that `files` or `.npmignore` leaves out is an error, so `main: "./src/index.js"` next to `files: ["dist"]` fails. `publishConfig.main`, `publishConfig.exports` and the other path overrides win over the top-level fields, and a `publishConfig.directory` is checked from that directory, using its own package.json when it has one.
 
 A path counts as resolved the way the runtime resolves it, not as a literal file name:
 
 - `main` and `module` resolve as the path itself, with a `.js`, `.json` or `.node` extension added, or as a directory holding `index` with one of those extensions. So `main: "lib/index"` and `module: "lib"` are fine.
 - `types` and `typings` resolve the same way with `.d.ts`, so `typings: "types/index"` is fine.
+- `react-native` resolves the way Metro resolves it: the path itself, or with a `.js`, `.jsx`, `.ts`, `.tsx`, `.json`, `.mjs` or `.cjs` extension, optionally after an `.ios`, `.android` or `.native` suffix, or as a directory holding such an `index`. The object form of `react-native` is not checked.
+- A leading `./` and Windows `\` separators are ignored when a path is compared with the published files.
 - An `exports` target containing `*` is checked only as far as the directory in front of the `*`, because the rest is substituted per subpath. A target ending in `/` is checked as a directory.
 - An `exports` target that is an array is an error only when none of its entries resolve, because the runtime needs one. A `null` target is not exported and is never an error.
 

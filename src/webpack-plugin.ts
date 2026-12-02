@@ -3,7 +3,13 @@ import { readFileSync } from "node:fs";
 import { createLinkedPackagesReader, readStateContent } from "./utils/plugin-state.js";
 
 // Loose interfaces to avoid importing webpack or rspack
+interface WatchOptions {
+  ignored?: unknown;
+}
+
 interface Compiler {
+  rspack?: unknown;
+  watch?(watchOptions: WatchOptions, handler: never): unknown;
   options: {
     snapshot?: {
       managedPaths?: (string | RegExp)[];
@@ -58,6 +64,24 @@ function managedNodeModulesPattern(linkedPackages: ReadonlySet<string>): string 
 
 function filesInPackagesPattern(packages: ReadonlySet<string>): RegExp {
   return new RegExp(String.raw`[\\/]node_modules[\\/](?:${packageAlternation(packages)})(?:[\\/]|$)`);
+}
+
+const GIT_DIRECTORY = /[\\/]\.git[\\/]/;
+const NODE_MODULES_DIRECTORY = /[\\/]node_modules[\\/]/;
+
+function ignoredExceptLinked(linkedPackages: ReadonlySet<string>): (path: string) => boolean {
+  let linkedCount = -1;
+  let linkedFile = filesInPackagesPattern(linkedPackages);
+  return (path) => {
+    if (GIT_DIRECTORY.test(path)) return true;
+    if (!NODE_MODULES_DIRECTORY.test(path)) return false;
+    if (linkedPackages.size === 0) return true;
+    if (linkedCount !== linkedPackages.size) {
+      linkedCount = linkedPackages.size;
+      linkedFile = filesInPackagesPattern(linkedPackages);
+    }
+    return !linkedFile.test(path);
+  };
 }
 
 class LinkedAwareManagedPaths extends RegExp {
@@ -171,6 +195,16 @@ export class KnarrWebpackPlugin {
       filtered.push(new LinkedAwareManagedPaths(watchedPackages));
       snapshot.managedPaths = filtered;
     });
+
+    // rspack's Watching sets watchOptions.ignored to /[\\/](?:\.git|node_modules)[\\/]/ when it is
+    // undefined, so its watcher never sees a push, and invalidate() without changed files reuses
+    // the cached modules. webpack ignores nothing by default and needs no change.
+    const watch = compiler.watch?.bind(compiler);
+    if (compiler.rspack !== undefined && watch) {
+      const ignored = ignoredExceptLinked(watchedPackages);
+      compiler.watch = (watchOptions, handler) =>
+        watch(watchOptions.ignored === undefined ? { ...watchOptions, ignored } : watchOptions, handler);
+    }
 
     compiler.hooks.thisCompilation?.tap("KnarrWebpackPlugin", rebuildLateLinkedModules);
 

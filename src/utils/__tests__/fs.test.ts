@@ -2,26 +2,29 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { mkdtemp, writeFile, readFile, readdir, mkdir, rm, symlink, link, lstat, realpath, utimes, chmod, open } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 import { tmpdir } from "node:os";
 import { initFlags } from "../logger.js";
 import { resetMutations } from "../dry-run.js";
 import {
   copyWithCoW,
+  diffTrees,
   incrementalCopy,
   exists,
   collectFiles,
   moveDir,
   ensurePrivateDir,
+  ensureDir,
   copyDir,
   atomicWriteFile,
 } from "../fs.js";
 
-const fsMocks = vi.hoisted(() => ({ rename: vi.fn() }));
+const fsMocks = vi.hoisted(() => ({ rename: vi.fn(), readdir: vi.fn() }));
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
   fsMocks.rename.mockImplementation(actual.rename);
-  return { ...actual, rename: fsMocks.rename };
+  fsMocks.readdir.mockImplementation(actual.readdir);
+  return { ...actual, rename: fsMocks.rename, readdir: fsMocks.readdir };
 });
 const { rename: actualRename } = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
 
@@ -307,6 +310,56 @@ describe("incrementalCopy", () => {
     expect(await exists(join(dest, "old.txt"))).toBe(false);
   });
 
+  it("removes directories that removed files leave empty, and keeps the rest", async () => {
+    const src = join(tempDir, "src");
+    const dest = join(tempDir, "dest");
+    await mkdir(join(src, "dist"), { recursive: true });
+    await mkdir(join(dest, "android", "src", "main"), { recursive: true });
+    await mkdir(join(dest, "dist"), { recursive: true });
+    await mkdir(join(dest, "empty-before"), { recursive: true });
+    await writeFile(join(src, "dist", "index.js"), "new");
+    await writeFile(join(dest, "android", "src", "main", "Module.kt"), "old");
+    await writeFile(join(dest, "dist", "stale.js"), "old");
+
+    await incrementalCopy(src, dest);
+
+    expect(await exists(join(dest, "android"))).toBe(false);
+    expect(await readFile(join(dest, "dist", "index.js"), "utf-8")).toBe("new");
+    expect(await exists(join(dest, "empty-before"))).toBe(true);
+  });
+
+  it("keeps emptied directories under --dry-run", async () => {
+    const src = join(tempDir, "src");
+    const dest = join(tempDir, "dest");
+    await mkdir(src, { recursive: true });
+    await mkdir(join(dest, "ios"), { recursive: true });
+    await writeFile(join(src, "a.txt"), "aaa");
+    await writeFile(join(dest, "ios", "Module.swift"), "old");
+    process.argv = [...originalArgv, "--dry-run"];
+    initFlags();
+
+    await incrementalCopy(src, dest);
+
+    expect(await exists(join(dest, "ios", "Module.swift"))).toBe(true);
+  });
+
+  it.each([
+    ["with new content", "new content"],
+    ["with the same content", "old"],
+  ])("keeps a file renamed only by case %s", async (_case, content) => {
+    const src = join(tempDir, "src");
+    const dest = join(tempDir, "dest");
+    await mkdir(src, { recursive: true });
+    await mkdir(dest, { recursive: true });
+    await writeFile(join(dest, "Button.js"), "old");
+    await writeFile(join(src, "button.js"), content);
+
+    await incrementalCopy(src, dest);
+
+    expect(await readdir(dest)).toEqual(["button.js"]);
+    expect(await readFile(join(dest, "button.js"), "utf-8")).toBe(content);
+  });
+
   it("keeps a nested node_modules the package manager owns", async () => {
     const src = join(tempDir, "src");
     const dest = join(tempDir, "dest");
@@ -324,6 +377,32 @@ describe("incrementalCopy", () => {
     expect(await readFile(join(dest, "node_modules", "dep", "package.json"), "utf-8")).toBe('{"version":"2.0.0"}');
     expect(await exists(join(dest, "dist", "node_modules", "deep", "index.js"))).toBe(true);
     expect(await exists(join(dest, "old.txt"))).toBe(false);
+  });
+
+  it("does not walk a nested node_modules in the destination", async () => {
+    const src = join(tempDir, "src");
+    const dest = join(tempDir, "dest");
+    await mkdir(src, { recursive: true });
+    await mkdir(join(dest, "node_modules", "dep"), { recursive: true });
+    await writeFile(join(src, "a.txt"), "aaa");
+    await writeFile(join(dest, "a.txt"), "aaa");
+    await writeFile(join(dest, "node_modules", "dep", "x.js"), "dep");
+    fsMocks.readdir.mockClear();
+
+    const diff = await diffTrees(src, dest);
+    const listings = await Promise.all(fsMocks.readdir.mock.results.map((r): unknown => r.value));
+    const walked = listings
+      .flatMap((listing) => (Array.isArray(listing) ? listing : []))
+      .flatMap((entry) =>
+        entry && typeof entry === "object" && "parentPath" in entry && typeof entry.parentPath === "string"
+          ? [relative(tempDir, entry.parentPath)]
+          : []
+      );
+    expect(walked.filter((dir) => dir.split(sep).includes("node_modules"))).toEqual([]);
+    expect(diff).toEqual({ missing: [], modified: [], extra: [], unchanged: 1 });
+
+    await incrementalCopy(src, dest);
+    expect(await readFile(join(dest, "node_modules", "dep", "x.js"), "utf-8")).toBe("dep");
   });
 
   it("does not touch destinations when copying new files in dry-run mode", async () => {
@@ -528,6 +607,33 @@ describe("ensurePrivateDir", () => {
     const dir = join(tempDir, "private", "nested");
     await ensurePrivateDir(dir);
     expect(await exists(dir)).toBe(true);
+  });
+});
+
+describe("ensureDir", () => {
+  let tempDir: string;
+
+  beforeEach(async () => {
+    tempDir = await mkdtemp(join(tmpdir(), "KNARR-test-"));
+  });
+
+  afterEach(async () => {
+    await rm(tempDir, { recursive: true, force: true });
+  });
+
+  it("names the file that blocks a nested directory", async () => {
+    const file = join(tempDir, "a");
+    await writeFile(file, "x");
+    const error = await ensureDir(join(file, "b", "c")).catch((err: unknown) => err);
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toBe(`Cannot create the directory ${join(file, "b", "c")}: ${file} is a file.`);
+    expect((error as Error).cause).toMatchObject({ code: "ENOTDIR" });
+  });
+
+  it("names the path itself when a file sits there", async () => {
+    const file = join(tempDir, "a");
+    await writeFile(file, "x");
+    await expect(ensureDir(file)).rejects.toThrow(`${file} is a file.`);
   });
 });
 

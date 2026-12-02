@@ -249,13 +249,13 @@ describe("knarr remove", () => {
     expect(await exists(installed())).toBe(false);
   });
 
-  it("drops the Vite plugin when the last package is removed", async () => {
-    const config = join(sb.consumer, "vite.config.ts");
+  it.each(["vite.config.ts", "vitest.config.ts"])("drops the Vite plugin from %s when the last package is removed", async (file) => {
+    const config = join(sb.consumer, file);
     await writeFile(config, 'import { defineConfig } from "vite";\nexport default defineConfig({});\n');
     await linkLib(sb);
     await linkSecondLib();
     expect(await readFile(config, "utf-8")).toContain("knarr/vite");
-    expect(installs).toContainEqual(expect.arrayContaining(["knarr"]));
+    expect(installs).toContainEqual(expect.arrayContaining(["knarr@0.0.0-dev"]));
 
     await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer });
     expect(await readFile(config, "utf-8")).toContain("knarr/vite");
@@ -541,10 +541,9 @@ describe("backup lifecycle", () => {
     await installOriginal();
     await linkLib(sb);
     const state = await readFile(statePath(), "utf-8");
-    const link = (await readJson(statePath())).links["test-lib"];
     await writeFile(statePath(), "{ not json");
 
-    await expect(removeSinglePackage(sb.consumer, "test-lib", link)).rejects.toThrow();
+    await expect(removeSinglePackage(sb.consumer, "test-lib")).rejects.toThrow();
     await writeFile(statePath(), state);
     const run = await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer });
 
