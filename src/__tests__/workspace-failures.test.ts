@@ -9,6 +9,7 @@ import { runInitialWorkspaceWatchBuilds } from "../core/push-engine.js";
 import { consola } from "../utils/console.js";
 import { exists } from "../utils/fs.js";
 import { canCreateSymlinks } from "./helpers/symlinks.js";
+import { createWorkspace } from "./helpers/workspace.js";
 
 let testKNARRHome: string;
 
@@ -96,6 +97,36 @@ describe("workspace failure handling", () => {
         await exists(join(root, "packages", "dep-c", "dist", "build-ran.txt"))
       ).toBe(true);
     } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("workspace startup build output", () => {
+  it("prefixes every line with its package and names the packages it skips", async () => {
+    const root = await createWorkspace([
+      { name: "dep-a", knarr: { buildCmd: 'node -e "process.exit(2)"' } },
+      { name: "dep-b", dependencies: { "dep-a": "workspace:*" }, knarr: { buildCmd: "node -v" } },
+      { name: "dep-c", knarr: { buildCmd: "node -v" } },
+    ]);
+    const levels = ["info", "start", "success", "warn", "error"] as const;
+    const spies = levels.map((level) => vi.spyOn(consola, level).mockImplementation(() => {}));
+
+    try {
+      await runInitialWorkspaceWatchBuilds(root, {});
+
+      const lines = spies.flatMap((spy) => spy.mock.calls.map(([message]) => String(message)));
+      expect(lines.filter((line) => !/^dep-[abc]: /.test(line))).toEqual([]);
+      expect(lines).toEqual(expect.arrayContaining([
+        'dep-a: Using build command from config: node -e "process.exit(2)"',
+        'dep-a: Running: node -e "process.exit(2)"',
+        "dep-a: Build failed with code 2",
+        "dep-a: Initial build failed; skipping initial push. Watch mode will continue.",
+        "dep-b: Skipping initial build and push because dep-a failed to build",
+        "dep-c: Build succeeded",
+      ]));
+    } finally {
+      for (const spy of spies) spy.mockRestore();
       await rm(root, { recursive: true, force: true });
     }
   });

@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { chmod, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { platform } from "node:os";
 import { exists } from "../utils/fs.js";
 import { suppressHumanOutput } from "../utils/output.js";
 import { publish } from "../core/publisher.js";
+import { readConsumerState } from "../core/tracker.js";
 import {
   addPackageToConsumer,
   parsePackageArg,
@@ -51,15 +52,39 @@ async function tempDir(prefix: string): Promise<string> {
   return dir;
 }
 
-async function installFakeNpm(exitCode: number): Promise<void> {
+async function installFakeNpm(
+  exitCode: number,
+  { prune = [], forgetLinks = [] }: { prune?: string[]; forgetLinks?: string[] } = {}
+): Promise<() => Promise<string[][]>> {
   const bin = await tempDir("fake-npm");
+  const log = join(bin, "calls.json");
+  await writeFile(
+    join(bin, "npm.cjs"),
+    [
+      `const fs = require("node:fs");`,
+      `const log = ${JSON.stringify(log)};`,
+      `const calls = fs.existsSync(log) ? JSON.parse(fs.readFileSync(log, "utf8")) : [];`,
+      `fs.writeFileSync(log, JSON.stringify([...calls, process.argv.slice(2)]));`,
+      `process.stdout.write("fake npm stdout\\n");`,
+      `for (const dir of ${JSON.stringify(prune)}) fs.rmSync(dir, { recursive: true, force: true });`,
+      `const statePath = ${JSON.stringify(join(consumer, ".knarr", "state.json"))};`,
+      `const forget = ${JSON.stringify(forgetLinks)};`,
+      `if (forget.length > 0) {`,
+      `  const state = JSON.parse(fs.readFileSync(statePath, "utf8"));`,
+      `  for (const name of forget) delete state.links[name];`,
+      `  fs.writeFileSync(statePath, JSON.stringify(state));`,
+      `}`,
+      `process.exit(${exitCode});`,
+    ].join("\n")
+  );
   if (platform() === "win32") {
-    await writeFile(join(bin, "npm.cmd"), `@exit /b ${exitCode}\r\n`);
+    await writeFile(join(bin, "npm.cmd"), `@node "%~dp0npm.cjs" %*\r\n`);
   } else {
-    await writeFile(join(bin, "npm"), `#!/bin/sh\nexit ${exitCode}\n`);
+    await writeFile(join(bin, "npm"), `#!/bin/sh\nexec node "$(dirname "$0")/npm.cjs" "$@"\n`);
     await chmod(join(bin, "npm"), 0o755);
   }
   process.env.PATH = `${bin}${delimiter}${originalPath ?? ""}`;
+  return async () => ((await exists(log)) ? readJson(log) : []);
 }
 
 function add(flags: string[], options: Parameters<typeof addPackageToConsumer>[0], answers: unknown[] = []) {
@@ -359,19 +384,48 @@ describe("add: missing transitive dependencies", () => {
 
     const run = await add([], { packageArg: "test-lib" }, [false]);
 
-    expect(run.prompts).toEqual(["Install 1 missing dependencies? (left-pad)"]);
-    expect(run.stderr).toContain("Missing transitive dependencies: left-pad");
-    expect(run.stderr).toContain("Run: npm install left-pad");
+    expect(run.prompts).toEqual(["Install 1 missing dependencies? (left-pad@^1.0.0)"]);
+    expect(run.stderr).toContain("Missing transitive dependencies: left-pad@^1.0.0");
+    expect(run.stderr).toContain("Run: npm install left-pad@^1.0.0");
   });
 
-  it("installs with --yes and reports success", async () => {
-    await libWithDependency();
-    await installFakeNpm(0);
+  it("installs the range the library declares with --yes", async () => {
+    await writeLibrary(lib, { content: "one", extra: { dependencies: { "left-pad": ">=1.0.0 <2 || 3.x" } } });
+    await publish(lib);
+    const npmCalls = await installFakeNpm(0);
 
     const run = await add([], { packageArg: "test-lib", yes: true });
 
-    expect(run.stdout).toContain("Installing missing dependencies: left-pad");
+    expect(await npmCalls()).toEqual([["install", "left-pad@>=1.0.0 <2 || 3.x"]]);
+    expect(run.stdout).toContain("Installing missing dependencies: left-pad@>=1.0.0 <2 || 3.x");
     expect(run.stdout).toContain("Installed missing dependencies");
+  });
+
+  it("installs with --json --yes and reports the install in the JSON result", async () => {
+    await libWithDependency();
+    const npmCalls = await installFakeNpm(0);
+
+    const run = await add(["--json"], { packageArg: "test-lib", yes: true, emitOutput: true });
+
+    expect(await npmCalls()).toEqual([["install", "left-pad@^1.0.0"]]);
+    expect(run.json.missingDependencies).toEqual([
+      { name: "left-pad", range: "^1.0.0", status: "installed" },
+    ]);
+  });
+
+  it("skips the install under --json without --yes and says so on stderr", async () => {
+    await libWithDependency();
+    const npmCalls = await installFakeNpm(0);
+
+    const run = await add(["--json"], { packageArg: "test-lib", emitOutput: true });
+
+    expect(run.prompts).toEqual([]);
+    expect(await npmCalls()).toEqual([]);
+    expect(run.json.missingDependencies).toEqual([
+      { name: "left-pad", range: "^1.0.0", status: "skipped" },
+    ]);
+    expect(run.stderr).toContain("Run: npm install left-pad@^1.0.0");
+    expect(await linkedContent()).toContain("one");
   });
 
   it("prints the manual command when the confirmed install fails", async () => {
@@ -380,7 +434,10 @@ describe("add: missing transitive dependencies", () => {
 
     const run = await add([], { packageArg: "test-lib" }, [true]);
 
-    expect(run.stderr).toContain("Install failed. Run manually: npm install left-pad");
+    expect(run.stderr).toContain("Install failed. Run manually: npm install left-pad@^1.0.0");
+    expect(run.value?.missingDependencies).toEqual([
+      { name: "left-pad", range: "^1.0.0", status: "failed" },
+    ]);
     expect(await linkedContent()).toContain("one");
   });
 
@@ -390,7 +447,27 @@ describe("add: missing transitive dependencies", () => {
 
     const run = await add([], { packageArg: "test-lib", yes: true });
 
-    expect(run.stderr).toContain("Install failed. Run manually: npm install left-pad");
+    expect(run.stderr).toContain("Install failed. Run manually: npm install left-pad@^1.0.0");
+  });
+
+  it("installs without holding the link lock, so the restore hook the install runs can take it", async () => {
+    await publish(lib);
+    expect((await add([], { packageArg: "test-lib" })).exitCode).toBeUndefined();
+    await libWithDependency();
+    const bin = await tempDir("fake-npm");
+    const lockDir = join(".knarr", "test-lib.link.lk");
+    if (platform() === "win32") {
+      await writeFile(join(bin, "npm.cmd"), `@if exist "${lockDir}" exit /b 1\r\n@exit /b 0\r\n`);
+    } else {
+      await writeFile(join(bin, "npm"), `#!/bin/sh\n[ -e "${lockDir}" ] && exit 1\nexit 0\n`);
+      await chmod(join(bin, "npm"), 0o755);
+    }
+    process.env.PATH = `${bin}${delimiter}${originalPath ?? ""}`;
+
+    const run = await add([], { packageArg: "test-lib", yes: true });
+
+    expect(run.stdout).toContain("Installed missing dependencies");
+    expect(run.stderr).not.toContain("Install failed");
   });
 
   it("only records the install under --dry-run", async () => {
@@ -398,9 +475,116 @@ describe("add: missing transitive dependencies", () => {
 
     const run = await add(["--dry-run"], { packageArg: "test-lib", yes: true });
 
-    expect(run.stdout).toContain("[dry-run] Would install missing dependencies: left-pad");
+    expect(run.stdout).toContain("[dry-run] Would install missing dependencies: left-pad@^1.0.0");
     expect(run.stdout).not.toContain("Installed missing dependencies");
     expect(await exists(join(consumer, "node_modules", "test-lib"))).toBe(false);
+  });
+
+  it("never hands a protocol or hostile range to the package manager", async () => {
+    const hostile = {
+      "dep-workspace": "workspace:*",
+      "dep-catalog": "catalog:",
+      "dep-file": "file:../dep",
+      "dep-link": "link:../dep",
+      "dep-git": "git+https://example.com/dep.git",
+      "dep-github": "user/dep#main",
+      "dep-alias": "npm:left-pad@1.3.0",
+      "dep-url": "https://example.com/dep.tgz",
+      "dep-shell": "1.0.0 && calc",
+      "dep-quote": '1.0.0" & calc & "',
+      "dep-percent": "%PATH%",
+      "dep-newline": "1.0.0\ncalc",
+      "dep-flag": "1.0.0 --registry=https://evil.example",
+      "dep-dot": "..",
+    };
+    await writeLibrary(lib, { content: "one", extra: { dependencies: { ...hostile, "left-pad": "~1.3.0" } } });
+    await publish(lib);
+    const npmCalls = await installFakeNpm(0);
+
+    const run = await add([], { packageArg: "test-lib", yes: true });
+
+    expect(await npmCalls()).toEqual([["install", "left-pad@~1.3.0"]]);
+    const statuses = Object.fromEntries(
+      (run.value?.missingDependencies ?? []).map((dep) => [dep.name, dep.status])
+    );
+    expect(statuses).toEqual({
+      ...Object.fromEntries(Object.keys(hostile).map((name) => [name, "manual"])),
+      "left-pad": "installed",
+    });
+    expect(run.stderr).toContain('dep-git declares "git+https://example.com/dep.git"');
+    expect(run.stderr).not.toContain("\ncalc");
+  });
+
+  it("links a workspace sibling instead of fetching it from the registry", async () => {
+    const root = await tempDir("adopt-siblings");
+    const member = join(root, "packages", "test-lib");
+    const sibling = join(root, "packages", "core");
+    await writeFile(join(root, "package.json"), JSON.stringify({ private: true }));
+    await writeFile(join(root, "pnpm-workspace.yaml"), "packages:\n  - packages/*\n");
+    await mkdir(member, { recursive: true });
+    await writeLibrary(sibling, { name: "@bt/core" });
+    await writeLibrary(member, { extra: { dependencies: { "@bt/core": "workspace:*" } } });
+    const npmCalls = await installFakeNpm(0);
+
+    const run = await add([], { packageArg: "test-lib", from: member, skipBuild: true, yes: true });
+
+    expect(await npmCalls()).toEqual([]);
+    expect(run.value?.missingDependencies).toEqual([
+      { name: "@bt/core", range: "1.0.0", status: "local" },
+    ]);
+    expect(run.stderr).toContain(`knarr add @bt/core --from ${sibling}`);
+  });
+
+  it("links a package from the Knarr store instead of fetching it from the registry", async () => {
+    const other = await tempDir("adopt-store-dep");
+    await writeLibrary(other, { name: "store-dep" });
+    await publish(other);
+    await writeLibrary(lib, { content: "one", extra: { dependencies: { "store-dep": "^1.0.0" } } });
+    await publish(lib);
+    const npmCalls = await installFakeNpm(0);
+
+    const run = await add([], { packageArg: "test-lib", yes: true });
+
+    expect(await npmCalls()).toEqual([]);
+    expect(run.value?.missingDependencies).toEqual([
+      { name: "store-dep", range: "^1.0.0", status: "local" },
+    ]);
+    expect(run.stderr).toContain("knarr add store-dep");
+  });
+
+  it("re-links the consumer's other packages that the install pruned", async () => {
+    const other = await tempDir("adopt-other");
+    await writeLibrary(other, { name: "other-lib", content: "other" });
+    await publish(other);
+    expect((await add([], { packageArg: "other-lib" })).exitCode).toBeUndefined();
+    await libWithDependency();
+    const npmCalls = await installFakeNpm(0, { prune: [join(consumer, "node_modules", "other-lib")] });
+
+    const run = await add([], { packageArg: "test-lib", yes: true });
+
+    expect(await npmCalls()).toHaveLength(1);
+    expect(run.exitCode).toBeUndefined();
+    expect(await linkedContent("other-lib")).toContain("other");
+    expect(await linkedContent()).toContain("one");
+  });
+
+  it("does not re-link a package that was unlinked while the install ran", async () => {
+    const other = await tempDir("adopt-other");
+    await writeLibrary(other, { name: "other-lib", content: "other" });
+    await publish(other);
+    expect((await add([], { packageArg: "other-lib" })).exitCode).toBeUndefined();
+    await libWithDependency();
+    await installFakeNpm(0, {
+      prune: [join(consumer, "node_modules", "other-lib")],
+      forgetLinks: ["other-lib"],
+    });
+
+    const run = await add([], { packageArg: "test-lib", yes: true });
+
+    expect(run.exitCode).toBeUndefined();
+    expect(await exists(join(consumer, "node_modules", "other-lib"))).toBe(false);
+    const { state } = await readConsumerState(consumer);
+    expect(Object.keys(state.links)).toEqual(["test-lib"]);
   });
 
   it("does not prompt in JSON mode", async () => {
@@ -448,8 +632,18 @@ describe("add: bundler and Tailwind config", () => {
 
     const run = await add([], { packageArg: "test-lib" });
 
-    expect(run.stdout).toContain("Add to next.config manually: transpilePackages: ['test-lib']");
+    expect(run.stderr).toContain("Add to next.config manually: transpilePackages: ['test-lib']");
     expect(await readFile(config, "utf-8")).toBe(content);
+  });
+
+  it("keeps the manual config hint on stderr and in nextSteps under --json", async () => {
+    await writeFile(join(consumer, "next.config.js"), "module.exports = withPlugins({ reactStrictMode: true });\n");
+
+    const run = await add(["--json"], { packageArg: "test-lib", emitOutput: true });
+
+    const hint = "Add to next.config manually: transpilePackages: ['test-lib']";
+    expect(run.stderr).toContain(hint);
+    expect(run.json.nextSteps).toContain(hint);
   });
 
   it("adds the Vite plugin and installs knarr", async () => {
@@ -460,7 +654,7 @@ describe("add: bundler and Tailwind config", () => {
     const run = await add([], { packageArg: "test-lib" });
 
     expect(run.stdout).toContain("Added knarr plugin to vite.config.ts");
-    expect(run.stdout).toContain("Installed knarr");
+    expect(run.stdout).toContain("Installed knarr@0.0.0-dev");
     expect(await readFile(config, "utf-8")).toContain("knarr()");
   });
 
@@ -470,7 +664,27 @@ describe("add: bundler and Tailwind config", () => {
 
     const run = await add([], { packageArg: "test-lib" });
 
-    expect(run.stderr).toContain("Install failed. Run manually: npm install -D knarr");
+    expect(run.stderr).toContain("Install failed. Run manually: npm install -D knarr@0.0.0-dev");
+  });
+
+  it("skips installing knarr when the consumer already has this version", async () => {
+    await writeFile(join(consumer, "vite.config.ts"), "export default {\n  plugins: [],\n};\n");
+    const manifest = await readJson(join(consumer, "package.json"));
+    await writeFile(
+      join(consumer, "package.json"),
+      JSON.stringify({ ...manifest, devDependencies: { knarr: "0.0.0-dev" } }, null, 2)
+    );
+    await mkdir(join(consumer, "node_modules", "knarr"), { recursive: true });
+    await writeFile(
+      join(consumer, "node_modules", "knarr", "package.json"),
+      JSON.stringify({ name: "knarr", version: "0.0.0-dev" })
+    );
+    await installFakeNpm(1);
+
+    const run = await add([], { packageArg: "test-lib" });
+
+    expect(run.stdout).toContain("knarr@0.0.0-dev is already installed");
+    expect(run.stderr).not.toContain("Install failed");
   });
 
   it("prints manual Vite instructions for a dynamic config", async () => {
@@ -480,7 +694,7 @@ describe("add: bundler and Tailwind config", () => {
 
     const run = await add([], { packageArg: "test-lib" });
 
-    expect(run.stdout).toContain('import knarr from "knarr/vite"');
+    expect(run.stderr).toContain('import knarr from "knarr/vite"');
     expect(await readFile(config, "utf-8")).toBe(content);
   });
 
@@ -606,7 +820,7 @@ describe("init", () => {
     const run = await runCli(initCommand, ["--yes", "--role", "consumer"], { cwd: consumer, flags: [] });
 
     expect(run.stdout).toContain("Detected bundler: Vite (vite.config.ts)");
-    expect(run.stdout).toContain("Installed knarr");
+    expect(run.stdout).toContain("Installed knarr@0.0.0-dev");
     expect(await readFile(config, "utf-8")).toContain("knarr()");
   });
 
@@ -616,7 +830,7 @@ describe("init", () => {
 
     const run = await runCli(initCommand, ["--yes", "--role", "consumer"], { cwd: consumer, flags: [] });
 
-    expect(run.stderr).toContain("Install failed. Run manually: npm install -D knarr");
+    expect(run.stderr).toContain("Install failed. Run manually: npm install -D knarr@0.0.0-dev");
   });
 
   it("previews a Vite consumer under --dry-run without writing", async () => {
@@ -627,7 +841,7 @@ describe("init", () => {
 
     const run = await runCli(initCommand, ["--yes", "--role", "consumer"], { cwd: consumer, flags: ["--dry-run"] });
 
-    expect(run.stdout).toContain("[dry-run] Would install knarr as devDependency");
+    expect(run.stdout).toContain("[dry-run] Would install knarr@0.0.0-dev as devDependency");
     expect(await readFile(config, "utf-8")).toBe(content);
     expect(await readFile(join(consumer, "package.json"), "utf-8")).toBe(pkgBefore);
     expect(await exists(join(consumer, ".knarr"))).toBe(false);
@@ -662,11 +876,20 @@ describe("init", () => {
 });
 
 describe("migrate", () => {
-  async function writeYalc(packages: string[], indent: string | number = 2): Promise<void> {
+  async function writeYalc(
+    packages: string[],
+    indent: string | number = 2,
+    replaced: Record<string, unknown> = {}
+  ): Promise<void> {
     await mkdir(join(consumer, ".yalc"), { recursive: true });
     await writeFile(
       join(consumer, "yalc.lock"),
-      JSON.stringify({ version: "v1", packages: Object.fromEntries(packages.map((p) => [p, { version: "1.0.0" }])) })
+      JSON.stringify({
+        version: "v1",
+        packages: Object.fromEntries(
+          packages.map((p) => [p, { version: "1.0.0", ...(p in replaced ? { replaced: replaced[p] } : {}) }])
+        ),
+      })
     );
     await writeFile(
       join(consumer, "package.json"),
@@ -722,6 +945,107 @@ describe("migrate", () => {
     expect(JSON.parse(pkgText).dependencies).toEqual({ react: "^18.0.0" });
   });
 
+  it("restores the range yalc replaced, in every dependency field", async () => {
+    await writeYalc(["test-lib", "other-lib"], 2, { "test-lib": "^1.0.0", "other-lib": "~2.1.0 || latest" });
+    const pkg = await readJson(join(consumer, "package.json"));
+    pkg.devDependencies["other-lib"] = pkg.dependencies["other-lib"];
+    delete pkg.dependencies["other-lib"];
+    await writeFile(join(consumer, "package.json"), JSON.stringify(pkg, null, 2));
+
+    await migrate([], { yes: true });
+
+    const after = await readJson(join(consumer, "package.json"));
+    expect(after.dependencies).toEqual({ react: "^18.0.0", "test-lib": "^1.0.0" });
+    expect(after.devDependencies).toEqual({ vitest: "^1.0.0", "other-lib": "~2.1.0 || latest" });
+  });
+
+  it("removes the entry when yalc.lock has no replaced range", async () => {
+    await writeYalc(["test-lib"]);
+
+    await migrate([], { yes: true });
+
+    expect((await readJson(join(consumer, "package.json"))).dependencies).toEqual({ react: "^18.0.0" });
+  });
+
+  it.each([
+    "file:../evil",
+    "link:/etc",
+    "git+https://example.com/evil.git",
+    "https://example.com/evil.tgz",
+    "npm:other-lib@1.0.0",
+    "github:someone/evil",
+    "../../evil",
+    "..",
+    ".",
+    "^1.0.0\n",
+    "",
+    "x".repeat(300),
+    42,
+    { range: "^1.0.0" },
+  ])("keeps the removal and warns when yalc.lock replaced is %j", async (hostile) => {
+    await writeYalc(["test-lib"], 2, { "test-lib": hostile });
+
+    const run = await migrate([], { yes: true });
+
+    expect(run.stderr).toContain("Not restoring test-lib");
+    expect((await readJson(join(consumer, "package.json"))).dependencies).toEqual({ react: "^18.0.0" });
+  });
+
+  it("removes the node_modules link into .yalc instead of leaving it dangling", async () => {
+    await writeYalc(["test-lib"], 2, { "test-lib": "^1.0.0" });
+    const yalcCopy = join(consumer, ".yalc", "test-lib");
+    await mkdir(yalcCopy, { recursive: true });
+    await writeFile(join(yalcCopy, "package.json"), JSON.stringify({ name: "test-lib", version: "1.0.0" }));
+    const link = join(consumer, "node_modules", "test-lib");
+    await symlink(yalcCopy, link, "junction");
+
+    await migrate([], { yes: true });
+
+    expect(await exists(yalcCopy)).toBe(false);
+    await expect(lstat(link)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("removes a node_modules link into .yalc written through a symlinked path to the project", async () => {
+    await writeYalc(["test-lib"], 2, { "test-lib": "^1.0.0" });
+    const yalcCopy = join(consumer, ".yalc", "test-lib");
+    await mkdir(yalcCopy, { recursive: true });
+    await writeFile(join(yalcCopy, "package.json"), JSON.stringify({ name: "test-lib", version: "1.0.0" }));
+    const alias = join(await tempDir("adopt-alias"), "project");
+    await symlink(consumer, alias, "junction");
+    const link = join(consumer, "node_modules", "test-lib");
+    await symlink(join(alias, ".yalc", "test-lib"), link, "junction");
+
+    await migrate([], { yes: true });
+
+    await expect(lstat(link)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("leaves a node_modules link that does not point into .yalc", async () => {
+    await writeYalc(["test-lib"]);
+    const elsewhere = await tempDir("elsewhere");
+    const link = join(consumer, "node_modules", "test-lib");
+    await symlink(elsewhere, link, "junction");
+
+    await migrate([], { yes: true });
+
+    expect((await lstat(link)).isSymbolicLink()).toBe(true);
+    expect(await exists(elsewhere)).toBe(true);
+  });
+
+  it("plans a dry run without --yes and without a prompt, changing nothing", async () => {
+    await writeYalc(["test-lib"], 2, { "test-lib": "^1.0.0" });
+    const pkgBefore = await readFile(join(consumer, "package.json"), "utf-8");
+
+    const run = await runCli(migrateCommand, [], { cwd: consumer, flags: ["--dry-run", "--json"], answers: [] });
+
+    expect(run.prompts).toEqual([]);
+    expect(run.exitCode).toBeUndefined();
+    expect(run.json).toMatchObject({ migrated: true, packages: ["test-lib"], dryRun: true });
+    expect(await exists(join(consumer, ".yalc"))).toBe(true);
+    expect(await exists(join(consumer, "yalc.lock"))).toBe(true);
+    expect(await readFile(join(consumer, "package.json"), "utf-8")).toBe(pkgBefore);
+  });
+
   it("drops the backup of a yalc link and warns that the undeclared link can be pruned", async () => {
     await writeYalc(["test-lib"]);
     const yalcCopy = join(consumer, ".yalc", "test-lib");
@@ -734,6 +1058,21 @@ describe("migrate", () => {
 
     expect(run.stdout + run.stderr).toContain("test-lib isn't in package.json");
     expect(await linkedContent()).toContain("one");
+    expect(await exists(join(consumer, ".knarr", "backups", "test-lib"))).toBe(false);
+    const state = await readJson(join(consumer, ".knarr", "state.json"));
+    expect(state.links["test-lib"].backupExists).toBe(false);
+  });
+
+  it("drops the backup of a yalc copy whose replaced range migrate restores", async () => {
+    await writeYalc(["test-lib"], 2, { "test-lib": "^1.0.0" });
+    const installed = join(consumer, "node_modules", "test-lib");
+    await mkdir(join(installed, "dist"), { recursive: true });
+    await writeFile(join(installed, "package.json"), JSON.stringify({ name: "test-lib", version: "1.0.0" }));
+    await writeFile(join(installed, "dist", "index.js"), "YALC");
+
+    await migrate([], { yes: true, from: lib });
+
+    expect((await readJson(join(consumer, "package.json"))).dependencies["test-lib"]).toBe("^1.0.0");
     expect(await exists(join(consumer, ".knarr", "backups", "test-lib"))).toBe(false);
     const state = await readJson(join(consumer, ".knarr", "state.json"));
     expect(state.links["test-lib"].backupExists).toBe(false);

@@ -1,7 +1,7 @@
 import { consola } from "../utils/console.js";
 import { verbose } from "../utils/logger.js";
 import { loadKnarrConfig } from "../utils/config.js";
-import { doPush, resolveWatchConfig } from "./push-engine.js";
+import { doPush, parseWatchDelays, resolveWatchConfig } from "./push-engine.js";
 import type { PushSummary, WatchArgs, PushOptions } from "./push-engine.js";
 
 type PackageState = "idle" | "building" | "queued";
@@ -15,8 +15,8 @@ interface PackageEntry {
 
 /**
  * Orchestrates watch mode for all workspace packages with optional
- * cascading rebuilds. When a package is pushed, its dependents in
- * the workspace are automatically rebuilt and pushed.
+ * cascading rebuilds. When a package is pushed, its transitive dependents
+ * in the workspace are rebuilt and pushed once each, in topological order.
  *
  * State machine per package prevents infinite loops:
  *   idle → building → idle (normal)
@@ -26,6 +26,7 @@ interface PackageEntry {
 export class WatchOrchestrator {
   private packages = new Map<string, PackageEntry>();
   private dependents = new Map<string, Set<string>>();
+  private order: string[] = [];
   private cascade: boolean;
   private pushOptions: PushOptions = {};
 
@@ -47,7 +48,7 @@ export class WatchOrchestrator {
     } = await import(
       "../utils/workspace.js"
     );
-    const { topoSort, CycleError } = await import("../utils/topo-sort.js");
+    const { topoSort } = await import("../utils/topo-sort.js");
     const { startWatcher } = await import("./watcher.js");
 
     const discovered = await buildWorkspaceGraph(startDir);
@@ -61,17 +62,10 @@ export class WatchOrchestrator {
       consola.info(`Skipping ${privateCount} private workspace package(s)`);
     }
 
-    let ordered: string[];
-    try {
-      ordered = topoSort(graph.adjacency);
-    } catch (err) {
-      if (err instanceof CycleError) {
-        consola.error(`Cannot watch: ${err.message}`);
-      }
-      throw err;
-    }
+    const ordered = topoSort(graph.adjacency);
 
     if (this.cascade) {
+      this.order = ordered;
       this.dependents = buildReverseAdjacency(graph.adjacency);
       consola.info("Cascade mode enabled");
     }
@@ -83,7 +77,7 @@ export class WatchOrchestrator {
       if (!dir) continue;
 
       const config = await loadKnarrConfig(dir);
-      const { buildCmd, patterns } = await resolveWatchConfig(dir, args, config);
+      const { buildCmd, patterns } = await resolveWatchConfig(dir, args, config, name);
       const notify = args.notify ?? config.notify ?? false;
 
       const wrappedOnChange = async () => {
@@ -91,14 +85,11 @@ export class WatchOrchestrator {
           const summary = await doPush(dir, pushOptions);
           assertPushSucceeded(summary, name);
           await this.onPackagePushed(name);
+          return true;
         });
       };
 
-      const parseMs = (v: string | undefined) => {
-        if (!v) return undefined;
-        const n = parseInt(v, 10);
-        return Number.isFinite(n) ? n : undefined;
-      };
+      const delays = parseWatchDelays(args);
 
       const entry: PackageEntry = {
         dir,
@@ -113,8 +104,8 @@ export class WatchOrchestrator {
         {
           patterns,
           buildCmd,
-          debounce: parseMs(args.debounce) ?? config.debounce,
-          cooldown: parseMs(args.cooldown) ?? config.cooldown,
+          debounce: delays.debounce ?? config.debounce,
+          cooldown: delays.cooldown ?? config.cooldown,
           notify,
           label: name,
         },
@@ -144,39 +135,54 @@ export class WatchOrchestrator {
   private async onPackagePushed(name: string): Promise<void> {
     if (!this.cascade) return;
 
-    const deps = this.dependents.get(name);
-    if (!deps || deps.size === 0) return;
+    const affected = this.transitiveDependents(name);
+    if (affected.length === 0) return;
 
-    consola.info(`${name} changed, rebuilding dependents: ${[...deps].join(", ")}`);
+    consola.info(`${name} changed, rebuilding dependents: ${affected.join(", ")}`);
 
-    for (const depName of deps) {
-      await this.requestRebuild(depName);
+    const blocked = new Set<string>();
+    for (const dependent of affected) {
+      if (!blocked.has(dependent) && await this.requestRebuild(dependent, false)) continue;
+      for (const next of this.dependents.get(dependent) ?? []) blocked.add(next);
     }
+  }
+
+  private transitiveDependents(name: string): string[] {
+    const reached = new Set<string>();
+    const visit = (node: string): void => {
+      for (const dependent of this.dependents.get(node) ?? []) {
+        if (reached.has(dependent)) continue;
+        reached.add(dependent);
+        visit(dependent);
+      }
+    };
+    visit(name);
+    return this.order.filter((node) => reached.has(node));
   }
 
   private async runExclusive(
     name: string,
-    task: (entry: PackageEntry) => Promise<void>
-  ): Promise<void> {
+    task: (entry: PackageEntry) => Promise<boolean>
+  ): Promise<boolean> {
     const entry = this.packages.get(name);
-    if (!entry) return;
+    if (!entry) return false;
 
     if (entry.state === "queued") {
       verbose(`[cascade] ${name} already queued, skipping`);
-      return;
+      return false;
     }
 
     if (entry.state === "building") {
       verbose(`[cascade] ${name} is building, marking as queued`);
       entry.state = "queued";
-      return;
+      return false;
     }
 
     // idle → building
     entry.state = "building";
 
     try {
-      await task(entry);
+      return await task(entry);
     } finally {
       // State may have been set to "queued" by a concurrent request while the
       // async build/push was in progress — check before resetting.
@@ -184,32 +190,36 @@ export class WatchOrchestrator {
       entry.state = "idle";
 
       if (wasQueued) {
-        await this.requestRebuild(name);
+        await this.requestRebuild(name, true);
       }
     }
   }
 
-  private async requestRebuild(name: string): Promise<void> {
-    await this.runExclusive(name, async (entry) => {
-      verbose(`[cascade] Rebuilding ${name}`);
+  private async requestRebuild(name: string, cascade: boolean): Promise<boolean> {
+    try {
+      return await this.runExclusive(name, async (entry) => {
+        verbose(`[cascade] Rebuilding ${name}`);
 
-      if (entry.buildCmd) {
-        const { runBuildCommand } = await import("./watcher.js");
-        const success = await runBuildCommand(entry.buildCmd, entry.dir, name);
-        if (!success) {
-          consola.warn(`[cascade] Build failed for ${name}, skipping dependents`);
-          return;
+        if (entry.buildCmd) {
+          const { runBuildCommand } = await import("./watcher.js");
+          const success = await runBuildCommand(entry.buildCmd, entry.dir, name);
+          if (!success) {
+            consola.warn(`[cascade] Build failed for ${name}, skipping dependents`);
+            return false;
+          }
         }
-      }
 
-      const summary = await doPush(entry.dir, this.pushOptions);
-      assertPushSucceeded(summary, name);
-      await this.onPackagePushed(name);
-    }).catch((err) => {
+        const summary = await doPush(entry.dir, this.pushOptions);
+        assertPushSucceeded(summary, name);
+        if (cascade) await this.onPackagePushed(name);
+        return true;
+      });
+    } catch (err) {
       consola.warn(
         `[cascade] Push failed for ${name}: ${err instanceof Error ? err.message : String(err)}`
       );
-    });
+      return false;
+    }
   }
 
   async close(): Promise<void> {
