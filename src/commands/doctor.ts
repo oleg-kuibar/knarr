@@ -20,6 +20,7 @@ import {
   getStorePath,
 } from "../utils/paths.js";
 import { inspectProjectPackageManager } from "../utils/package-manager.js";
+import { installKnarrDevDependency } from "../utils/knarr-install.js";
 import { detectBundler, viteFrameworkInstructions } from "../utils/bundler-detect.js";
 import {
   ensureGitignore,
@@ -430,7 +431,9 @@ export async function runDoctorDiagnostics(
           unfixableReason: consumerSetupBlockedReason,
         },
         async () => {
-          const result = await addKnarrVitePlugin(viteConfigFile);
+          const result = await addKnarrVitePlugin(viteConfigFile, () =>
+            installKnarrDevDependency(consumerPath, resolvedPackageManager)
+          );
           if (result.error) return { declined: result.error };
           return result.modified
             ? `add Knarr Vite plugin to ${basename(viteConfigFile)}`

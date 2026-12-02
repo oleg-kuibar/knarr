@@ -142,6 +142,7 @@ export function isComplexConfig(content: string): { complex: boolean; reason?: s
  */
 export async function addKnarrVitePlugin(
   configPath: string,
+  installKnarr: () => Promise<boolean>
 ): Promise<{ modified: boolean; error?: string }> {
   let content: string;
   try {
@@ -183,6 +184,9 @@ export async function addKnarrVitePlugin(
     return { modified: false, error: "config too complex (rewrite would not be well formed)" };
   }
 
+  if (!(await installKnarr())) {
+    return { modified: false, error: "knarr is not installed" };
+  }
   await atomicWriteFile(configPath, updated);
   return { modified: true };
 }

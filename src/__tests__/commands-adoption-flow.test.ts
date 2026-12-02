@@ -658,13 +658,17 @@ describe("add: bundler and Tailwind config", () => {
     expect(await readFile(config, "utf-8")).toContain("knarr()");
   });
 
-  it("prints the manual command when installing knarr for Vite fails", async () => {
-    await writeFile(join(consumer, "vite.config.ts"), "export default {\n  plugins: [],\n};\n");
+  it("leaves vite.config untouched and prints the manual steps when installing knarr fails", async () => {
+    const config = join(consumer, "vite.config.ts");
+    const content = "export default {\n  plugins: [],\n};\n";
+    await writeFile(config, content);
     await installFakeNpm(1);
 
     const run = await add([], { packageArg: "test-lib" });
 
     expect(run.stderr).toContain("Install failed. Run manually: npm install -D knarr@0.0.0-dev");
+    expect(run.stderr).toContain('import knarr from "knarr/vite"');
+    expect(await readFile(config, "utf-8")).toBe(content);
   });
 
   it("skips installing knarr when the consumer already has this version", async () => {
@@ -825,13 +829,17 @@ describe("init", () => {
     expect(await readFile(config, "utf-8")).toContain("knarr()");
   });
 
-  it("prints the manual command when installing knarr for Vite fails", async () => {
-    await writeFile(join(consumer, "vite.config.ts"), "export default {\n  plugins: [],\n};\n");
+  it("leaves vite.config untouched and prints the manual steps when installing knarr fails", async () => {
+    const config = join(consumer, "vite.config.ts");
+    const content = "export default {\n  plugins: [],\n};\n";
+    await writeFile(config, content);
     await installFakeNpm(1);
 
     const run = await runCli(initCommand, ["--yes", "--role", "consumer"], { cwd: consumer, flags: [] });
 
     expect(run.stderr).toContain("Install failed. Run manually: npm install -D knarr@0.0.0-dev");
+    expect(run.stdout).toContain('import knarr from "knarr/vite"');
+    expect(await readFile(config, "utf-8")).toBe(content);
   });
 
   it("previews a Vite consumer under --dry-run without writing", async () => {

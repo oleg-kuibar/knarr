@@ -230,6 +230,21 @@ for app in apps/*/; do
 done
 ```
 
+### Turborepo build cache
+
+Turborepo hashes a task's inputs, and by default those are the package's git-tracked files. A push changes only `node_modules/`, so the next `turbo build` replays the cached output built against the old code. Add the consumer's `.knarr/state.json` to the task's inputs. Each push rewrites it, so the next build misses the cache:
+
+```json
+{
+  "tasks": {
+    "build": {
+      "inputs": ["$TURBO_DEFAULT$", ".knarr/state.json"],
+      "outputs": ["dist/**"]
+    }
+  }
+}
+```
+
 ### Clean up stale state
 
 When you remove a consumer project or stop using Knarr in one, the global registry may still reference it. Run:

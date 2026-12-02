@@ -5,6 +5,7 @@ import doctorCommand from "../commands/doctor.js";
 import { publish } from "../core/publisher.js";
 import { exists } from "../utils/fs.js";
 import { LEGACY_POSTINSTALL_RESTORE_COMMAND } from "../utils/init-helpers.js";
+import { KNARR_VERSION } from "../utils/version.js";
 import { breakInstalledCopy, createSandbox, destroySandbox, linkLib, linkLibWithCli, readJson, readRegistry, runCli, writeJson, writeRegistry, type Sandbox } from "./helpers/cli.js";
 
 let sb: Sandbox;
@@ -288,6 +289,9 @@ describe("knarr doctor", () => {
   it("adds the missing Vite plugin with --fix", async () => {
     const config = join(sb.consumer, "vite.config.ts");
     await writeFile(config, 'import { defineConfig } from "vite";\nexport default defineConfig({});\n');
+    await writeJson(consumerPkg(), { ...(await readJson(consumerPkg())), devDependencies: { knarr: KNARR_VERSION } });
+    await mkdir(join(sb.consumer, "node_modules", "knarr"), { recursive: true });
+    await writeJson(join(sb.consumer, "node_modules", "knarr", "package.json"), { name: "knarr", version: KNARR_VERSION });
 
     const before = await doctor();
     expect(before.find("Bundler").message).toContain("vite");

@@ -144,6 +144,16 @@ Then run `yarn install` to recreate `node_modules/`.
 
 With `nodeLinker: pnpm`, Knarr follows Yarn's `.store/` symlink chain automatically.
 
+## Does Knarr work with Deno?
+
+Only with `"nodeModulesDir": "manual"` in `deno.json`. In that mode Deno resolves npm packages from the `node_modules/` that Knarr writes to. With `"nodeModulesDir": "auto"` or no `node_modules/`, Deno manages its own copies, so `knarr add` reports a link that Deno never reads and `npm:` imports still come from the registry.
+
+`deno install` does not run the Knarr `postinstall` hook until you allow it with `deno approve-scripts`. Run `knarr restore` after an install instead.
+
+## Does Knarr check peer dependency versions?
+
+No. `knarr add`, `knarr push` and `knarr doctor` warn when a required peer dependency of the linked package is missing from the consumer, but they don't compare its version with the peer range. A library that needs `react >=20` links into an app on React 19 without a warning.
+
 ## Can I use Knarr with private packages?
 
 Yes. By default, Knarr skips packages that have `"private": true` in `package.json`. To publish a private package, use the `--private` flag:
