@@ -1,10 +1,11 @@
 import { defineCommand } from "citty";
-import { resolve, join } from "node:path";
+import { resolve } from "node:path";
 import { consola } from "../utils/console.js";
 import { pc } from "../utils/colors.js";
 import pLimit from "../utils/concurrency.js";
 import { readConsumerState, unreliableStateMessage } from "../core/tracker.js";
 import { getStoreEntry } from "../core/store.js";
+import { describeCopyDrift, linkedTargetIsKnarrCopy, resolveInjectionTarget } from "../core/injector.js";
 import { exists } from "../utils/fs.js";
 import { errorWithSuggestion } from "../utils/errors.js";
 import { suppressHumanOutput, output } from "../utils/output.js";
@@ -59,10 +60,30 @@ export default defineCommand({
             issues.push("store has newer content (run knarr update)");
           }
 
-          // Check if node_modules version exists
-          const nmPath = join(consumerPath, "node_modules", name);
-          if (!(await exists(nmPath))) {
-            issues.push("missing from node_modules (run knarr restore)");
+          try {
+            const target = await resolveInjectionTarget(
+              consumerPath,
+              name,
+              link.packageManager,
+              link.version,
+              { warnOnFallback: false }
+            );
+            if (!(await exists(target))) {
+              issues.push("missing from node_modules (run knarr restore)");
+            } else if (!(await linkedTargetIsKnarrCopy(consumerPath, name, link))) {
+              issues.push("node_modules copy was replaced by the package manager (run knarr restore)");
+            } else if (entry && entry.meta.contentHash === link.contentHash) {
+              const drift = await describeCopyDrift(entry, target);
+              if (drift?.kind === "differs") {
+                issues.push(`node_modules copy differs from the store: ${drift.detail} (run knarr restore)`);
+              } else if (drift?.kind === "unreadable") {
+                issues.push(`cannot compare with the store: ${drift.reason}`);
+              }
+            }
+          } catch (err) {
+            issues.push(
+              `cannot resolve node_modules target: ${err instanceof Error ? err.message : String(err)}`
+            );
           }
 
           // Check if source directory still exists

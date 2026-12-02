@@ -2,7 +2,7 @@ import { defineCommand } from "citty";
 import { resolve, basename } from "node:path";
 import { consola } from "../utils/console.js";
 import { copyBackupIntoPlace, discardBackup, linkedTargetIsKnarrCopy, removeInjected } from "../core/injector.js";
-import { removeLink, readConsumerState, unreliableStateMessage } from "../core/tracker.js";
+import { removeLink, readConsumerState, unreliableStateMessage, withLinkLock } from "../core/tracker.js";
 import { unregisterConsumer, warnOnRefusedRegistryWrite } from "../core/tracker.js";
 import { detectBundler } from "../utils/bundler-detect.js";
 import { removeFromTranspilePackages } from "../utils/nextjs-config.js";
@@ -12,7 +12,7 @@ import { errorWithSuggestion } from "../utils/errors.js";
 import { UserError } from "../utils/user-error.js";
 import { isDryRun, verbose } from "../utils/logger.js";
 import { printDryRunReport } from "../utils/dry-run.js";
-import type { ConfigEdit } from "../types.js";
+import type { LinkEntry } from "../types.js";
 
 export interface RemoveOutput {
   removedPackages: string[];
@@ -80,9 +80,9 @@ export default defineCommand({
 
       const removedPackages: string[] = [];
       const failedPackages: string[] = [];
-      for (const [packageName, link] of links) {
+      for (const [packageName] of links) {
         try {
-          await removeSinglePackage(consumerPath, packageName, link);
+          await removeSinglePackage(consumerPath, packageName);
           removedPackages.push(packageName);
         } catch (err) {
           failedPackages.push(packageName);
@@ -104,15 +104,14 @@ export default defineCommand({
       throw new UserError("Package name required. Use --all to remove all linked packages.");
     }
 
-    const link = read.state.links[packageName];
-    if (!link) {
+    if (!read.state.links[packageName]) {
       consola.info(`Package "${packageName}" is not linked in this project, nothing to remove`);
       output({ removedPackages: [], failedPackages: [], elapsed: timer.elapsedMs() } satisfies RemoveOutput);
       return;
     }
 
     try {
-      await removeSinglePackage(consumerPath, packageName, link);
+      await removeSinglePackage(consumerPath, packageName);
     } catch (err) {
       errorWithSuggestion(
         `Failed to remove ${packageName}: ${err instanceof Error ? err.message : String(err)}`
@@ -129,17 +128,15 @@ export default defineCommand({
   },
 });
 
-export async function removeSinglePackage(
-  consumerPath: string,
-  packageName: string,
-  link: {
-    backupExists: boolean;
-    packageManager: "npm" | "pnpm" | "yarn" | "bun";
-    version?: string;
-    marked?: boolean;
-    configEdits?: ConfigEdit[];
-  }
-): Promise<void> {
+export async function removeSinglePackage(consumerPath: string, packageName: string): Promise<void> {
+  await withLinkLock(consumerPath, packageName, async (read) => {
+    if (!read.reliable) throw new Error(unreliableStateMessage(consumerPath, read.reason));
+    const link = read.state.links[packageName];
+    if (link) await removeLinkedPackage(consumerPath, packageName, link);
+  });
+}
+
+async function removeLinkedPackage(consumerPath: string, packageName: string, link: LinkEntry): Promise<void> {
   verbose(`[remove] Removing ${packageName}`);
 
   const reinstalled = !(await linkedTargetIsKnarrCopy(consumerPath, packageName, link));
@@ -169,7 +166,6 @@ export async function removeSinglePackage(
     }
   }
 
-  // Remove from node_modules when there is no original package to restore.
   if (!restored && !reinstalled) {
     await removeInjected(consumerPath, packageName, link.packageManager, link.version);
   }
@@ -203,12 +199,10 @@ export async function removeSinglePackage(
     );
   }
 
-  // Update state (removeLink deletes entry before we check remaining links)
   await removeLink(consumerPath, packageName);
   if (restored || reinstalled) await discardBackup(consumerPath, packageName);
   await unregisterConsumer(packageName, consumerPath).catch(warnOnRefusedRegistryWrite);
 
-  // Remove Vite plugin if this was the last linked package
   if (bundler.type === "vite" && bundler.configFile) {
     const read = await readConsumerState(consumerPath);
     if (read.reliable && Object.keys(read.state.links).length === 0) {
