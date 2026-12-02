@@ -4,6 +4,9 @@
 
 ### Fixes
 
+- `knarr dev --all` rebuilds a changed package's dependents once each, in dependency order. It walked direct dependents one at a time, so in a workspace where `ui` depends on `core` and `utils`, and `utils` on `core`, a save in `core` built `ui` against the old `utils` and then built `ui` again.
+- A dependency cycle error names the cycle itself (`Dependency cycle detected: @bt/core → @bt/utils → @bt/core`) and prints once. It listed every package that depended on the cycle, and `push --all` and `dev --all` printed it twice. `CycleError.cycle` holds that path, first node repeated at the end.
+- The startup build under `dev --all` and `push --all --watch` prefixes every line with its package name, as later watch cycles do, and names each package it skips because a dependency failed to build. Build result lines (`Build succeeded`, `Build failed with code 2`) carry the prefix in every watch cycle.
 - The Vite plugin now gives a pushed package a fresh import URL on pnpm, Yarn's pnpm linker and Bun, so the reload after `knarr push` shows the new code instead of the browser's cached copy.
 - On Windows, `knarr restore` and the postinstall restore no longer fail with `EPERM` while a Vite dev server runs. The Vite plugin keeps Vite's file watcher out of `.knarr/`, except `state.json`.
 - `--dry-run` no longer lists `Invalidate cache (1): .` when the consumer has no bundler cache. It lists each cache directory a real run would remove, and nothing otherwise.
