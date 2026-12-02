@@ -1,8 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { join, relative } from "node:path";
 import { tmpdir } from "node:os";
-import { buildWorkspaceGraph, filterPublishableWorkspaceGraph, parseCatalogs } from "../workspace.js";
+import {
+  buildWorkspaceGraph,
+  filterPublishableWorkspaceGraph,
+  findWorkspacePackages,
+  parseCatalogs,
+} from "../workspace.js";
+import { normalizePath } from "../paths.js";
 import type { WorkspaceGraph } from "../workspace.js";
 import { createWorkspace } from "../../__tests__/helpers/workspace.js";
 
@@ -51,7 +57,58 @@ describe("buildWorkspaceGraph", () => {
   });
 });
 
+describe("findWorkspacePackages", () => {
+  it.each([
+    ["a list at the key's indent", "packages:\n- packages/*\n", ["packages/a", "packages/lib"]],
+    ["comments", "packages: # all\n  - packages/* # libs\n", ["packages/a", "packages/lib"]],
+    ["a quoted key", '"packages":\n  - packages/*\n', ["packages/a", "packages/lib"]],
+    ["a flow list over lines", "packages: [\n  'packages/*'\n]\n", ["packages/a", "packages/lib"]],
+    ["a trailing slash", "packages:\n  - ./packages/*/\n", ["packages/a", "packages/lib"]],
+    ["braces", 'packages:\n  - "{packages,apps}/*"\n', ["apps/web", "packages/a", "packages/lib"]],
+    ["a class", "packages:\n  - packages/[lm]*\n", ["packages/lib"]],
+    ["a question mark", "packages:\n  - packages/?\n", ["packages/a"]],
+    ["a glob in the middle", "packages:\n  - packages/*/nested\n", ["packages/a/nested"]],
+    ["a double star", "packages:\n  - packages/**\n", ["packages/a", "packages/a/nested", "packages/lib"]],
+    ["a name", "packages:\n  - apps/web\n", ["apps/web"]],
+    ["a later negation", "packages:\n  - packages/*\n  - '!packages/a'\n", ["packages/lib"]],
+    ["an earlier negation", "packages:\n  - '!**/nested'\n  - packages/**\n", ["packages/a", "packages/lib"]],
+  ])("resolves packages listed with %s", async (_label, manifest, expected) => {
+    const root = await mkdtemp(join(tmpdir(), "KNARR-workspace-"));
+    try {
+      for (const dir of ["packages/a", "packages/a/nested", "packages/lib", "packages/.hidden", "apps/web"]) {
+        await mkdir(join(root, dir), { recursive: true });
+        await writeFile(join(root, dir, "package.json"), "{}");
+      }
+      await mkdir(join(root, "packages", "empty"));
+      await writeFile(join(root, "pnpm-workspace.yaml"), manifest);
+
+      const found = await findWorkspacePackages(root);
+
+      expect(found.map((dir) => normalizePath(relative(root, dir))).sort()).toEqual(expected);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("parseCatalogs", () => {
+  it.each([
+    ["a list at the key's indent before it", "packages:\n- a\ncatalog:\n  dep: ^1.0.0\n"],
+    ["a comment after the key", "catalog: # shared\n  dep: ^1.0.0\n"],
+    ["a flow map", "catalog: { dep: ^1.0.0 }\n"],
+    ["quoted keys", "'catalog':\n  \"dep\": '^1.0.0'\n"],
+    ["a catalog named default", "catalogs:\n  default:\n    dep: ^1.0.0\n"],
+  ])("reads the default catalog from %s", async (_label, manifest) => {
+    const root = await mkdtemp(join(tmpdir(), "KNARR-workspace-"));
+    try {
+      await writeFile(join(root, "pnpm-workspace.yaml"), manifest);
+
+      expect((await parseCatalogs(root)).default["dep"]).toBe("^1.0.0");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("strips inline comments from catalog versions", async () => {
     const root = await mkdtemp(join(tmpdir(), "KNARR-workspace-"));
     try {
