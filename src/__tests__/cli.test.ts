@@ -103,10 +103,28 @@ describe("knarr CLI entry", () => {
     expect(await exists(join(dir, "home", "store", "cli-lib@1.0.0"))).toBe(false);
   });
 
-  it("shows the banner and exits 1 for an unknown command without a TTY", async () => {
+  it("shows the usage and exits 1 for an unknown command without a TTY", async () => {
     const result = await runCli(["bogus"]);
-    expect(result.stdout).toContain("Local npm package development without symlinks");
+    expect(result.stdout).toContain("USAGE");
     expect(result.stderr).toMatch(/bogus/);
+    expect(result.exitCode).toBe(1);
+  });
+
+  it.each(["toString", "__proto__", "constructor", ""])("exits 1 for the unknown command %j", async (name) => {
+    const result = await runCli([name]);
+    expect(result.stderr).toContain(`Unknown command "${name}"`);
+    expect(result.exitCode).toBe(1);
+  });
+
+  it.each([
+    [["rollback", "--build-id="], '"--build-id" needs a value'],
+    [["list", "extra"], 'Unexpected argument "extra" for \'knarr list\''],
+    [["reset", "extra", "--yes"], 'Unexpected argument "extra"'],
+    [["update", ""], "was given an empty argument"],
+  ])("rejects %j before the command runs", async (argv, message) => {
+    const result = await runCli(argv);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain(message);
     expect(result.exitCode).toBe(1);
   });
 

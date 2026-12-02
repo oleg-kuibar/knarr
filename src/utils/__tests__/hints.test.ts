@@ -15,9 +15,9 @@ describe("displayPath", () => {
     expect(displayPath(cwd, cwd)).toBe(".");
   });
 
-  it("quotes paths with spaces", () => {
+  it.each(["my lib", "a&b", "(lib)", "it's"])("quotes %s, which a shell would split or interpret", (name) => {
     const cwd = resolve("/work/app");
-    expect(displayPath(resolve("/work/my lib"), cwd)).toBe(`"${join("..", "my lib")}"`);
+    expect(displayPath(resolve("/work", name), cwd)).toBe(`"${join("..", name)}"`);
   });
 });
 

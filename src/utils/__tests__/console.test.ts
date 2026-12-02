@@ -1,14 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { stdin } from "node:process";
+import { stderr, stdin } from "node:process";
 import { consola } from "../console.js";
 import { reportCommandError } from "../errors.js";
 import { UserError } from "../user-error.js";
 
-const terminal = vi.hoisted(() => ({ answers: [] as string[], questions: [] as string[], closed: 0 }));
+const terminal = vi.hoisted(() => ({ answers: [] as string[], questions: [] as string[], outputs: [] as unknown[], closed: 0 }));
 
 vi.mock("node:readline/promises", () => ({
-  createInterface: () => ({
+  createInterface: ({ output }: { output: unknown }) => ({
     question: (query: string) => {
+      terminal.outputs.push(output);
       terminal.questions.push(query);
       return Promise.resolve(terminal.answers.shift() ?? "");
     },
@@ -21,6 +22,7 @@ vi.mock("node:readline/promises", () => ({
 describe("consola.prompt in a TTY", () => {
   const originalIsTTY = stdin.isTTY;
   let logged: string[];
+  let printed: string[];
 
   async function ask<T>(answer: string, run: () => Promise<T>): Promise<T> {
     terminal.answers.push(answer);
@@ -31,10 +33,15 @@ describe("consola.prompt in a TTY", () => {
     Object.defineProperty(stdin, "isTTY", { value: true, configurable: true });
     terminal.answers = [];
     terminal.questions = [];
+    terminal.outputs = [];
     terminal.closed = 0;
     logged = [];
-    vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+    printed = [];
+    vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
       logged.push(args.join(" "));
+    });
+    vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+      printed.push(args.join(" "));
     });
   });
 
@@ -70,6 +77,14 @@ describe("consola.prompt in a TTY", () => {
     expect(logged.join("\n")).toMatch(/Role\?[\s\S]*1\.[\s\S]*Consumer app[\s\S]*2\.[\s\S]*Library/);
     await expect(ask("9", () => consola.prompt("Role?", { type: "select", options }))).resolves.toBe("consumer");
     await expect(ask("x", () => consola.prompt("Role?", { type: "select", options }))).resolves.toBe("consumer");
+  });
+
+  it("asks on stderr, so stdout keeps only the command's output", async () => {
+    await ask("1", () => consola.prompt("Role?", { type: "select", options: [{ label: "a", value: "a" }] }));
+    await ask("y", () => consola.prompt("Go?", { type: "confirm" }));
+
+    expect(terminal.outputs).toEqual([stderr, stderr]);
+    expect(printed).toEqual([]);
   });
 
   it("rejects a select with no options and still closes the terminal", async () => {
@@ -108,19 +123,20 @@ describe("consola log levels", () => {
 
   const shown = () => lines.map((l) => l.text.match(/(\w+)-msg/)?.[1]);
 
-  it("shows everything but debug at the default level, on the right streams", () => {
+  it("shows everything at the default level, on the right streams", () => {
     consola.level = 3;
     emitAll();
-    expect(shown()).toEqual(["info", "success", "warn", "error", "start", "log"]);
+    expect(shown()).toEqual(["info", "success", "warn", "error", "start", "debug", "log"]);
     expect(lines.find((l) => l.text.includes("warn-msg"))?.stream).toBe("warn");
     expect(lines.find((l) => l.text.includes("error-msg"))?.stream).toBe("error");
+    expect(lines.find((l) => l.text.includes("debug-msg"))?.stream).toBe("error");
     expect(lines.find((l) => l.text.includes("log-msg"))?.text).toBe("log-msg extra");
   });
 
-  it("adds debug at level 4 and keeps only errors at level 1", () => {
-    consola.level = 4;
+  it("keeps warnings, errors and debug at level 2, and only errors at level 1", () => {
+    consola.level = 2;
     emitAll();
-    expect(shown()).toContain("debug");
+    expect(shown()).toEqual(["warn", "error", "debug"]);
     lines = [];
     consola.level = 1;
     emitAll();

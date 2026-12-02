@@ -1,7 +1,7 @@
 import { pc } from "./colors.js";
 import { UserError } from "./user-error.js";
 import { createInterface } from "node:readline/promises";
-import { stdin, stdout } from "node:process";
+import { stdin, stderr } from "node:process";
 
 /** Logging level: -1=silent, 0=fatal, 1=error, 2=warn, 3=info, 4=debug */
 let _level = 3;
@@ -39,7 +39,7 @@ async function prompt(
 ): Promise<boolean | string> {
   if (!stdin.isTTY) return answerNonInteractive(message, options);
 
-  const rl = createInterface({ input: stdin, output: stdout });
+  const rl = createInterface({ input: stdin, output: stderr });
   try {
     if (options.type === "confirm") {
       const hint = options.initial !== false ? "Y/n" : "y/N";
@@ -58,9 +58,9 @@ async function prompt(
     }
 
     // select
-    console.log(`${pc.cyan("?")} ${message}`);
+    console.error(`${pc.cyan("?")} ${message}`);
     for (const [i, option] of options.options.entries()) {
-      console.log(`  ${pc.cyan(`${i + 1}.`)} ${option.label}`);
+      console.error(`  ${pc.cyan(`${i + 1}.`)} ${option.label}`);
     }
     const answer = await rl.question(`${pc.dim("Enter number:")} `);
     const chosen = options.options[parseInt(answer, 10) - 1] ?? options.options[0];
@@ -121,7 +121,7 @@ export const consola = {
     if (_level >= 3) console.log(pc.cyan("..."), msg, ...args);
   },
   debug(msg: string, ...args: unknown[]): void {
-    if (_level >= 4) console.debug(pc.dim("D"), msg, ...args);
+    if (_level >= 2) console.error(pc.dim("D"), msg, ...args);
   },
   /** Plain log (no icon) that still respects level suppression */
   log(msg: string, ...args: unknown[]): void {
