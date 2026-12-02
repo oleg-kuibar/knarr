@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import { consola } from "../utils/console.js";
 import { pc } from "../utils/colors.js";
 import { getStoreEntry, findStoreEntry } from "../core/store.js";
-import { resolveInjectionTarget } from "../core/injector.js";
+import { linkedTargetIsKnarrCopy, resolveInjectionTarget } from "../core/injector.js";
 import { readConsumerState, readConsumersRegistry } from "../core/tracker.js";
 import { inspectProjectPackageManager } from "../utils/package-manager.js";
 import { exists } from "../utils/fs.js";
@@ -184,6 +184,8 @@ async function explainPackage(
     : null;
   if (link && !nodeModulesExists) {
     issues.push("package is missing from node_modules");
+  } else if (link && !(await linkedTargetIsKnarrCopy(consumerPath, name, link))) {
+    issues.push("node_modules copy was replaced by the package manager");
   } else if (link && nodeModulesVersion && nodeModulesVersion !== link.version) {
     issues.push(`node_modules has v${nodeModulesVersion} but link expects v${link.version}`);
   }
@@ -222,6 +224,7 @@ async function explainPackage(
   const status: PackageExplanation["status"] = issues.some((i) =>
     i.includes("corrupt") ||
     i.includes("missing from node_modules") ||
+    i.includes("replaced by the package manager") ||
     i.includes("store entry missing") ||
     i.includes("not linked")
   )

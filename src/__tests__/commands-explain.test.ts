@@ -102,6 +102,20 @@ describe("knarr explain", () => {
     });
   });
 
+  it("fails a copy the package manager replaced and suggests a restore", async () => {
+    await linkLib(sb);
+    await rm(installed(), { recursive: true, force: true });
+    await mkdir(installed(), { recursive: true });
+    await writeJson(join(installed(), "package.json"), { name: "test-lib", version: "1.0.0" });
+    const pkg = await explainLib();
+    expect(pkg).toMatchObject({
+      status: "fail",
+      summary: "node_modules copy was replaced by the package manager",
+      issues: ["node_modules copy was replaced by the package manager"],
+      suggestedAction: "Run 'knarr restore'.",
+    });
+  });
+
   it("warns when node_modules holds a different version", async () => {
     await linkLib(sb);
     await writeJson(join(installed(), "package.json"), { name: "test-lib", version: "0.9.0" });

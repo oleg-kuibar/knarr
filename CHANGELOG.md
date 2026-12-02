@@ -4,6 +4,7 @@
 
 ### Fixes
 
+- `knarr status`, `knarr explain` and `knarr doctor` now flag a linked package whose installed copy the package manager replaced, for example after `npm ci`, instead of reporting it healthy. They report the replaced copy like a missing one and suggest `knarr restore`. `status` also checks the resolved pnpm and Yarn target rather than `node_modules/<name>`.
 - `knarr add` and `knarr init` install the Vite plugin's `knarr` devDependency at the version that is running, as `knarr@<version>`. They installed plain `knarr`, which resolves to npm's `latest` tag, so a project set up by a 1.0 canary got the 0.3.2 Vite plugin instead of the one that matches its CLI.
   They skip the install when the project already declares `knarr` and has that version installed.
 - `knarr add` installs a linked package's missing dependencies at the range the package declares, as `left-pad@^1.0.0`. It installed them by bare name, so they resolved to `latest` even when the package needed an older major.

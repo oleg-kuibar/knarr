@@ -29,6 +29,14 @@ async function setPublishedAt(entryDir: string, msAgo: number): Promise<void> {
   await writeJson(metaPath, meta);
 }
 
+async function replaceInstalledCopy(): Promise<void> {
+  const dir = join(sb.consumer, "node_modules", "test-lib");
+  await rm(dir, { recursive: true, force: true });
+  await mkdir(dir, { recursive: true });
+  await writeJson(join(dir, "package.json"), { name: "test-lib", version: "1.0.0" });
+  await writeFile(join(dir, "index.js"), "module.exports = 'registry';");
+}
+
 describe("knarr list", () => {
   it("reports no packages in an unlinked project", async () => {
     const run = await runCli(listCommand, [], { cwd: sb.consumer });
@@ -204,6 +212,17 @@ describe("knarr status", () => {
 
     const human = await runCli(statusCommand, [], { cwd: sb.consumer, flags: [] });
     expect(human.stdout).toContain("! missing from node_modules (run knarr restore)");
+  });
+
+  it("flags a copy the package manager replaced", async () => {
+    await linkLib(sb);
+    await replaceInstalledCopy();
+
+    const run = await runCli(statusCommand, [], { cwd: sb.consumer });
+    expect(run.json.packages[0].healthy).toBe(false);
+    expect(run.json.packages[0].issues).toEqual([
+      "node_modules copy was replaced by the package manager (run knarr restore)",
+    ]);
   });
 
   it("reports a store entry that was deleted", async () => {
