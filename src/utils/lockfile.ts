@@ -1,7 +1,7 @@
 import { mkdir, stat, rm, utimes } from "node:fs/promises";
 import { dirname } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { isNodeError } from "./fs.js";
+import { ensureDir, isNodeError } from "./fs.js";
 import { isDryRun } from "./logger.js";
 import { recordMutation } from "./dry-run.js";
 
@@ -33,7 +33,7 @@ export async function withFileLock<T>(
     return fn();
   }
 
-  await mkdir(dirname(filePath), { recursive: true });
+  await ensureDir(dirname(filePath));
 
   const lockDir = filePath + ".lk";
   const stale = lockOptions?.staleMs ?? DEFAULTS.stale;

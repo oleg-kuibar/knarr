@@ -1,7 +1,7 @@
 import { consola } from "../utils/console.js";
 import { verbose } from "../utils/logger.js";
 import { loadKnarrConfig } from "../utils/config.js";
-import { doPush, resolveWatchConfig } from "./push-engine.js";
+import { doPush, parseWatchDelays, resolveWatchConfig } from "./push-engine.js";
 import type { PushSummary, WatchArgs, PushOptions } from "./push-engine.js";
 
 type PackageState = "idle" | "building" | "queued";
@@ -89,11 +89,7 @@ export class WatchOrchestrator {
         });
       };
 
-      const parseMs = (v: string | undefined) => {
-        if (!v) return undefined;
-        const n = parseInt(v, 10);
-        return Number.isFinite(n) ? n : undefined;
-      };
+      const delays = parseWatchDelays(args);
 
       const entry: PackageEntry = {
         dir,
@@ -108,8 +104,8 @@ export class WatchOrchestrator {
         {
           patterns,
           buildCmd,
-          debounce: parseMs(args.debounce) ?? config.debounce,
-          cooldown: parseMs(args.cooldown) ?? config.cooldown,
+          debounce: delays.debounce ?? config.debounce,
+          cooldown: delays.cooldown ?? config.cooldown,
           notify,
           label: name,
         },

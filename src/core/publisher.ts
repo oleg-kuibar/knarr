@@ -21,6 +21,7 @@ import { inspectProjectPackageManager } from "../utils/package-manager.js";
 import { asPackageJson, parseJsonObject, readJsonObject } from "../utils/json.js";
 import { loadKnarrConfig } from "../utils/config.js";
 import { enforcePreflight } from "../utils/preflight.js";
+import { PrivatePackageError } from "../utils/user-error.js";
 import type { PreflightMode } from "../utils/preflight.js";
 
 export interface PublishOptions {
@@ -169,9 +170,7 @@ async function storePackedFiles(
   if (!filePkg.version) throw new Error("publish package.json missing 'version' field");
   validatePackageIdentity(filePkg.name, filePkg.version);
   if (filePkg.private && !options.allowPrivate) {
-    throw new Error(
-      `Package "${filePkg.name}" is private. Use --private flag to publish private packages.`
-    );
+    throw new PrivatePackageError(filePkg.name);
   }
 
   const packListPkg = publishDirHasPackageJson

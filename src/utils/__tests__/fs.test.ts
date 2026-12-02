@@ -14,6 +14,7 @@ import {
   collectFiles,
   moveDir,
   ensurePrivateDir,
+  ensureDir,
   copyDir,
   atomicWriteFile,
 } from "../fs.js";
@@ -573,6 +574,33 @@ describe("ensurePrivateDir", () => {
     const dir = join(tempDir, "private", "nested");
     await ensurePrivateDir(dir);
     expect(await exists(dir)).toBe(true);
+  });
+});
+
+describe("ensureDir", () => {
+  let tempDir: string;
+
+  beforeEach(async () => {
+    tempDir = await mkdtemp(join(tmpdir(), "KNARR-test-"));
+  });
+
+  afterEach(async () => {
+    await rm(tempDir, { recursive: true, force: true });
+  });
+
+  it("names the file that blocks a nested directory", async () => {
+    const file = join(tempDir, "a");
+    await writeFile(file, "x");
+    const error = await ensureDir(join(file, "b", "c")).catch((err: unknown) => err);
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toBe(`Cannot create the directory ${join(file, "b", "c")}: ${file} is a file.`);
+    expect((error as Error).cause).toMatchObject({ code: "ENOTDIR" });
+  });
+
+  it("names the path itself when a file sits there", async () => {
+    const file = join(tempDir, "a");
+    await writeFile(file, "x");
+    await expect(ensureDir(file)).rejects.toThrow(`${file} is a file.`);
   });
 });
 

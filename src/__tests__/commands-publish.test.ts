@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import publishCommand from "../commands/publish.js";
 import pushCommand from "../commands/push.js";
 import devCommand from "../commands/dev.js";
@@ -9,6 +9,8 @@ import rollbackCommand from "../commands/rollback.js";
 import listCommand from "../commands/list.js";
 import { parseArgs } from "citty";
 import { exists } from "../utils/fs.js";
+import { runInitialWatchPush } from "../core/push-engine.js";
+import { runIn } from "./helpers/cli.js";
 import { listHistory } from "../core/history.js";
 import { createSandbox, destroySandbox, linkLib, runCli, writeJson, type Sandbox } from "./helpers/cli.js";
 
@@ -307,5 +309,72 @@ describe("--notify", () => {
     expect(parseArgs([], args)["notify"]).toBeUndefined();
     expect(parseArgs(["--notify"], args)["notify"]).toBe(true);
     expect(parseArgs(["--no-notify"], args)["notify"]).toBe(false);
+  });
+});
+
+describe("input errors", () => {
+  it.each([
+    [["--debounce", "abc"], "--debounce"],
+    [["--debounce=-5"], "--debounce"],
+    [["--cooldown=-3"], "--cooldown"],
+    [["--cooldown", "1.5"], "--cooldown"],
+  ])("push %j is a usage error that names the flag", async (flags, name) => {
+    const run = await runCli(pushCommand, flags, { cwd: sb.lib });
+
+    expect(run.exitCode).toBe(1);
+    expect(run.stdout).toBe("");
+    expect(run.stderr).toContain(`Invalid ${name} value`);
+    expect(run.stderr).toContain("whole number of milliseconds");
+  });
+
+  it("dev rejects an invalid --debounce before building or watching", async () => {
+    const run = await runCli(devCommand, ["--debounce", "soon"], { cwd: sb.lib });
+
+    expect(run.exitCode).toBe(1);
+    expect(run.stdout).toBe("");
+    expect(run.stderr).toContain("Invalid --debounce value");
+  });
+
+  it("push --watch on a private package fails instead of watching a package that can never publish", async () => {
+    await writeJson(join(sb.lib, "package.json"), { name: "test-lib", version: "1.0.0", private: true, files: ["dist"] });
+
+    const run = await runCli(pushCommand, ["--watch", "--skip-build"], { cwd: sb.lib });
+
+    expect(run.exitCode).toBe(1);
+    expect(run.stderr).toContain(`Package "test-lib" is private`);
+    expect(run.stderr).not.toContain("Watching anyway");
+  }, 5000);
+
+  it("joins a failed initial push and the watch notice with one period", async () => {
+    const run = await runIn(sb.lib, [], () => runInitialWatchPush(() => Promise.reject(new Error("disk full."))));
+
+    expect(run.stderr).toContain("Initial push failed: disk full. Watching anyway.");
+    expect(run.stderr).not.toContain("..");
+  });
+
+  it("use names the consumer package.json that is not valid JSON and says how to fix it", async () => {
+    const consumerManifest = join(sb.consumer, "package.json");
+    await writeFile(consumerManifest, `{"name": "test-app",
+ "dep`);
+
+    const run = await runCli(useCommand, [sb.lib, "--skip-build", "--yes"], { cwd: sb.consumer });
+
+    expect(run.exitCode).toBe(1);
+    expect(run.stdout).toBe("");
+    expect(run.stderr).toContain(consumerManifest);
+    expect(run.stderr).toContain("is not valid JSON");
+    expect(run.stderr).toContain("Fix the JSON syntax");
+  });
+
+  it("use explains a .knarr file in the way instead of printing EEXIST", async () => {
+    await writeFile(join(sb.consumer, ".knarr"), "not a directory");
+    const knarrPath = join(basename(sb.consumer), ".knarr");
+
+    const run = await runCli(useCommand, [sb.lib, "--skip-build", "--yes"], { cwd: sb.consumer });
+
+    expect(run.exitCode).toBe(1);
+    expect(run.stdout).toBe("");
+    expect(run.stderr).not.toContain("EEXIST");
+    expect(run.stderr.split("\n").find((line) => line.includes("Delete or rename"))).toContain(knarrPath);
   });
 });

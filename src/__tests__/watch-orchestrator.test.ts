@@ -241,17 +241,17 @@ describe("WatchOrchestrator", () => {
         { name: "b" },
       ],
       true,
-      { build: "node build.cjs", debounce: "250", cooldown: "soon" }
+      { build: "node build.cjs", debounce: "250", cooldown: "600" }
     );
 
     expect(watcherFor("a").options).toMatchObject({
       buildCmd: "node build.cjs",
       debounce: 250,
-      cooldown: 900,
+      cooldown: 600,
       notify: true,
       label: "a",
     });
-    expect(watcherFor("b").options).toMatchObject({ notify: false, label: "b" });
+    expect(watcherFor("b").options).toMatchObject({ cooldown: 600, notify: false, label: "b" });
   });
 
   it("skips private packages", async () => {

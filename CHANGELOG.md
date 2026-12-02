@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Fixes
+
+- `--debounce` and `--cooldown` now exit 1 with a message that names the flag when the value is not a whole number of milliseconds, 0 or more. `abc`, `-5` and `1.5` were accepted before, and `push` and `dev` ran with the defaults or a negative delay.
+- `push --watch` and `dev` on a private package now exit 1 instead of watching a package that can never publish, and the failed-initial-push warning no longer ends in a double period.
+- A `package.json` that is not valid JSON now names the file and says to fix the JSON, in every command that reads one. `knarr use` printed only the parser message before.
+- A file at `.knarr` now gives an error that names the path and says to delete or rename it, not a raw `EEXIST`.
 ### Fixed
 
 - `knarr check` and the pre-flight before `knarr publish`, `knarr push`, `knarr add --from` and `knarr use` now check entry points against the files `npm pack` publishes, not the package directory. `main: "./src/index.js"` next to `files: ["dist"]` passed, and the consumer then got `ERR_MODULE_NOT_FOUND`; a `types` that `files` left out passed the same way. Both now fail with the field and the path. The top-level `react-native` field is checked too, when it is a string, because Metro prefers it over `main`. The message for a missing path now reads "which is not in the published files" instead of "which does not exist".
