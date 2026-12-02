@@ -3,6 +3,8 @@ export interface KnarrMeta {
   schemaVersion?: number;
   contentHash: string;
   publishedAt: string;
+  /** When the build last became current: a publish, an unchanged one included, or a rollback. */
+  activatedAt?: string;
   sourcePath: string;
   /** 8-char hex ID derived from content hash. Missing in pre-buildId store entries. */
   buildId?: string;

@@ -69,7 +69,7 @@ function storeContent(name = "test-lib"): Promise<string> {
 async function ageStoreEntry(name: string): Promise<void> {
   const metaPath = join(storeDir(name), ".knarr-meta.json");
   const meta = JSON.parse(await readFile(metaPath, "utf-8"));
-  meta.publishedAt = new Date(Date.now() - 60 * 60_000).toISOString();
+  meta.publishedAt = meta.activatedAt = new Date(Date.now() - 60 * 60_000).toISOString();
   await writeFile(metaPath, JSON.stringify(meta));
 }
 
@@ -140,6 +140,43 @@ describe("clean", () => {
     expect(run.stdout).toContain("Removed 1 orphaned temp directory(ies)");
     expect(await exists(storeDir("old-lib"))).toBe(false);
     expect(await exists(orphan)).toBe(false);
+  });
+
+  it("keeps an entry published while it waited for the confirmation", async () => {
+    const dir = await publishLibrary("old-lib");
+    await ageStoreEntry("old-lib");
+
+    const run = await runCli(cleanCommand, [], {
+      cwd: consumer,
+      flags: [],
+      answers: [
+        async () => {
+          await publish(dir);
+          return true;
+        },
+      ],
+    });
+
+    expect(run.stdout).toContain("Kept old-lib@1.0.0");
+    expect(await exists(storeDir("old-lib"))).toBe(true);
+  });
+
+  it("keeps an entry linked while it waited for the confirmation", async () => {
+    await publishLibrary("old-lib");
+    await ageStoreEntry("old-lib");
+
+    await runCli(cleanCommand, [], {
+      cwd: consumer,
+      flags: [],
+      answers: [
+        async () => {
+          await addPackageToConsumer({ packageArg: "old-lib", emitOutput: false });
+          return true;
+        },
+      ],
+    });
+
+    expect(await exists(storeDir("old-lib"))).toBe(true);
   });
 
   it("preserves every entry of a package whose consumer state is unreadable", async () => {
@@ -309,6 +346,35 @@ describe("update", () => {
     expect(first.json).toMatchObject({ updated: 1, skipped: 0, missing: 0, failed: 0 });
     expect(await linkedContent()).toContain("two");
     expect(second.json).toMatchObject({ updated: 0, skipped: 1 });
+  });
+
+  it("keeps a version that was rolled back after a newer version was published", async () => {
+    await publish(lib);
+    await writeLibrary(lib, { content: "two" });
+    await publish(lib);
+    await linkInto(consumer);
+    await writeLibrary(lib, { version: "2.0.0", content: "next" });
+    await publish(lib);
+    await writeLibrary(lib, { content: "two" });
+    await runCli(rollbackCommand, ["--yes"], { cwd: lib });
+
+    const run = await runCli(updateCommand, [], { cwd: consumer, flags: ["--json"] });
+
+    expect(run.json).toMatchObject({ updated: 0, skipped: 1 });
+    expect(await linkedContent()).toContain("one");
+  });
+
+  it("moves to an older version that was published again unchanged", async () => {
+    await publish(lib);
+    await writeLibrary(lib, { version: "2.0.0", content: "next" });
+    await publish(lib);
+    await linkInto(consumer);
+    await writeLibrary(lib, { content: "one" });
+    await publish(lib);
+
+    await runCli(updateCommand, [], { cwd: consumer });
+
+    expect(await linkedContent()).toContain("one");
   });
 
   it("updates only the named package", async () => {

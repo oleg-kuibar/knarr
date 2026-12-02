@@ -355,9 +355,9 @@ async function pushToConsumer(
         ...link,
         backupExists: link.backupExists || backedUp,
         version: entry.version,
-        contentHash: entry.meta.contentHash,
+        contentHash: injectResult.entry.meta.contentHash,
         linkedAt: new Date().toISOString(),
-        buildId: entry.meta.buildId ?? "",
+        buildId: injectResult.entry.meta.buildId ?? "",
         packageManager,
         marked: true,
       });

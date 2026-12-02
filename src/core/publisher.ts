@@ -7,7 +7,7 @@ import { consola } from "../utils/console.js";
 import pLimit from "../utils/concurrency.js";
 import { availableParallelism } from "node:os";
 import type { PackageJson, KnarrMeta } from "../types.js";
-import { getKnarrHome, getStoreEntryPath } from "../utils/paths.js";
+import { getKnarrHome, getStoreEntryPath, getStoreMetaPath } from "../utils/paths.js";
 import { resolvePackFiles } from "../utils/pack-list.js";
 import { computeContentHash } from "../utils/hash.js";
 import { copyWithCoW, ensureDir, ensurePrivateDir, removeDir, exists, atomicWriteFile } from "../utils/fs.js";
@@ -211,6 +211,12 @@ async function storePackedFiles(
     if (options.force) return null;
     const meta = (await getStoreEntry(filePkg.name, filePkg.version))?.meta;
     if (meta?.contentHash !== contentHash) return null;
+    if (!isDryRun()) {
+      await atomicWriteFile(
+        getStoreMetaPath(filePkg.name, filePkg.version),
+        JSON.stringify({ ...meta, activatedAt: new Date().toISOString() } satisfies KnarrMeta, null, 2)
+      );
+    }
     consola.info(`${filePkg.name}@${filePkg.version} already up to date (no changes since last publish)`);
     return {
       name: filePkg.name,
@@ -222,12 +228,12 @@ async function storePackedFiles(
     };
   };
 
-  return await upToDate() ?? await withStoreEntryLock(
+  return withStoreEntryLock(
     filePkg.name,
     filePkg.version,
     async () => {
-      const publishedMeanwhile = await upToDate();
-      if (publishedMeanwhile) return publishedMeanwhile;
+      const unchanged = await upToDate();
+      if (unchanged) return unchanged;
 
       const tmpDir = publishTempDir(storeEntryDir, "tmp");
       const tmpPackageDir = join(tmpDir, "package");
@@ -277,10 +283,12 @@ async function storePackedFiles(
         }
 
         // Write metadata to temp dir
+        const now = new Date().toISOString();
         const meta: KnarrMeta = {
           schemaVersion: 1,
           contentHash,
-          publishedAt: new Date().toISOString(),
+          publishedAt: now,
+          activatedAt: now,
           sourcePath: packageDir,
           buildId,
         };

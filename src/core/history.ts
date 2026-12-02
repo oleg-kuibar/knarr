@@ -250,7 +250,7 @@ export async function restoreHistoryEntry(
       await copyDir(entry.packageDir, join(stagedDir, "package"));
       await atomicWriteFile(
         join(stagedDir, ".knarr-meta.json"),
-        JSON.stringify({ ...historyMeta, replacedAt: undefined }, null, 2)
+        JSON.stringify({ ...historyMeta, activatedAt: new Date().toISOString(), replacedAt: undefined }, null, 2)
       );
       await swapStoreEntry(name, version, { dir: stagedDir, buildId }, historyLimit);
     } catch (err) {

@@ -3,7 +3,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from "node:pat
 import { platform } from "node:os";
 import { consola } from "../utils/console.js";
 import type { ConsumerState, PackageJson, PackageManager, StoreEntry } from "../types.js";
-import { getNodeModulesPackagePath, getConsumerBackupPath } from "../utils/paths.js";
+import { getNodeModulesPackagePath, getConsumerBackupPath, getStorePackagePath } from "../utils/paths.js";
 import {
   INJECTED_MARKER,
   atomicWriteFile,
@@ -20,7 +20,8 @@ import {
   resolvesInside,
 } from "../utils/fs.js";
 import type { TreeDiff } from "../utils/fs.js";
-import { getStoreEntry } from "./store.js";
+import { withStoreEntryLock } from "./history.js";
+import { activatedAt, getStoreEntry } from "./store.js";
 import { getConsumers, readConsumerState, updateConsumerState } from "./tracker.js";
 import { createBinLinks, removeBinLinks } from "../utils/bin-linker.js";
 import { isDryRun, verbose } from "../utils/logger.js";
@@ -33,6 +34,8 @@ import { asPackageJson, objectField, parseJsonObject } from "../utils/json.js";
 import type { JsonObject } from "../utils/json.js";
 
 export interface InjectResult {
+  /** The build that was copied. Newer than the one passed in when a publish replaced that one meanwhile. */
+  entry: StoreEntry;
   copied: number;
   removed: number;
   skipped: number;
@@ -73,11 +76,10 @@ export async function inject(
   await ensureDir(targetDir);
   const previousPkg = detached ? null : await readPackageJson(targetDir);
   await ensureInjectedMarker(targetDir, storeEntry.name);
-  const { copied, removed, skipped } = await incrementalCopy(
-    storeEntry.packageDir,
-    targetDir,
-    { force: options.force, emptyDest: detached }
-  );
+  const { entry, copied, removed, skipped } = await copyOneBuild(storeEntry, targetDir, {
+    force: options.force,
+    emptyDest: detached,
+  });
 
   verbose(`[inject] ${copied} copied, ${removed} removed, ${skipped} skipped`);
 
@@ -98,7 +100,56 @@ export async function inject(
     verbose(`[inject] Created ${binLinkCount} bin link(s)`);
   }
 
-  return { copied, removed, skipped, binLinkCount, cacheInvalidationCount };
+  return { entry, copied, removed, skipped, binLinkCount, cacheInvalidationCount };
+}
+
+type CopyOptions = NonNullable<Parameters<typeof incrementalCopy>[2]>;
+
+const MAX_COPY_ATTEMPTS = 10;
+
+/** Copy a store entry, starting over when another process replaces its build during the copy. */
+async function copyOneBuild(
+  storeEntry: StoreEntry,
+  targetDir: string,
+  options: CopyOptions
+): Promise<{ entry: StoreEntry; copied: number; removed: number; skipped: number }> {
+  const { name, version, packageDir } = storeEntry;
+  if (isDryRun() || resolve(packageDir) !== resolve(getStorePackagePath(name, version))) {
+    return { entry: storeEntry, ...(await incrementalCopy(packageDir, targetDir, options)) };
+  }
+
+  let build = await settledStoreEntry(storeEntry);
+  const total = { copied: 0, removed: 0 };
+  for (let attempt = 1; attempt <= MAX_COPY_ATTEMPTS; attempt++) {
+    const copy = await incrementalCopy(packageDir, targetDir, attempt === 1 ? options : { force: options.force }).then(
+      (result) => ({ result }),
+      (error: unknown) => ({ error })
+    );
+    const current = await settledStoreEntry(storeEntry);
+    const replaced = !isSameBuild(build, current);
+    if ("result" in copy) {
+      total.copied += copy.result.copied;
+      total.removed += copy.result.removed;
+      if (!replaced) return { entry: current, ...total, skipped: copy.result.skipped };
+    } else if (!replaced) {
+      throw copy.error;
+    }
+    verbose(`[inject] ${name}@${version} was replaced while it was copied, copying it again`);
+    build = current;
+  }
+  throw new Error(`${name}@${version} kept changing in the store while it was copied. Run the command again.`);
+}
+
+async function settledStoreEntry({ name, version }: StoreEntry): Promise<StoreEntry> {
+  const entry =
+    (await getStoreEntry(name, version)) ??
+    (await withStoreEntryLock(name, version, () => getStoreEntry(name, version)));
+  if (!entry) throw new Error(`${name}@${version} is no longer in the store. Publish it again.`);
+  return entry;
+}
+
+function isSameBuild(a: StoreEntry, b: StoreEntry): boolean {
+  return a.meta.contentHash === b.meta.contentHash && activatedAt(a.meta) === activatedAt(b.meta);
 }
 
 async function assertPackageParentInNodeModules(consumerPath: string, packageName: string): Promise<void> {

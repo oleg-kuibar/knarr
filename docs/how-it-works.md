@@ -65,6 +65,7 @@ A few things to note about the store:
   "schemaVersion": 1,
   "contentHash": "sha256v2:a1b2c3d4...",
   "publishedAt": "2026-02-17T10:30:00.000Z",
+  "activatedAt": "2026-02-17T10:30:00.000Z",
   "sourcePath": "/home/user/projects/my-lib",
   "buildId": "a1b2c3d4"
 }
