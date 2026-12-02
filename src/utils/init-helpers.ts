@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { consola } from "./console.js";
 import { pc } from "./colors.js";
-import { exists, ensureDir, atomicWriteFile } from "./fs.js";
+import { assertInsideProject, exists, ensureDir, atomicWriteFile } from "./fs.js";
 import { detectJsonIndent, objectField, parseJsonObject } from "./json.js";
 import { getConsumerKnarrDir } from "./paths.js";
 import { updateConsumerState } from "../core/tracker.js";
@@ -64,6 +64,7 @@ export function renderRestoreScript(cliPath: string | null): string {
 /** Write `.knarr/restore.cjs` for this consumer, pointing at the running CLI. */
 export async function writeRestoreScript(projectDir: string): Promise<void> {
   const knarrDir = getConsumerKnarrDir(projectDir);
+  await assertInsideProject(projectDir, knarrDir);
   await ensureDir(knarrDir);
   await atomicWriteFile(join(knarrDir, RESTORE_SCRIPT_NAME), renderRestoreScript(currentCliPath()));
 }

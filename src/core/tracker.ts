@@ -17,7 +17,7 @@ import {
   normalizePath,
   samePath,
 } from "../utils/paths.js";
-import { ensureDir, ensurePrivateDir, exists, atomicWriteFile, isNodeError } from "../utils/fs.js";
+import { assertInsideProject, ensureDir, ensurePrivateDir, exists, atomicWriteFile, isNodeError } from "../utils/fs.js";
 import { withFileLock } from "../utils/lockfile.js";
 import {
   CONSUMERS_REGISTRY_VERSION,
@@ -122,6 +122,7 @@ export async function updateConsumerState(
   mutate: (state: ConsumerState) => void
 ): Promise<void> {
   const statePath = getConsumerStatePath(consumerPath);
+  await assertInsideProject(consumerPath, getConsumerKnarrDir(consumerPath));
   await withFileLock(statePath, async () => {
     const read = await readConsumerState(consumerPath);
     if (!read.reliable) {
@@ -183,6 +184,7 @@ export async function withLinkLock<T>(
   const lockPath = join(knarrDir, `${encodePackageName(packageName)}.link`);
   const unlinked = async (): Promise<T> => fn(await readConsumerState(consumerPath));
   if (!(await exists(knarrDir))) return unlinked();
+  await assertInsideProject(consumerPath, knarrDir);
   let acquired = false;
   try {
     return await withFileLock(

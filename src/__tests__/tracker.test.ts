@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { exists } from "../utils/fs.js";
@@ -331,5 +331,23 @@ describe("corrupt consumer state", () => {
 
     await ensureConsumerInit(consumer, "npm");
     expect(await readFile(statePath, "utf-8")).toBe(state);
+  });
+});
+
+describe("a .knarr directory that links outside the project", () => {
+  it("is refused and left as it was", async () => {
+    const { updateConsumerState } = await import("../core/tracker.js");
+    const { writeRestoreScript } = await import("../utils/init-helpers.js");
+    const outside = await mkdtemp(join(tmpdir(), "knarr-tracker-outside-"));
+    try {
+      await symlink(outside, join(consumer, ".knarr"), process.platform === "win32" ? "junction" : "dir");
+
+      await expect(updateConsumerState(consumer, () => {})).rejects.toThrow("outside the project");
+      await expect(writeRestoreScript(consumer)).rejects.toThrow("outside the project");
+
+      expect(await readdir(outside)).toEqual([]);
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
   });
 });
