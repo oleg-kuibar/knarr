@@ -67,6 +67,13 @@ function mainEntry(manifest: JsonObject): string | undefined {
   return "index.js";
 }
 
+function isEsmPackage(packageDir: string): boolean {
+  const manifest = readManifestSync(packageDir);
+  if (!manifest) return false;
+  const ext = extname(mainEntry(manifest) ?? "");
+  return ext === ".mjs" || (manifest["type"] === "module" && ext !== ".cjs");
+}
+
 function hasJsEntry(packageDir: string, manifest: JsonObject): boolean {
   const entry = mainEntry(manifest);
   if (!entry) return false;
@@ -135,6 +142,7 @@ export default function knarrPlugin(options: KnarrVitePluginOptions = {}): Plugi
     warnSink(message);
   });
 
+  let loggedExclude = "";
   const liveTimers = new Set<ServerTimers>();
   const timersByEnvironment = new WeakMap<object, ServerTimers>();
 
@@ -172,7 +180,9 @@ export default function knarrPlugin(options: KnarrVitePluginOptions = {}): Plugi
           ...linkedPackages.filter((pkg) => !existingExclude.includes(pkg)),
         ];
 
-        console.log(`[knarr] Excluding from pre-bundling: ${newExclude.join(", ")}`);
+        const excludeList = newExclude.join(", ");
+        if (excludeList !== loggedExclude) console.log(`[knarr] Excluding from pre-bundling: ${excludeList}`);
+        loggedExclude = excludeList;
 
         const existingInclude = config.optimizeDeps?.include ?? [];
         const newInclude = linkedDependencyIncludes(join(root, "node_modules"), linkedPackages).filter(
@@ -180,6 +190,9 @@ export default function knarrPlugin(options: KnarrVitePluginOptions = {}): Plugi
         );
         debug(`[knarr] Pre-bundling dependencies of linked packages: ${newInclude.join(", ") || "none"}`);
         result.optimizeDeps = { exclude: newExclude, include: newInclude };
+
+        const ssrInlined = linkedPackages.filter((pkg) => isEsmPackage(join(root, "node_modules", pkg)));
+        if (ssrInlined.length > 0) result.ssr = { noExternal: ssrInlined };
       }
 
       // WebContainers don't emit native filesystem events, so chokidar
