@@ -5,6 +5,7 @@ import { getStoreEntry } from "./store.js";
 import { inject, refreshBackupFromInstall } from "./injector.js";
 import { addLink, getConsumers, readConsumerState, unreliableStateMessage, withLinkLock } from "./tracker.js";
 import { detectBuildCommand } from "../utils/build-detect.js";
+import { writeRestoreScript } from "../utils/init-helpers.js";
 import { inspectProjectPackageManager } from "../utils/package-manager.js";
 import { loadKnarrConfig } from "../utils/config.js";
 import type { KnarrConfig } from "../utils/config.js";
@@ -349,6 +350,7 @@ async function pushToConsumer(
       const projectPackageManager = await inspectProjectPackageManager(consumerPath);
       const packageManager = projectPackageManager.resolve(link.packageManager).packageManager;
       const backedUp = await refreshBackupFromInstall(consumerPath, entry, packageManager, link);
+      if (!link.marked) await writeRestoreScript(consumerPath);
       const injectResult = await inject(entry, consumerPath, packageManager, { force });
 
       await addLink(consumerPath, entry.name, {

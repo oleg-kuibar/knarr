@@ -1,10 +1,12 @@
 import { defineCommand } from "citty";
 import { resolve, basename } from "node:path";
 import { consola } from "../utils/console.js";
-import { copyBackupIntoPlace, discardBackup, findTargetSharers, linkedTargetIsKnarrCopy, removeInjected } from "../core/injector.js";
+import { copyBackupIntoPlace, discardBackup, findTargetSharers, findUnrecordedCopy, linkedTargetIsKnarrCopy, removeInjected } from "../core/injector.js";
 import { removeLink, readConsumerState, unreliableStateMessage, withLinkLock } from "../core/tracker.js";
 import { unregisterConsumer, warnOnRefusedRegistryWrite } from "../core/tracker.js";
+import { inspectProjectPackageManager } from "../utils/package-manager.js";
 import { detectBundler } from "../utils/bundler-detect.js";
+import type { BundlerInfo } from "../utils/bundler-detect.js";
 import { removeFromTranspilePackages } from "../utils/nextjs-config.js";
 import { Timer } from "../utils/timer.js";
 import { suppressHumanOutput, output } from "../utils/output.js";
@@ -104,14 +106,12 @@ export default defineCommand({
       throw new UserError("Package name required. Use --all to remove all linked packages.");
     }
 
-    if (!read.state.links[packageName]) {
-      consola.info(`Package "${packageName}" is not linked in this project, nothing to remove`);
-      output({ removedPackages: [], failedPackages: [], elapsed: timer.elapsedMs() } satisfies RemoveOutput);
-      return;
-    }
-
     try {
-      await removeSinglePackage(consumerPath, packageName);
+      if (!(await removeSinglePackage(consumerPath, packageName))) {
+        consola.info(`Package "${packageName}" is not linked in this project, nothing to remove`);
+        output({ removedPackages: [], failedPackages: [], elapsed: timer.elapsedMs() } satisfies RemoveOutput);
+        return;
+      }
     } catch (err) {
       errorWithSuggestion(
         `Failed to remove ${packageName}: ${err instanceof Error ? err.message : String(err)}`
@@ -128,12 +128,58 @@ export default defineCommand({
   },
 });
 
-export async function removeSinglePackage(consumerPath: string, packageName: string): Promise<void> {
-  await withLinkLock(consumerPath, packageName, async (read) => {
+/** Returns false when there was nothing to remove. */
+export async function removeSinglePackage(consumerPath: string, packageName: string): Promise<boolean> {
+  return withLinkLock(consumerPath, packageName, async (read) => {
     if (!read.reliable) throw new Error(unreliableStateMessage(consumerPath, read.reason));
     const link = read.state.links[packageName];
-    if (link) await removeLinkedPackage(consumerPath, packageName, link);
+    if (link) {
+      await removeLinkedPackage(consumerPath, packageName, link);
+      return true;
+    }
+    return removeUnrecordedCopy(consumerPath, packageName);
   });
+}
+
+async function removeUnrecordedCopy(consumerPath: string, packageName: string): Promise<boolean> {
+  const { packageManager, nodeModulesCompatible } = (await inspectProjectPackageManager(consumerPath)).resolve();
+  if (!nodeModulesCompatible) return false;
+  const leftover = await findUnrecordedCopy(consumerPath, packageName);
+  if (leftover === null) return false;
+  if (leftover === "shared") {
+    consola.warn(
+      `node_modules/${packageName} is a link to a copy Knarr injected, but this project has no record or backup of it. Another project may use that copy, so Knarr left it in place. To get the original back, delete the link's target and reinstall with ${packageManager}.`
+    );
+    return false;
+  }
+  if (leftover === "restorable") {
+    if (!(await copyBackupIntoPlace(consumerPath, packageName, packageManager))) return false;
+    await discardBackup(consumerPath, packageName);
+    consola.success(`Restored original ${packageName} after an interrupted link`);
+  } else {
+    await removeInjected(consumerPath, packageName, packageManager);
+  }
+  const { bundler, nextConfig, tailwindCss } = await findEditedConfigs(consumerPath);
+  if (nextConfig || tailwindCss) {
+    consola.info(
+      `The interrupted link recorded no config edits, so any transpilePackages or @source entry for ${packageName} was left in place. Remove it by hand if Knarr added it.`
+    );
+  }
+  await unregisterConsumer(packageName, consumerPath).catch(warnOnRefusedRegistryWrite);
+  await removeUnusedVitePlugin(consumerPath, bundler);
+  return true;
+}
+
+async function findEditedConfigs(
+  consumerPath: string
+): Promise<{ bundler: BundlerInfo; nextConfig: string | null; tailwindCss: string | null }> {
+  const bundler = await detectBundler(consumerPath);
+  const { findTailwindCss } = await import("../utils/tailwind-source.js");
+  return {
+    bundler,
+    nextConfig: bundler.type === "next" ? bundler.configFile : null,
+    tailwindCss: await findTailwindCss(consumerPath),
+  };
 }
 
 async function removeLinkedPackage(consumerPath: string, packageName: string, link: LinkEntry): Promise<void> {
@@ -178,13 +224,7 @@ async function removeLinkedPackage(consumerPath: string, packageName: string, li
   }
 
   const edits = link.configEdits;
-  const bundler = await detectBundler(consumerPath);
-  const nextConfig = bundler.type === "next" ? bundler.configFile : undefined;
-  const { findTailwindCss, removeTailwindSource } = await import("../utils/tailwind-source.js");
-  const tailwindCss =
-    edits === undefined || edits.includes("tailwindSource")
-      ? await findTailwindCss(consumerPath)
-      : null;
+  const { bundler, nextConfig, tailwindCss } = await findEditedConfigs(consumerPath);
 
   if (edits?.includes("transpilePackages") && nextConfig) {
     const result = await removeFromTranspilePackages(nextConfig, packageName);
@@ -194,6 +234,7 @@ async function removeLinkedPackage(consumerPath: string, packageName: string, li
   }
 
   if (edits?.includes("tailwindSource") && tailwindCss) {
+    const { removeTailwindSource } = await import("../utils/tailwind-source.js");
     const twResult = await removeTailwindSource(tailwindCss, packageName);
     if (twResult.modified) {
       verbose(`[remove] Removed @source for ${packageName} from ${basename(tailwindCss)}`);
@@ -210,6 +251,10 @@ async function removeLinkedPackage(consumerPath: string, packageName: string, li
   if (restored || reinstalled || keepsShared) await discardBackup(consumerPath, packageName);
   await unregisterConsumer(packageName, consumerPath).catch(warnOnRefusedRegistryWrite);
 
+  await removeUnusedVitePlugin(consumerPath, bundler);
+}
+
+async function removeUnusedVitePlugin(consumerPath: string, bundler: BundlerInfo): Promise<void> {
   if (bundler.type === "vite" && bundler.configFile) {
     const read = await readConsumerState(consumerPath);
     if (read.reliable && Object.keys(read.state.links).length === 0) {

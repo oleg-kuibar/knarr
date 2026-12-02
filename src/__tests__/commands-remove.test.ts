@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cp, mkdir, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, readdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { platform } from "node:os";
 import removeCommand from "../commands/remove.js";
@@ -8,6 +8,7 @@ import addCommand from "../commands/add.js";
 import useCommand from "../commands/use.js";
 import pushCommand from "../commands/push.js";
 import restoreCommand from "../commands/restore.js";
+import updateCommand from "../commands/update.js";
 import { removeSinglePackage } from "../commands/remove.js";
 import { backupExisting, inject } from "../core/injector.js";
 import { publish } from "../core/publisher.js";
@@ -535,6 +536,241 @@ describe("backup lifecycle", () => {
     expect(await readdir(join(sb.consumer, ".knarr"))).not.toContain("backup-staging");
     expect(await readdir(join(sb.consumer, ".knarr", "backups"))).toEqual(["test-lib"]);
     expect(await backupVersion()).toBe("0.6.0");
+  });
+
+  it("keeps the backup when a restore stopped after creating the package directory", async () => {
+    await installOriginal();
+    await linkLib(sb);
+    await rm(installed(), { recursive: true, force: true });
+    await mkdir(installed());
+
+    await runCli(restoreCommand, [], { cwd: sb.consumer });
+    await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer });
+
+    expect(await installedVersion()).toBe("0.5.0");
+  });
+
+  it("keeps the backup when a link stopped after creating the package directory", async () => {
+    await installOriginal();
+    expect(await backupExisting(sb.consumer, "test-lib", "npm")).toBe(true);
+    await rm(installed(), { recursive: true, force: true });
+    await mkdir(installed());
+    await linkLib(sb);
+
+    await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer });
+
+    expect(await installedVersion()).toBe("0.5.0");
+  });
+
+  it("backs up a package that has no package.json", async () => {
+    await mkdir(installed(), { recursive: true });
+    await writeFile(join(installed(), "index.js"), "handmade");
+    await linkLib(sb);
+
+    await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer });
+
+    expect(await readFile(join(installed(), "index.js"), "utf-8")).toBe("handmade");
+  });
+
+  it("puts the original back when remove follows a link that stopped before it was recorded", async () => {
+    await installOriginal();
+    expect(await backupExisting(sb.consumer, "test-lib", "npm")).toBe(true);
+    await leavePartialInject();
+
+    const run = await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer });
+
+    expect(run.json).toMatchObject({ removedPackages: ["test-lib"], failedPackages: [] });
+    expect(await installedVersion()).toBe("0.5.0");
+    expect(await exists(marker())).toBe(false);
+    expect(await exists(backupDir())).toBe(false);
+  });
+
+  it("deletes the copy of a link that stopped before it was recorded when nothing was installed", async () => {
+    await mkdir(installed(), { recursive: true });
+    await leavePartialInject();
+
+    const run = await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer });
+
+    expect(run.json).toMatchObject({ removedPackages: ["test-lib"] });
+    expect(await exists(installed())).toBe(false);
+  });
+
+  it("leaves an unrecorded copy alone when the consumers registry cannot be read", async () => {
+    await mkdir(installed(), { recursive: true });
+    await leavePartialInject();
+    await writeFile(join(sb.home, "consumers.json"), "{ not json");
+
+    const run = await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer });
+
+    expect(run.json).toMatchObject({ removedPackages: [] });
+    expect(await exists(marker())).toBe(true);
+  });
+
+  it("writes the restore script of this version when a push marks a link made before the marker", async () => {
+    await linkLib(sb);
+    await makeLinkPreMarker();
+    const script = join(sb.consumer, ".knarr", "restore.cjs");
+    const current = await readFile(script, "utf-8");
+    await writeFile(script, "old CLI");
+    await editLibrary("changed since the link");
+
+    await runCli(pushCommand, [], { cwd: sb.lib });
+
+    expect(await readFile(script, "utf-8")).toBe(current);
+  });
+
+  it("writes the restore script of this version when an update marks a link made before the marker", async () => {
+    await linkLib(sb);
+    await makeLinkPreMarker();
+    const script = join(sb.consumer, ".knarr", "restore.cjs");
+    const current = await readFile(script, "utf-8");
+    await writeFile(script, "old CLI");
+    await editLibrary("changed since the link");
+    await publish(sb.lib);
+
+    await runCli(updateCommand, [], { cwd: sb.consumer });
+
+    expect(await readFile(script, "utf-8")).toBe(current);
+  });
+
+  const relinks: [string, () => Promise<CliRun>][] = [
+    ["restore", () => runCli(restoreCommand, [], { cwd: sb.consumer })],
+    ["update", () => runCli(updateCommand, [], { cwd: sb.consumer })],
+  ];
+
+  async function linkStaleCopy(): Promise<void> {
+    await linkLib(sb);
+    await editLibrary("changed since the link");
+    await publish(sb.lib);
+  }
+
+  it.each(relinks)("%s registers a project the registry lost", async (_name, run) => {
+    await linkStaleCopy();
+    await rm(join(sb.home, "consumers.json"));
+
+    await run();
+
+    expect((await registry())["test-lib"]).toHaveLength(1);
+  });
+
+  it.each(relinks)("%s succeeds while another process holds the registry lock", async (_name, run) => {
+    await linkStaleCopy();
+    await mkdir(join(sb.home, "consumers.json.lk"));
+
+    const { json, exitCode, stderr } = await run();
+
+    expect(json, stderr).toMatchObject({ failed: 0 });
+    expect(exitCode).toBeUndefined();
+    expect((await readJson(join(installed(), "package.json"))).description).toBe("changed since the link");
+  });
+
+  it.each(relinks)("%s warns when it cannot register a project the registry lost", async (_name, run) => {
+    await linkStaleCopy();
+    await rm(join(sb.home, "consumers.json"));
+    await mkdir(join(sb.home, "consumers.json.lk"));
+
+    const { json, stderr } = await run();
+
+    expect(json).toMatchObject({ failed: 0 });
+    expect(stderr).toContain("Could not register this project for pushes of test-lib");
+  });
+
+  it.each(relinks)("%s registers nothing when the package is gone from the store", async (_name, run) => {
+    await linkLib(sb);
+    await rm(join(sb.home, "consumers.json"));
+    await rm(join(sb.home, "store"), { recursive: true });
+
+    await run();
+
+    expect(await exists(join(sb.home, "consumers.json"))).toBe(false);
+  });
+
+  it("restore keeps files put in the package directory without a package.json", async () => {
+    await installOriginal();
+    await linkLib(sb);
+    await rm(installed(), { recursive: true });
+    await mkdir(installed());
+    await writeFile(join(installed(), "index.js"), "handmade");
+
+    await runCli(restoreCommand, [], { cwd: sb.consumer });
+    await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer });
+
+    expect(await readFile(join(installed(), "index.js"), "utf-8")).toBe("handmade");
+  });
+
+  it("add keeps files in the package directory over an older backup", async () => {
+    await mkdir(backupDir(), { recursive: true });
+    await writeJson(join(backupDir(), "package.json"), { name: "test-lib", version: "0.1.0" });
+    await mkdir(installed(), { recursive: true });
+    await writeFile(join(installed(), "index.js"), "handmade");
+
+    await linkLib(sb);
+    await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer });
+
+    expect(await readFile(join(installed(), "index.js"), "utf-8")).toBe("handmade");
+  });
+
+  it("leaves a package installed through a link alone when Knarr never linked it", async () => {
+    await mkdir(join(sb.consumer, "node_modules"), { recursive: true });
+    await symlink(sb.lib, installed(), "junction");
+
+    const run = await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer });
+
+    expect(run.exitCode, run.stderr).toBeUndefined();
+    expect(run.json).toMatchObject({ removedPackages: [], failedPackages: [] });
+    expect(await exists(join(sb.lib, "dist", "index.js"))).toBe(true);
+  });
+
+  it("has nothing to remove in a Plug'n'Play project", async () => {
+    await writeFile(join(sb.consumer, "yarn.lock"), "");
+    await writeFile(join(sb.consumer, ".yarnrc.yml"), "nodeLinker: pnp\n");
+
+    const run = await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer });
+
+    expect(run.exitCode, run.stderr).toBeUndefined();
+    expect(run.json).toMatchObject({ removedPackages: [], failedPackages: [] });
+  });
+
+  describe("after a link stopped once it had detached the original link", () => {
+    const original = () => join(sb.lib, "original");
+
+    beforeEach(async () => {
+      await mkdir(original());
+      await writeJson(join(original(), "package.json"), { name: "test-lib", version: "0.5.0" });
+      await mkdir(join(sb.consumer, "node_modules"), { recursive: true });
+      await symlink(original(), installed(), "junction");
+      expect(await backupExisting(sb.consumer, "test-lib", "npm")).toBe(true);
+      await rm(installed(), { recursive: true });
+    });
+
+    it.each([
+      ["nothing", async () => undefined],
+      ["an empty directory", () => mkdir(installed())],
+    ])("remove brings the link back in place of %s", async (_name, leave) => {
+      await leave();
+
+      const run = await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer });
+
+      expect(run.json, run.stderr).toMatchObject({ removedPackages: ["test-lib"] });
+      expect(await realpath(installed())).toBe(await realpath(original()));
+    });
+
+    it("the next link keeps the backup", async () => {
+      await linkLib(sb);
+      await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer });
+
+      expect(await realpath(installed())).toBe(await realpath(original()));
+    });
+  });
+
+  it("says that an interrupted link's config edits stay", async () => {
+    await writeFile(join(sb.consumer, "app.css"), '@import "tailwindcss";\n');
+    await mkdir(installed(), { recursive: true });
+    await leavePartialInject();
+
+    const run = await runCli(removeCommand, ["test-lib"], { cwd: sb.consumer, flags: [] });
+
+    expect(`${run.stdout}\n${run.stderr}`).toContain("transpilePackages or @source entry for test-lib was left in place");
   });
 
   it("restores the original again when a remove that failed after restoring is retried", async () => {
