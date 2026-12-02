@@ -1,39 +1,31 @@
 # Changelog
 
-## Unreleased
+## 1.0.0-canary.8
 
-### Fixed
+Ninth 1.0 release candidate, published under the `canary` dist-tag. It fixes what a battle test across stacks found in canary.7. Vite works through Astro, Nuxt, Vitest and SvelteKit configs, and SSR frameworks render pushed code without a restart. A push clears the Vite, Angular, Storybook and `next dev --webpack` caches that kept old code. Webpack and rspack watch mode pick up pushes. `add` installs knarr and missing dependencies at the right version without destroying other links, and leaves `vite.config.*` alone when that install fails. `dev --all` rebuilds dependents in dependency order. `migrate` restores the version yalc replaced. Deno projects get a warning when Deno will not read the linked package.
+
+### Documentation
+
+- `docs/bundlers.md` covers Metro (React Native and Expo), Parcel, test runners and TypeScript build mode. Metro, Parcel and Jest need no config. Vitest needs the Knarr Vite plugin, and `tsc -b` does not see type changes in `node_modules`.
+
+### Fixes
 
 - `knarr add`, `knarr use` and `knarr init` install knarr before they add the Vite plugin, and leave `vite.config.*` alone when the install fails. A failed install left the config importing `knarr/vite`, so the dev server would not start, and the command still printed that the plugin was added. Now it prints the manual steps instead. `knarr doctor --fix` adds the plugin only when knarr is already installed, and otherwise gives the install command, because an install it ran could remove linked packages that `package.json` does not declare.
 - `knarr push` clears Storybook's Vite pre-bundle under `node_modules/.cache/storybook/` when it lists the pushed package. Storybook kept serving the pre-push code until you deleted that cache by hand.
 - `knarr add` and `knarr use` warn when the project's `deno.json` or `deno.jsonc` sets `"nodeModulesDir"` to `"auto"` or `"none"`. Deno then reads npm packages from its own cache, so the link printed "Linked" but `deno run` still loaded the registry copy.
 - `knarr add`, `knarr use` and `knarr init` configure a Vite config that holds a ternary inside an option, such as the SvelteKit scaffold's `runes` callback or `build: { sourcemap: process.env.CI ? false : true }`. Only a ternary that picks the config object itself, as the `defineConfig` argument, its callback body or the exported expression, still makes Knarr print manual instructions. When it does, `add` and `use` now say why, as `init` and `remove` do. `knarr remove` refuses the configs `add` refuses, and deletes only the `knarr()` entry (its whole line when it has one) and the `knarr/vite` import instead of reflowing the `plugins` array and the blank lines around the import. `add` no longer inserts a blank line after the import it adds below your own imports. (#168)
-### Fixes
-
 - Astro, Nuxt and Vitest-only consumers now get Vite plugin support. Knarr recognised Vite only through `vite.config.*`, so these projects got no plugin and no instructions, and `knarr doctor` said "No bundler config detected". `knarr add`, `knarr use`, `knarr init` and `knarr remove` now handle `vitest.config.*` like `vite.config.*`. For `astro.config.*` and `nuxt.config.*`, they print the `vite: { plugins: [knarr()] }` edit instead of rewriting the config, and `knarr doctor` names the framework and checks for the plugin.
 - The Vite plugin finds `.knarr/state.json` and `node_modules` by walking up from Vite's `root` to the first directory with `.knarr/state.json` or a `package.json`. Under Nuxt, whose Vite `root` is `app/`, the plugin looked for `app/.knarr/state.json`, found nothing, and did nothing, with no warning.
 - `knarr push` now clears Vite pre-bundles that hold the pushed package. Angular's `ng serve` pre-bundles linked packages into `.angular/cache/`, and a Vite `optimizeDeps.include` or Vitest `test.deps.optimizer.*.include` that names the package puts it in `node_modules/.vite/`. Both kept serving pre-push code, even after a restart, and `push --json` reported `cacheInvalidationCount: 0`. Knarr now removes each dep-optimizer cache whose `_metadata.json` lists the package or one of its subpaths, and counts it. A running `ng serve` still needs a restart after a push to pick up JS changes.
-### Fixed
-
 - Vite SSR frameworks now render a linked package's pushed code without a dev server restart. Vite externalizes packages in `node_modules/` for SSR, so Node's own module cache kept the first version of a Knarr-linked package and the server-rendered HTML stayed stale while the browser got the new code. The Vite plugin now adds linked ESM packages to `ssr.noExternal`, so Vite's SSR module runner loads them and re-evaluates them after each push. CommonJS linked packages stay external, because the module runner cannot evaluate CommonJS, and still need a restart for SSR. (#166)
 - The Vite plugin prints "Excluding from pre-bundling" once instead of once per environment, as in Nuxt's client and server builds. (#170)
 - Linking over an installed package removes the directories its stale files leave empty. Linking a library over a registry copy of `expo-status-bar` left empty `android/`, `ios/` and `plugin/build/` folders behind.
 - The first `knarr add` or `knarr use` in a project whose `package.json` already has a `postinstall` script prints the "Existing postinstall script found" warning once instead of twice.
-
-### Docs
-
-- `docs/bundlers.md` covers Metro (React Native and Expo), Parcel, test runners and TypeScript build mode. Metro, Parcel and Jest need no config. Vitest needs the Knarr Vite plugin, and `tsc -b` does not see type changes in `node_modules`.
-### Fixes
-
 - `--debounce` and `--cooldown` now exit 1 with a message that names the flag when the value is not a whole number of milliseconds, 0 or more. `abc`, `-5` and `1.5` were accepted before, and `push` and `dev` ran with the defaults or a negative delay.
 - `push --watch` and `dev` on a private package now exit 1 instead of watching a package that can never publish, and the failed-initial-push warning no longer ends in a double period.
 - A `package.json` that is not valid JSON now names the file and says to fix the JSON, in every command that reads one. `knarr use` printed only the parser message before.
 - A file at `.knarr` now gives an error that names the path and says to delete or rename it, not a raw `EEXIST`.
-### Fixed
-
 - `knarr check` and the pre-flight before `knarr publish`, `knarr push`, `knarr add --from` and `knarr use` now check entry points against the files `npm pack` publishes, not the package directory. `main: "./src/index.js"` next to `files: ["dist"]` passed, and the consumer then got `ERR_MODULE_NOT_FOUND`; a `types` that `files` left out passed the same way. Both now fail with the field and the path. The top-level `react-native` field is checked too, when it is a string, because Metro prefers it over `main`. The message for a missing path now reads "which is not in the published files" instead of "which does not exist".
-### Fixes
-
 - `knarr push` now also clears the webpack cache that `next dev --webpack` keeps in `.next/dev/cache/webpack`, so a restarted dev server serves the pushed code. To pick up pushes without a restart, add `KnarrWebpackPlugin` in `next.config`'s `webpack(config)` (see the bundler guide).
 - `KnarrWebpackPlugin` now works in rspack watch mode and `rspack serve`. rspack's watcher ignored all of `node_modules`, so a push never triggered a rebuild. The plugin now ignores `node_modules` except linked packages, unless you set `watchOptions.ignored` yourself.
 - The bundler guide no longer says plain webpack picks up pushes on its own. Webpack and rspack need `KnarrWebpackPlugin` for watch mode and the dev server.
