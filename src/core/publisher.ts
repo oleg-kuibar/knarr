@@ -127,12 +127,13 @@ async function runPostHooks(packageDir: string, pkg: PackageJson, options: Publi
   await runLifecycleHook(packageDir, pkg, "postknarr");
 }
 
-async function storePackedFiles(
-  packageDir: string,
-  pkg: PackageJson,
-  options: PublishOptions
-): Promise<PublishResult> {
-  // 2. Resolve publishConfig.directory — determines where to read files from
+export interface PublishManifest {
+  publishDir: string;
+  publishDirHasPackageJson: boolean;
+  filePkg: PackageJson | null;
+}
+
+export async function resolvePublishManifest(packageDir: string, pkg: PackageJson): Promise<PublishManifest> {
   let publishDir = packageDir;
   if (pkg.publishConfig?.directory) {
     publishDir = resolve(packageDir, pkg.publishConfig.directory);
@@ -150,12 +151,20 @@ async function storePackedFiles(
     verbose(`[publish] Using publishConfig.directory: ${publishDir}`);
   }
 
-  // 3. Resolve publishable files (from publishDir when publishConfig.directory is set)
   const publishPkgPath = join(publishDir, "package.json");
   const publishDirHasPackageJson = publishDir === packageDir || await exists(publishPkgPath);
   const filePkg = publishDirHasPackageJson
     ? asPackageJson(parseJsonObject(await readFile(publishPkgPath, "utf-8"), publishPkgPath))
     : pkg;
+  return { publishDir, publishDirHasPackageJson, filePkg };
+}
+
+async function storePackedFiles(
+  packageDir: string,
+  pkg: PackageJson,
+  options: PublishOptions
+): Promise<PublishResult> {
+  const { publishDir, publishDirHasPackageJson, filePkg } = await resolvePublishManifest(packageDir, pkg);
   if (!filePkg?.name) throw new Error("publish package.json missing 'name' field");
   if (!filePkg.version) throw new Error("publish package.json missing 'version' field");
   validatePackageIdentity(filePkg.name, filePkg.version);

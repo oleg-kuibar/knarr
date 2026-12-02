@@ -252,6 +252,28 @@ describe("rollback", () => {
     });
   });
 
+  it("finds the history of a package published from publishConfig.directory", async () => {
+    const dist = join(lib, "dist");
+    await mkdir(dist, { recursive: true });
+    await writeFile(
+      join(lib, "package.json"),
+      JSON.stringify({ name: "test-lib", version: "0.0.0-dev", private: true, publishConfig: { directory: "dist" } })
+    );
+    await writeFile(
+      join(dist, "package.json"),
+      JSON.stringify({ name: "dir-lib", version: "2.0.0", main: "index.js", files: ["index.js"] })
+    );
+    await writeFile(join(dist, "index.js"), 'module.exports = "one";');
+    const first = await publish(lib);
+    await writeFile(join(dist, "index.js"), 'module.exports = "two";');
+    await publish(lib);
+
+    const run = await runCli(rollbackCommand, ["--yes"], { cwd: lib, flags: ["--json"] });
+
+    expect(run.json).toMatchObject({ rolledBack: true, buildId: first.buildId });
+    expect(await readFile(join(storeDir("dir-lib", "2.0.0"), "package", "index.js"), "utf-8")).toContain("one");
+  });
+
   it("exits 1 outside a package directory", async () => {
     const empty = await tempDir("no-package");
 
