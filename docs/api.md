@@ -128,6 +128,7 @@ interface InjectOptions {
 
 ```typescript
 interface InjectResult {
+  entry: StoreEntry;     // the build that was copied; newer than the one passed in when a publish replaced it meanwhile
   copied: number;        // files that were copied
   removed: number;       // files that were removed
   skipped: number;       // files that were unchanged
@@ -243,7 +244,7 @@ if (entry) {
 
 ### `findStoreEntry(name)`
 
-Find a store entry by name (any version). Returns the most recently published version.
+Find a store entry by name (any version). Returns the version that was last published or rolled back. Publishing an older version again counts, also when nothing in it changed.
 
 ```typescript
 async function findStoreEntry(
@@ -660,6 +661,7 @@ interface KnarrMeta {
   schemaVersion?: number;    // internal: store format version
   contentHash: string;
   publishedAt: string;
+  activatedAt?: string;      // last publish or rollback that made this build current, unchanged publishes included
   sourcePath: string;
   buildId?: string;          // 8-char hex ID; missing in pre-buildId store entries
   replacedAt?: string;       // set on history entries: when the build stopped being live

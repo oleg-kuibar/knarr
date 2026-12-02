@@ -46,8 +46,8 @@ export async function restoreLinks(
           await addLink(consumerPath, packageName, {
             ...link,
             backupExists: link.backupExists || backedUp,
-            contentHash: entry.meta.contentHash,
-            buildId: entry.meta.buildId ?? "",
+            contentHash: result.entry.meta.contentHash,
+            buildId: result.entry.meta.buildId ?? "",
             linkedAt: new Date().toISOString(),
             packageManager,
             marked: true,

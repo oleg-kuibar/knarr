@@ -26,7 +26,7 @@ async function changeLibAndPublish(): Promise<void> {
 async function setPublishedAt(entryDir: string, msAgo: number): Promise<void> {
   const metaPath = join(sb.home, "store", entryDir, ".knarr-meta.json");
   const meta = await readJson(metaPath);
-  meta.publishedAt = new Date(Date.now() - msAgo).toISOString();
+  meta.publishedAt = meta.activatedAt = new Date(Date.now() - msAgo).toISOString();
   await writeJson(metaPath, meta);
 }
 

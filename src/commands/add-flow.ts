@@ -211,12 +211,12 @@ export async function addPackageToConsumer(options: AddPackageOptions): Promise<
 
     const linkEntry: LinkEntry = {
       version: entry.version,
-      contentHash: entry.meta.contentHash,
+      contentHash: result.entry.meta.contentHash,
       linkedAt: new Date().toISOString(),
-      sourcePath: entry.meta.sourcePath,
+      sourcePath: result.entry.meta.sourcePath,
       backupExists: hasBackup,
       packageManager: pm,
-      buildId: entry.meta.buildId ?? "",
+      buildId: result.entry.meta.buildId ?? "",
       marked: true,
       configEdits,
     };

@@ -105,7 +105,8 @@ export async function runIn<T>(
       vi.spyOn(consola, "prompt").mockImplementation((async (message: string) => {
         prompts.push(message);
         if (pending.length === 0) throw new Error(`Unexpected prompt: ${message}`);
-        return pending.shift();
+        const answer = pending.shift();
+        return typeof answer === "function" ? answer() : answer;
       }) as any)
     );
   }

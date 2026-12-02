@@ -415,7 +415,7 @@ knarr update              # update all linked packages
 knarr update my-lib       # update a specific package
 ```
 
-For each linked package, checks if the store has a newer content hash. If so, re-injects the updated files into `node_modules/`. Packages already up to date are skipped.
+For each linked package, takes the version that was last published or rolled back, and checks whether its content hash differs from the linked build. If so, re-injects the updated files into `node_modules/`. Packages already up to date are skipped.
 
 Useful when another tool or teammate has published to the store, and you want to pull the changes without re-running `knarr add`.
 
@@ -446,7 +446,7 @@ Performs three cleanup passes:
 2. **Unreferenced store entries** — removes packages from `~/.knarr/store/` that are not linked by any active consumer.
 3. **Orphaned temp directories** — removes the `<entry>.tmp-<pid>-<ms>` and `<entry>.old-<ms>` directories an interrupted publish or rollback leaves in `~/.knarr/store/` (and the `<entry>.restore-old-<pid>-<ms>` directories of older versions), and the `<build-id>.tmp-<pid>-<ms>` directories it leaves in an entry's `history/`. The age comes from the timestamp in the name, and directories younger than 5 minutes are kept because their publish may still be running. An `.old` directory whose entry is missing is the only copy of that build, so it is kept too; the next publish or rollback puts it back.
 
-Safe to run at any time. Does not affect packages that are actively linked. Reports reclaimed disk space after cleanup. If `~/.knarr/consumers.json` is corrupt, or a newer Knarr wrote its format, `clean` exits with an error and deletes nothing.
+Safe to run at any time. Does not affect packages that are actively linked. An entry that is published or linked while `clean` runs is kept. Reports reclaimed disk space after cleanup. If `~/.knarr/consumers.json` is corrupt, or a newer Knarr wrote its format, `clean` exits with an error and deletes nothing.
 
 JSON output: `{ removedConsumerCount, removedPackageCount, removedEntryCount, removedOrphanCount, reclaimedBytes, elapsed }`, all numbers. A declined confirmation prints the same shape, reporting the stale consumer registrations already cleaned and zero for the rest.
 
