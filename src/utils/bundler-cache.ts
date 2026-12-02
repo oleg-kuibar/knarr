@@ -12,7 +12,7 @@ import { recordMutation } from "./dry-run.js";
  *  deps and triggers an unnecessary full page reload. The Vite plugin
  *  handles cache clearing when it's actually needed (new package linked). */
 const CACHE_DIRS: Partial<Record<NonNullable<BundlerType>, string[]>> = {
-  next: [".next/cache"],
+  next: [".next/cache", ".next/dev/cache/webpack"],
   webpack: ["node_modules/.cache"],
 };
 

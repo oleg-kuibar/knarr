@@ -28,7 +28,7 @@ What it does:
 2. **Adds `.knarr/` to `.gitignore`**
 3. **Wires up a `postinstall` restore hook** in `package.json` that re-applies links after installs. It runs the local `.knarr/restore.cjs`, works without a global `knarr`, and is a no-op for teammates without Knarr ([details](faq.md#what-happens-when-i-run-npm-install--pnpm-install))
 4. **Creates `.knarr/` state directory** and stores the confirmed package manager
-5. **Detects bundler** — if Vite, auto-injects the Knarr Vite plugin into your config. Other bundlers (Webpack, Turbopack, etc.) need no config.
+5. **Detects bundler** — if Vite, auto-injects the Knarr Vite plugin into your config. Turbopack, esbuild and Rollup need no config. Webpack and rspack need the Knarr webpack plugin, which you add yourself ([bundler guide](bundlers.md#webpack)).
 
 Flags:
 

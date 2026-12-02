@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- `knarr push` now also clears the webpack cache that `next dev --webpack` keeps in `.next/dev/cache/webpack`, so a restarted dev server serves the pushed code. To pick up pushes without a restart, add `KnarrWebpackPlugin` in `next.config`'s `webpack(config)` (see the bundler guide).
+- `KnarrWebpackPlugin` now works in rspack watch mode and `rspack serve`. rspack's watcher ignored all of `node_modules`, so a push never triggered a rebuild. The plugin now ignores `node_modules` except linked packages, unless you set `watchOptions.ignored` yourself.
+- The bundler guide no longer says plain webpack picks up pushes on its own. Webpack and rspack need `KnarrWebpackPlugin` for watch mode and the dev server.
+
 ## 1.0.0-canary.7
 
 Eighth 1.0 release candidate, published under the `canary` dist-tag. It settles the surface that 1.0 freezes. The `--json` keys follow one naming rule, `readConsumerState()` says when it can't trust the state file, a missing entry point stops a publish, the public API is trimmed to what `docs/api.md` documents, `doPushAll()` returns what it pushed, `doctor --fix` no longer reports a failed repair as done, a failed command runs its cleanup before it exits 1, an error's suggestion prints on stderr where `--json` keeps it, the NDJSON stream carries only `push` events, and the Vite and Webpack plugins reload reliably after a link, including in WebContainers.
