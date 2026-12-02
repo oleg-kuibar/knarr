@@ -53,6 +53,8 @@ When `.knarr/state.json` exists but Knarr cannot trust it — corrupt, unreadabl
 
 The plugin restarts the dev server when the first `knarr add` creates `.knarr/state.json` while the server runs, and it keeps watching and reloading across that restart.
 
+The plugin also adds `.knarr/` to `server.watch.ignored`, except `.knarr/state.json`. Vite otherwise watches every directory under the project root, and on Windows a watched directory can't be renamed, so `knarr restore` could not replace its backups while the dev server ran.
+
 ### Why a plugin?
 
 Vite pre-bundles dependencies into `.vite/deps/` and caches the result. The Knarr Vite plugin watches `.knarr/state.json` for changes and triggers a full reload when knarr pushes new files, ensuring the dev server always picks up the latest version.

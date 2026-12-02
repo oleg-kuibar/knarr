@@ -260,7 +260,7 @@ Flags:
 | `--no-cascade` | Disable cascading rebuilds in `--all` mode (default: cascade enabled) |
 | `--no-check` | Skip pre-flight validation checks |
 
-**Cascading rebuilds:** When using `--all` in a workspace, cascading rebuilds are enabled by default. When package A changes and is pushed, any workspace packages that depend on A are automatically rebuilt and pushed too. A state machine (idle/building/queued) per package prevents infinite loops. Use `--no-cascade` to disable this and watch packages independently.
+**Cascading rebuilds:** When using `--all` in a workspace, cascading rebuilds are enabled by default. When package A changes and is pushed, every workspace package that depends on A, directly or through another package, is rebuilt and pushed once, in dependency order, so each builds against its dependencies' new output. A failed build skips the packages that depend on it. A state machine (idle/building/queued) per package prevents infinite loops. Use `--no-cascade` to disable this and watch packages independently.
 
 In `--all` mode, every watcher and build line is prefixed with its package name (`@scope/a: Running: pnpm build`), and a cascade prints `@scope/a changed, rebuilding dependents: @scope/b`. After `knarr use` links a package from a workspace, its "Next" hint points at `knarr dev --all` in the workspace root.
 
@@ -513,10 +513,13 @@ Detects yalc usage in the current project and cleans it up:
 
 1. Reads `yalc.lock` to identify previously linked packages
 2. Publishes and links a local source path when `--from` is provided
-3. Removes `file:.yalc/` references from `package.json`
-4. Deletes the `.yalc/` directory
-5. Deletes `yalc.lock`
-6. Prints next steps (`knarr init`, `knarr add`, or `knarr dev`)
+3. Replaces each `file:.yalc/` or `link:.yalc/` entry in `package.json` with the range yalc replaced, which `yalc.lock` records as `replaced`. Without a recorded range, or when the recorded value is anything but a plain version range or dist-tag (a `file:`, `git+`, `npm:` or URL spec, say), it removes the entry and warns
+4. Removes `node_modules/<package>` links that point into `.yalc/`, so none is left dangling. Run your package manager's install afterwards to get the restored dependencies
+5. Deletes the `.yalc/` directory
+6. Deletes `yalc.lock`
+7. Prints next steps (`knarr init`, `knarr add`, or `knarr dev`)
+
+A `--dry-run` never asks for confirmation, so it also runs without `--yes` when there is no TTY.
 
 Linking comes first so that a refused publish, such as a pre-flight error, leaves the yalc setup in place to retry with. If no yalc usage is detected, it exits without changes. See [Migrating from yalc](migrating-from-yalc.md) for a full guide.
 
@@ -576,7 +579,7 @@ JSON output: `{ rolledBack, buildId, pushSucceeded, pushSummary, pushError }`. `
 
 ## `knarr check`
 
-Validate package configuration before publishing. Checks that entry points, exports paths, types, and bin paths exist on disk.
+Validate package configuration before publishing. Checks that entry points, exports paths, types, and bin paths are in the files the package publishes.
 
 ```bash
 knarr check                # check current directory
@@ -589,18 +592,20 @@ Checks performed:
 |---|---|---|
 | `NO_PACKAGE_JSON` | error | The directory has a package.json |
 | `INVALID_PACKAGE_JSON` | error | The package.json parses as JSON |
-| `MISSING_PATH` | error | `main`, `module`, `types`, `typings` and a string `exports` resolve to a file |
-| `EXPORTS_PATH_MISSING` | error | Every target in the `exports` map resolves on disk |
-| `BIN_PATH_MISSING` | error | `bin` entry points exist on disk |
+| `MISSING_PATH` | error | `main`, `module`, `types`, `typings`, a string `react-native` and a string `exports` resolve to a published file |
+| `EXPORTS_PATH_MISSING` | error | Every target in the `exports` map resolves to a published file |
+| `BIN_PATH_MISSING` | error | `bin` entry points are published |
 | `EMPTY_FILES` | warn | `files` field is present in package.json |
 | `TYPES_CONDITION_ORDER` | warn | `types` condition comes before `import`/`require`/`default` |
 
-Paths are checked against the tree that will be published. `publishConfig.main`, `publishConfig.exports` and the other path overrides win over the top-level fields, and a `publishConfig.directory` is checked from that directory, using its own package.json when it has one.
+Paths are checked against the files that will be published, the same list `npm pack` produces. A file that exists on disk but that `files` or `.npmignore` leaves out is an error, so `main: "./src/index.js"` next to `files: ["dist"]` fails. `publishConfig.main`, `publishConfig.exports` and the other path overrides win over the top-level fields, and a `publishConfig.directory` is checked from that directory, using its own package.json when it has one.
 
 A path counts as resolved the way the runtime resolves it, not as a literal file name:
 
 - `main` and `module` resolve as the path itself, with a `.js`, `.json` or `.node` extension added, or as a directory holding `index` with one of those extensions. So `main: "lib/index"` and `module: "lib"` are fine.
 - `types` and `typings` resolve the same way with `.d.ts`, so `typings: "types/index"` is fine.
+- `react-native` resolves the way Metro resolves it: the path itself, or with a `.js`, `.jsx`, `.ts`, `.tsx`, `.json`, `.mjs` or `.cjs` extension, optionally after an `.ios`, `.android` or `.native` suffix, or as a directory holding such an `index`. The object form of `react-native` is not checked.
+- A leading `./` and Windows `\` separators are ignored when a path is compared with the published files.
 - An `exports` target containing `*` is checked only as far as the directory in front of the `*`, because the rest is substituted per subpath. A target ending in `/` is checked as a directory.
 - An `exports` target that is an array is an error only when none of its entries resolve, because the runtime needs one. A `null` target is not exported and is never an error.
 

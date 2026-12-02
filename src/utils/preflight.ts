@@ -1,9 +1,12 @@
-import { readFile, stat } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { readFile } from "node:fs/promises";
+import { join, posix, relative, resolve } from "node:path";
 import { consola } from "./console.js";
 import { verbose } from "./logger.js";
 import { objectField, parseJsonObject, stringField } from "./json.js";
 import type { JsonObject } from "./json.js";
+import { isNodeError } from "./fs.js";
+import { resolvePackFiles } from "./pack-list.js";
+import { normalizePath } from "./paths.js";
 
 const CODES = [
   "NO_PACKAGE_JSON",
@@ -58,7 +61,7 @@ export function blockingPreflightIssues(
 
 /**
  * Run pre-flight validation checks on a package before publishing.
- * Checks entry points, exports, types, and bin paths exist on disk.
+ * Checks entry points, exports, types, and bin paths are in the files `npm pack` publishes.
  * Returns an array of issues found (empty = all good).
  */
 export async function runPreflightChecks(
@@ -90,7 +93,8 @@ export async function runPreflightChecks(
     return issues;
   }
 
-  const { root, pkg } = await resolvePublishTarget(packageDir, source);
+  const { root, pkg, packManifest } = await resolvePublishTarget(packageDir, source);
+  const published = await publishedFiles(root, packManifest, root === packageDir);
 
   const files = pkg["files"];
   if (!Array.isArray(files) || files.length === 0) {
@@ -104,23 +108,23 @@ export async function runPreflightChecks(
 
   for (const { field, candidates } of ENTRY_FIELDS) {
     if (field === "typings" && typeof pkg["types"] === "string") continue;
-    await checkEntryField(root, pkg, field, candidates, issues);
+    checkEntryField(published, pkg, field, candidates, issues);
   }
 
   const exportsField = pkg["exports"];
   if (isJsonObject(exportsField)) {
-    await checkExports(root, exportsField, issues);
+    checkExports(published, exportsField, issues);
   } else if (exportsField !== undefined) {
-    await checkExportValue(root, ".", '"exports"', exportsField, "MISSING_PATH", issues);
+    checkExportValue(published, ".", '"exports"', exportsField, "MISSING_PATH", issues);
   }
 
   const bin = pkg["bin"];
   if (typeof bin === "string") {
-    await checkPath(root, bin, "bin", "BIN_PATH_MISSING", issues);
+    checkPath(published, bin, "bin", "BIN_PATH_MISSING", issues);
   } else if (isJsonObject(bin)) {
     for (const [name, binPath] of Object.entries(bin)) {
       if (typeof binPath === "string") {
-        await checkPath(root, binPath, `bin.${name}`, "BIN_PATH_MISSING", issues);
+        checkPath(published, binPath, `bin.${name}`, "BIN_PATH_MISSING", issues);
       }
     }
   }
@@ -167,13 +171,13 @@ export async function enforcePreflight(
 async function resolvePublishTarget(
   packageDir: string,
   source: JsonObject
-): Promise<{ root: string; pkg: JsonObject }> {
+): Promise<{ root: string; pkg: JsonObject; packManifest: JsonObject }> {
   const directory = stringField(
     objectField(source, "publishConfig") ?? {},
     "directory"
   );
   if (directory === undefined) {
-    return { root: packageDir, pkg: applyPublishConfigPaths(source) };
+    return { root: packageDir, pkg: applyPublishConfigPaths(source), packManifest: source };
   }
 
   const root = resolve(packageDir, directory);
@@ -186,7 +190,11 @@ async function resolvePublishTarget(
   } catch {
     nested = undefined;
   }
-  return { root, pkg: applyPublishConfigPaths(nested ?? source) };
+  return {
+    root,
+    pkg: applyPublishConfigPaths(nested ?? source),
+    packManifest: nested ?? { ...source, files: undefined },
+  };
 }
 
 const PUBLISH_CONFIG_PATH_FIELDS = [
@@ -210,22 +218,35 @@ function applyPublishConfigPaths(pkg: JsonObject): JsonObject {
   return result;
 }
 
-async function fileExists(filePath: string): Promise<boolean> {
-  try {
-    const s = await stat(filePath);
-    return s.isFile();
-  } catch {
-    return false;
-  }
+type PublishedFiles = ReadonlySet<string>;
+
+async function publishedFiles(
+  root: string,
+  packManifest: JsonObject,
+  workspaceIgnores: boolean
+): Promise<PublishedFiles> {
+  const files = await resolvePackFiles(root, packManifest, { workspaceIgnores }).catch(
+    (err: unknown) => {
+      if (isNodeError(err) && err.code === "ENOENT") return [];
+      throw err;
+    }
+  );
+  return new Set(files.map((file) => normalizePath(relative(root, file))));
 }
 
-async function directoryExists(dirPath: string): Promise<boolean> {
-  try {
-    const s = await stat(dirPath);
-    return s.isDirectory();
-  } catch {
-    return false;
-  }
+function publishedPath(declared: string): string {
+  const clean = posix.normalize(normalizePath(declared)).replace(/\/+$/, "");
+  return clean === "." ? "" : clean;
+}
+
+function isPublishedFile(published: PublishedFiles, declared: string): boolean {
+  return published.has(publishedPath(declared));
+}
+
+function isPublishedDirectory(published: PublishedFiles, declared: string): boolean {
+  const dir = publishedPath(declared);
+  if (dir === "") return published.size > 0;
+  return [...published].some((file) => file.startsWith(`${dir}/`));
 }
 
 function isJsonObject(value: unknown): value is JsonObject {
@@ -250,44 +271,60 @@ const RUNTIME_ENTRY_CANDIDATES = [
 
 const TYPE_ENTRY_CANDIDATES = ["", ".d.ts", "/index.d.ts"] as const;
 
+/**
+ * Metro resolves `react-native` like `main`, but with its own source
+ * extensions, each tried with a platform suffix first.
+ */
+const METRO_EXTENSIONS = [".js", ".jsx", ".ts", ".tsx", ".json", ".mjs", ".cjs"];
+const METRO_PLATFORMS = [".ios", ".android", ".native", ""];
+const REACT_NATIVE_ENTRY_CANDIDATES = [
+  "",
+  ...["", "/index"].flatMap((base) =>
+    METRO_PLATFORMS.flatMap((platform) => METRO_EXTENSIONS.map((ext) => base + platform + ext))
+  ),
+];
+
 const ENTRY_FIELDS = [
   { field: "main", candidates: RUNTIME_ENTRY_CANDIDATES },
   { field: "module", candidates: RUNTIME_ENTRY_CANDIDATES },
   { field: "types", candidates: TYPE_ENTRY_CANDIDATES },
   { field: "typings", candidates: TYPE_ENTRY_CANDIDATES },
+  { field: "react-native", candidates: REACT_NATIVE_ENTRY_CANDIDATES },
 ] as const;
 
-async function checkEntryField(
-  root: string,
+function missingFromPublished(field: string, path: string): string {
+  return `${field} points to "${path}" which is not in the published files`;
+}
+
+function checkEntryField(
+  published: PublishedFiles,
   pkg: JsonObject,
   field: string,
   candidates: readonly string[],
   issues: PreflightIssue[]
-): Promise<void> {
+): void {
   const value = pkg[field];
   if (typeof value !== "string") return;
-  for (const candidate of candidates) {
-    if (await fileExists(resolve(root, value + candidate))) return;
-  }
+  if (candidates.some((candidate) => isPublishedFile(published, value + candidate))) return;
   issues.push({
     code: "MISSING_PATH",
     severity: "error",
-    message: `"${field}" points to "${value}" which does not exist`,
+    message: missingFromPublished(`"${field}"`, value),
   });
 }
 
-async function checkPath(
-  root: string,
+function checkPath(
+  published: PublishedFiles,
   filePath: string,
   field: string,
   code: PreflightCode,
   issues: PreflightIssue[]
-): Promise<void> {
-  if (await fileExists(resolve(root, filePath))) return;
+): void {
+  if (isPublishedFile(published, filePath)) return;
   issues.push({
     code,
     severity: "error",
-    message: `"${field}" points to "${filePath}" which does not exist`,
+    message: missingFromPublished(`"${field}"`, filePath),
   });
 }
 
@@ -296,14 +333,14 @@ async function checkPath(
  * a target ending in `/` as a directory prefix, so only the static directory in
  * front of it can be checked.
  */
-async function exportPathResolves(root: string, target: string): Promise<boolean> {
+function exportPathResolves(published: PublishedFiles, target: string): boolean {
   const star = target.indexOf("*");
   if (star !== -1) {
     const prefix = target.slice(0, star);
-    return directoryExists(resolve(root, prefix.slice(0, prefix.lastIndexOf("/") + 1)));
+    return isPublishedDirectory(published, prefix.slice(0, prefix.lastIndexOf("/") + 1));
   }
-  if (target.endsWith("/")) return directoryExists(resolve(root, target));
-  return fileExists(resolve(root, target));
+  if (target.endsWith("/")) return isPublishedDirectory(published, target);
+  return isPublishedFile(published, target);
 }
 
 /**
@@ -311,46 +348,46 @@ async function exportPathResolves(root: string, target: string): Promise<boolean
  * condition map, and fails on a missing file rather than trying the next entry.
  * `null` marks a subpath as deliberately not exported.
  */
-async function checkExportValue(
-  root: string,
+function checkExportValue(
+  published: PublishedFiles,
   exportKey: string,
   label: string,
   value: unknown,
   code: PreflightCode,
   issues: PreflightIssue[]
-): Promise<void> {
+): void {
   if (Array.isArray(value)) {
     const first: unknown = value.find(
       (entry: unknown) => isJsonObject(entry) || (typeof entry === "string" && entry.startsWith("./"))
     );
-    await checkExportValue(root, exportKey, label, first, code, issues);
+    checkExportValue(published, exportKey, label, first, code, issues);
   } else if (isJsonObject(value)) {
-    await checkExportsConditions(root, exportKey, value, issues);
-  } else if (typeof value === "string" && value.startsWith(".") && !(await exportPathResolves(root, value))) {
+    checkExportsConditions(published, exportKey, value, issues);
+  } else if (typeof value === "string" && value.startsWith(".") && !exportPathResolves(published, value)) {
     issues.push({
       code,
       severity: "error",
-      message: `${label} points to "${value}" which does not exist`,
+      message: missingFromPublished(label, value),
     });
   }
 }
 
-async function checkExports(
-  root: string,
+function checkExports(
+  published: PublishedFiles,
   exports: JsonObject,
   issues: PreflightIssue[]
-): Promise<void> {
+): void {
   for (const [key, value] of Object.entries(exports)) {
-    await checkExportValue(root, key, `exports["${key}"]`, value, "EXPORTS_PATH_MISSING", issues);
+    checkExportValue(published, key, `exports["${key}"]`, value, "EXPORTS_PATH_MISSING", issues);
   }
 }
 
-async function checkExportsConditions(
-  root: string,
+function checkExportsConditions(
+  published: PublishedFiles,
   exportKey: string,
   conditions: JsonObject,
   issues: PreflightIssue[]
-): Promise<void> {
+): void {
   const keys = Object.keys(conditions);
   const typesIdx = keys.indexOf("types");
   const importIdx = keys.indexOf("import");
@@ -373,8 +410,8 @@ async function checkExportsConditions(
   }
 
   for (const [condition, value] of Object.entries(conditions)) {
-    await checkExportValue(
-      root,
+    checkExportValue(
+      published,
       exportKey,
       `exports["${exportKey}"].${condition}`,
       value,

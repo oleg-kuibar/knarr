@@ -2,11 +2,22 @@
 
 ## Unreleased
 
+### Fixed
+
+- `knarr check` and the pre-flight before `knarr publish`, `knarr push`, `knarr add --from` and `knarr use` now check entry points against the files `npm pack` publishes, not the package directory. `main: "./src/index.js"` next to `files: ["dist"]` passed, and the consumer then got `ERR_MODULE_NOT_FOUND`; a `types` that `files` left out passed the same way. Both now fail with the field and the path. The top-level `react-native` field is checked too, when it is a string, because Metro prefers it over `main`. The message for a missing path now reads "which is not in the published files" instead of "which does not exist".
 ### Fixes
 
 - `knarr push` now also clears the webpack cache that `next dev --webpack` keeps in `.next/dev/cache/webpack`, so a restarted dev server serves the pushed code. To pick up pushes without a restart, add `KnarrWebpackPlugin` in `next.config`'s `webpack(config)` (see the bundler guide).
 - `KnarrWebpackPlugin` now works in rspack watch mode and `rspack serve`. rspack's watcher ignored all of `node_modules`, so a push never triggered a rebuild. The plugin now ignores `node_modules` except linked packages, unless you set `watchOptions.ignored` yourself.
 - The bundler guide no longer says plain webpack picks up pushes on its own. Webpack and rspack need `KnarrWebpackPlugin` for watch mode and the dev server.
+- `knarr migrate` restores the range yalc replaced (`yalc.lock`'s `replaced`) instead of deleting the dependency from `package.json`. A `replaced` value that is not a plain version range or dist-tag is ignored with a warning, and the entry is removed as before.
+- `knarr migrate` removes `node_modules/<package>` links into `.yalc/` instead of leaving them dangling after `.yalc/` is deleted.
+- `knarr migrate --dry-run` no longer asks for `--yes` without a TTY.
+- `knarr dev --all` rebuilds a changed package's dependents once each, in dependency order. It walked direct dependents one at a time, so in a workspace where `ui` depends on `core` and `utils`, and `utils` on `core`, a save in `core` built `ui` against the old `utils` and then built `ui` again.
+- A dependency cycle error names the cycle itself (`Dependency cycle detected: @bt/core → @bt/utils → @bt/core`) and prints once. It listed every package that depended on the cycle, and `push --all` and `dev --all` printed it twice. `CycleError.cycle` holds that path, first node repeated at the end.
+- The startup build under `dev --all` and `push --all --watch` prefixes every line with its package name, as later watch cycles do, and names each package it skips because a dependency failed to build. Build result lines (`Build succeeded`, `Build failed with code 2`) carry the prefix in every watch cycle.
+- The Vite plugin now gives a pushed package a fresh import URL on pnpm, Yarn's pnpm linker and Bun, so the reload after `knarr push` shows the new code instead of the browser's cached copy.
+- On Windows, `knarr restore` and the postinstall restore no longer fail with `EPERM` while a Vite dev server runs. The Vite plugin keeps Vite's file watcher out of `.knarr/`, except `state.json`.
 - `--dry-run` no longer lists `Invalidate cache (1): .` when the consumer has no bundler cache. It lists each cache directory a real run would remove, and nothing otherwise.
 - The README, FAQ and troubleshooting guide now match what Knarr does: `add` can install `knarr` as a devDependency and a linked library's missing dependencies, npm records `"hasInstallScript": true` for the restore hook, Yarn 4 with the pnpm linker skips the hook after `node_modules/` is deleted and hides its warning, and under pnpm Knarr does create `node_modules/<pkg>` when it is missing.
 - `knarr rollback` finds the history of a package that publishes from `publishConfig.directory`. It read the name and version from the root `package.json`, while publish stores the package under the name and version in the publish directory's `package.json`, so rollback reported "No build history available" for every such package.
