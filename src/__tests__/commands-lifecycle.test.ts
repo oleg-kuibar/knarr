@@ -521,8 +521,9 @@ describe("dev", () => {
     const before = {
       SIGINT: new Set(process.listeners("SIGINT")),
       SIGTERM: new Set(process.listeners("SIGTERM")),
+      SIGHUP: new Set(process.listeners("SIGHUP")),
     };
-    const added = (signal: "SIGINT" | "SIGTERM") =>
+    const added = (signal: keyof typeof before) =>
       process.listeners(signal).filter((listener) => !before[signal].has(listener));
     let watching = false;
     const run = await runIn(dir, rawArgs, async () => {
@@ -535,7 +536,10 @@ describe("dev", () => {
       }
       await dev;
     });
-    for (const listener of added("SIGTERM")) process.removeListener("SIGTERM", listener);
+    for (const signal of ["SIGTERM", "SIGHUP"] as const) {
+      expect(added(signal).length).toBe(watching ? 1 : 0);
+      for (const listener of added(signal)) process.removeListener(signal, listener);
+    }
     return { ...run, watching };
   }
 

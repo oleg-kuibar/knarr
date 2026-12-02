@@ -54,6 +54,11 @@
 - `addLink()` and `registerConsumer()` refuse names and versions that no package can have. They wrote a `state.json` or `consumers.json` that Knarr then refused to read.
 - Publishing fails when the version ends like a temporary store directory, such as `1.0.0-beta.old-1700000000000`. The entry was hidden, and `clean` could delete it.
 - A publish that fails while it copies, such as on a full disk, reports that error and removes what it copied.
+- A library whose `dependencies` or `peerDependencies` is not an object of strings no longer crashes `add` or `publish`, or makes `add` install a package named `0`.
+- Knarr keeps the file mode of a `package.json`, `.gitignore` or config file it edits. It reset the mode to the default.
+- Relative symlinks inside an installed package stay relative in its backup and after `knarr remove`. They became absolute links to the place the package was copied from.
+- Closing the terminal stops the builds of `knarr dev` and `push --watch`, as Ctrl+C does.
+- A `consumers.json` that is not JSON is reported without printing part of its content.
 
 ## 1.0.0-canary.8
 

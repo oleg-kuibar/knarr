@@ -491,7 +491,7 @@ export async function moveDir(src: string, dest: string): Promise<void> {
     await renameOverLockedTarget(src, dest);
   } catch (err) {
     if (isNodeError(err) && err.code === "EXDEV") {
-      await cp(src, dest, { recursive: true });
+      await cp(src, dest, { recursive: true, verbatimSymlinks: true });
       await rm(src, { recursive: true, force: true });
     } else {
       throw err;
@@ -573,8 +573,10 @@ export async function atomicWriteFile(
     return;
   }
   const tmpPath = `${filePath}.tmp-${process.pid}-${randomUUID()}`;
+  const replaced = process.platform === "win32" ? null : await stat(filePath).catch(() => null);
   try {
-    await writeFile(tmpPath, data);
+    await writeFile(tmpPath, data, replaced ? { mode: replaced.mode & 0o777 } : {});
+    if (replaced) await chmod(tmpPath, replaced.mode & 0o777);
     await renameOverLockedTarget(tmpPath, filePath);
   } catch (err) {
     await rm(tmpPath, { force: true });
@@ -602,7 +604,8 @@ export async function copyDir(src: string, dest: string): Promise<void> {
     recordMutation({ type: "copy", path: src, dest });
     return;
   }
-  const isWindowsLink = process.platform === "win32" && (await lstat(src)).isSymbolicLink();
+  const isLink = (await lstat(src)).isSymbolicLink();
+  const isWindowsLink = process.platform === "win32" && isLink;
   if (isWindowsLink && !(await stat(src).catch(() => null))) {
     // Windows link types are fixed at creation, and fs.cp makes a file link
     // when the target is missing. That link stays broken once it returns.
@@ -610,7 +613,7 @@ export async function copyDir(src: string, dest: string): Promise<void> {
     return;
   }
   try {
-    await cp(src, dest, { recursive: true });
+    await cp(src, dest, { recursive: true, verbatimSymlinks: !isLink });
   } catch (err) {
     // Windows without symlink privilege (no Developer Mode, not elevated):
     // fs.cp recreates a top-level directory link with symlink(), which fails

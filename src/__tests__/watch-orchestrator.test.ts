@@ -55,7 +55,7 @@ let root: string | null = null;
 let pushed: string[];
 let built: string[];
 let signalBaseline: Map<NodeJS.Signals, Function[]>;
-const signals: NodeJS.Signals[] = ["SIGINT", "SIGTERM"];
+const signals: NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGHUP"];
 
 beforeEach(() => {
   signalBaseline = new Map(signals.map((signal) => [signal, process.rawListeners(signal)]));
@@ -226,7 +226,7 @@ describe("WatchOrchestrator", () => {
     expect(pushed.at(-1)).toBe("c");
   });
 
-  it("stops a running build on SIGINT and does not push it", async () => {
+  it.each(["SIGINT", "SIGTERM", "SIGHUP"] as const)("stops a running build on %s and does not push it", async (signal) => {
     const { running } = await startWatching(chain);
     let finish: (success: boolean) => void = () => {};
     mocks.runBuild.mockImplementation((cwd) => {
@@ -239,7 +239,8 @@ describe("WatchOrchestrator", () => {
 
     const change = watcherFor("a").onChange();
     await vi.waitFor(() => expect(built).toEqual(["a"]));
-    process.emit("SIGINT");
+    expect(process.listenerCount(signal)).toBeGreaterThan(signalBaseline.get(signal)?.length ?? 0);
+    process.emit(signal);
     await running;
     await change;
 

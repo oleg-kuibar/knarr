@@ -291,6 +291,16 @@ describe("checkMissingDeps", () => {
     ]);
   });
 
+  it.each([
+    ["a string", "left-pad"],
+    ["an array", ["left-pad"]],
+    ["ranges that are not strings", { "left-pad": 1, other: null, nested: { version: "1" } }],
+  ])("ignores dependency fields that are %s", async (_case, value) => {
+    const entry = await publishLib({ dependencies: value, peerDependencies: value });
+
+    expect(await findMissingDependencies(entry, consumer)).toEqual([]);
+  });
+
   it("reports nothing for a package without dependencies", async () => {
     const entry = await publishLib();
 

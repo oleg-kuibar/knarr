@@ -2,7 +2,7 @@ import { consola } from "../utils/console.js";
 import { verbose } from "../utils/logger.js";
 import { loadKnarrConfig } from "../utils/config.js";
 import type { Build } from "./watcher.js";
-import { doPush, parseWatchDelays, resolveWatchConfig } from "./push-engine.js";
+import { doPush, parseWatchDelays, resolveWatchConfig, STOP_SIGNALS } from "./push-engine.js";
 import type { PushSummary, WatchArgs, PushOptions } from "./push-engine.js";
 
 type PackageState = "idle" | "building" | "queued";
@@ -123,8 +123,7 @@ export class WatchOrchestrator {
           })
           .finally(resolve);
       };
-      process.once("SIGINT", cleanup);
-      process.once("SIGTERM", cleanup);
+      for (const signal of STOP_SIGNALS) process.once(signal, cleanup);
     });
   }
 

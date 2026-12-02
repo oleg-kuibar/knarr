@@ -1,9 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { mkdtemp, writeFile, readFile, readdir, mkdir, rm, symlink, link, lstat, realpath, utimes, chmod, open } from "node:fs/promises";
+import { mkdtemp, writeFile, readFile, readdir, mkdir, rm, symlink, link, lstat, realpath, utimes, chmod, open, readlink } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
 import { join, relative, sep } from "node:path";
 import { tmpdir } from "node:os";
+import { canCreateSymlinks } from "../../__tests__/helpers/symlinks.js";
 import { initFlags } from "../logger.js";
 import { resetMutations } from "../dry-run.js";
 import {
@@ -519,6 +520,17 @@ describe("atomicWriteFile", () => {
     expect(await readdir(tempDir)).toEqual(["state.json"]);
   });
 
+  it.skipIf(process.platform === "win32").each([0o600, 0o664, 0o755])("keeps the mode %o of the file it replaces", async (mode) => {
+    const path = join(tempDir, "package.json");
+    await writeFile(path, "{}");
+    await chmod(path, mode);
+
+    await atomicWriteFile(path, '{"a":1}');
+
+    expect(await readFile(path, "utf-8")).toBe('{"a":1}');
+    expect((await lstat(path)).mode & 0o777).toBe(mode);
+  });
+
   it("writes while another process holds the file open", async () => {
     const statePath = join(tempDir, "state.json");
     await writeFile(statePath, "{}");
@@ -560,6 +572,20 @@ describe("moveDir", () => {
     expect(await exists(src)).toBe(false);
   });
 
+  it.skipIf(!canCreateSymlinks)("keeps relative links when it copies across filesystems", async () => {
+    const src = join(tempDir, "src-dir");
+    const dest = join(tempDir, "dest-dir");
+    await mkdir(src);
+    await writeFile(join(src, "real.js"), "1");
+    await symlink("real.js", join(src, "alias.js"), "file");
+    fsMocks.rename.mockRejectedValueOnce(Object.assign(new Error("EXDEV"), { code: "EXDEV" }));
+
+    await moveDir(src, dest);
+
+    expect(await readlink(join(dest, "alias.js"))).toBe("real.js");
+    expect(await exists(src)).toBe(false);
+  });
+
   it("propagates non-EXDEV errors", async () => {
     const src = join(tempDir, "nonexistent");
     const dest = join(tempDir, "dest-dir");
@@ -587,6 +613,17 @@ describe("copyDir", () => {
     await copyDir(src, join(tempDir, "dest"));
 
     expect(await readFile(join(tempDir, "dest", "nested", "a.txt"), "utf-8")).toBe("hello");
+  });
+
+  it.skipIf(!canCreateSymlinks)("keeps relative links inside the tree relative", async () => {
+    const src = join(tempDir, "src");
+    await mkdir(src);
+    await writeFile(join(src, "real.js"), "1");
+    await symlink("real.js", join(src, "alias.js"), "file");
+
+    await copyDir(src, join(tempDir, "dest"));
+
+    expect(await readlink(join(tempDir, "dest", "alias.js"))).toBe("real.js");
   });
 
   // npm links file: deps with junctions on Windows. Junctions need no
