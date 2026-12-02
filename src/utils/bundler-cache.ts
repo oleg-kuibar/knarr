@@ -1,20 +1,21 @@
+import { readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { removeDir, exists } from "./fs.js";
+import { removeDir, exists, resolvesInside } from "./fs.js";
 import { detectAllBundlers } from "./bundler-detect.js";
 import type { BundlerInfo, BundlerType } from "./bundler-detect.js";
 import { isDryRun, verbose } from "./logger.js";
 import { recordMutation } from "./dry-run.js";
+import { objectField, readJsonObject } from "./json.js";
 
-/** Cache directories to clear for each bundler type.
- *  Vite is intentionally excluded — linked packages are served directly
- *  (excluded from optimizeDeps), so the .vite pre-bundle cache doesn't
- *  contain them. Clearing it just forces Vite to re-optimize unrelated
- *  deps and triggers an unnecessary full page reload. The Vite plugin
- *  handles cache clearing when it's actually needed (new package linked). */
 const CACHE_DIRS: Partial<Record<NonNullable<BundlerType>, string[]>> = {
   next: [".next/cache"],
   webpack: ["node_modules/.cache"],
 };
+
+const VITE_CACHE_ROOTS = [join("node_modules", ".vite"), join(".angular", "cache")];
+const VITE_METADATA_FILE = "_metadata.json";
+const VITE_METADATA_ID_FIELDS = ["optimized", "chunks", "discovered"];
+const VITE_CACHE_MAX_DEPTH = 5;
 
 /** Per-consumer cache of detected bundlers to avoid redundant fs checks */
 const bundlerCache = new Map<string, BundlerInfo[]>();
@@ -25,7 +26,8 @@ export function resetBundlerDetectionCache(): void {
 }
 
 export async function invalidateBundlerCache(
-  consumerPath: string
+  consumerPath: string,
+  packageName: string
 ): Promise<number> {
   if (isDryRun()) {
     verbose(`[dry-run] would invalidate bundler caches for ${consumerPath}`);
@@ -47,17 +49,72 @@ export async function invalidateBundlerCache(
 
     for (const dir of dirs) {
       const cacheDir = join(consumerPath, dir);
-      if (await exists(cacheDir)) {
-        try {
-          await removeDir(cacheDir);
-          invalidated++;
-          verbose(`[inject] Invalidated ${bundler.type} cache: ${dir}`);
-        } catch {
-          // Dev server might have the dir locked (especially on Windows)
-          verbose(`[inject] Could not clear ${bundler.type} cache: ${dir} (locked?)`);
-        }
-      }
+      if (await exists(cacheDir) && await removeCacheDir(cacheDir, bundler.type)) invalidated++;
     }
   }
+
+  for (const cacheDir of await findViteDepCaches(consumerPath, packageName)) {
+    if (await removeCacheDir(cacheDir, "vite")) invalidated++;
+  }
   return invalidated;
+}
+
+async function removeCacheDir(cacheDir: string, bundler: string): Promise<boolean> {
+  try {
+    await removeDir(cacheDir);
+    verbose(`[inject] Invalidated ${bundler} cache: ${cacheDir}`);
+    return true;
+  } catch {
+    verbose(`[inject] Could not clear ${bundler} cache: ${cacheDir} (locked?)`);
+    return false;
+  }
+}
+
+async function findViteDepCaches(consumerPath: string, packageName: string): Promise<string[]> {
+  const found: string[] = [];
+  for (const root of VITE_CACHE_ROOTS) {
+    const rootDir = join(consumerPath, root);
+    if (!(await exists(rootDir)) || !(await resolvesInside(consumerPath, rootDir))) continue;
+    await collectViteDepCaches(rootDir, packageName, VITE_CACHE_MAX_DEPTH, found);
+  }
+  return found;
+}
+
+async function collectViteDepCaches(
+  dir: string,
+  packageName: string,
+  depthLeft: number,
+  found: string[]
+): Promise<void> {
+  let entries;
+  try {
+    entries = await readdir(dir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  if (entries.some((entry) => entry.isFile() && entry.name === VITE_METADATA_FILE)) {
+    if (await viteMetadataListsPackage(join(dir, VITE_METADATA_FILE), packageName)) found.push(dir);
+    return;
+  }
+  if (depthLeft === 0) return;
+  for (const entry of entries) {
+    if (entry.isDirectory()) {
+      await collectViteDepCaches(join(dir, entry.name), packageName, depthLeft - 1, found);
+    }
+  }
+}
+
+async function viteMetadataListsPackage(metadataPath: string, packageName: string): Promise<boolean> {
+  let metadata;
+  try {
+    metadata = await readJsonObject(metadataPath);
+  } catch {
+    verbose(`[inject] Skipping unreadable Vite metadata: ${metadataPath}`);
+    return false;
+  }
+  return VITE_METADATA_ID_FIELDS.some((field) => {
+    const ids = objectField(metadata, field);
+    return ids !== undefined &&
+      Object.keys(ids).some((id) => id === packageName || id.startsWith(`${packageName}/`));
+  });
 }

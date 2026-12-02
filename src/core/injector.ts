@@ -75,7 +75,7 @@ export async function inject(
   verbose(`[inject] ${copied} copied, ${removed} removed, ${skipped} skipped`);
 
   const cacheInvalidationCount =
-    copied > 0 || removed > 0 ? await invalidateBundlerCache(consumerPath) : 0;
+    copied > 0 || removed > 0 ? await invalidateBundlerCache(consumerPath, storeEntry.name) : 0;
 
   // Read the published package.json for bin links
   const pkg = await readPackageJson(storeEntry.packageDir);

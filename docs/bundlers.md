@@ -57,7 +57,12 @@ The plugin restarts the dev server when the first `knarr add` creates `.knarr/st
 
 Vite pre-bundles dependencies into `.vite/deps/` and caches the result. The Knarr Vite plugin watches `.knarr/state.json` for changes and triggers a full reload when knarr pushes new files, ensuring the dev server always picks up the latest version.
 
-### If changes aren't detected
+### Pre-bundled linked packages (Angular, `optimizeDeps.include`)
+
+Some setups pre-bundle a linked package anyway: Angular's `ng serve`, which runs Vite with Angular's own config and caches under `.angular/cache/`, and a Vite `optimizeDeps.include` or Vitest `test.deps.optimizer.*.include` that names the package. After each push, Knarr deletes every Vite dep-optimizer cache under `node_modules/.vite/` and `.angular/cache/` whose `_metadata.json` lists the pushed package, and counts each one in `cacheInvalidationCount`. The next start pre-bundles the package again. Caches that don't list the package stay.
+
+A running `ng serve` keeps the old pre-bundle in memory, so restart it after a push to pick up JS changes. Styles from `angular.json#styles` update without a restart, so a reload that shows new CSS doesn't mean the JS is new.
+
 
 Rare, but if the default filesystem watcher misses `node_modules` changes, fall back to polling:
 

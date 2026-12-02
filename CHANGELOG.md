@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- `knarr push` now clears Vite pre-bundles that hold the pushed package. Angular's `ng serve` pre-bundles linked packages into `.angular/cache/`, and a Vite `optimizeDeps.include` or Vitest `test.deps.optimizer.*.include` that names the package puts it in `node_modules/.vite/`. Both kept serving pre-push code, even after a restart, and `push --json` reported `cacheInvalidationCount: 0`. Knarr now removes each dep-optimizer cache whose `_metadata.json` lists the package or one of its subpaths, and counts it. A running `ng serve` still needs a restart after a push to pick up JS changes.
+
 ## 1.0.0-canary.7
 
 Eighth 1.0 release candidate, published under the `canary` dist-tag. It settles the surface that 1.0 freezes. The `--json` keys follow one naming rule, `readConsumerState()` says when it can't trust the state file, a missing entry point stops a publish, the public API is trimmed to what `docs/api.md` documents, `doPushAll()` returns what it pushed, `doctor --fix` no longer reports a failed repair as done, a failed command runs its cleanup before it exits 1, an error's suggestion prints on stderr where `--json` keeps it, the NDJSON stream carries only `push` events, and the Vite and Webpack plugins reload reliably after a link, including in WebContainers.
