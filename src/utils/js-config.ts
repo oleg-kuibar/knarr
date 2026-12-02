@@ -105,7 +105,8 @@ function startsProperty(content: string, scan: SourceScan, index: number): boole
   return false;
 }
 
-function closingIndex(scan: SourceScan, open: number, closer: string): number {
+/** Index of the bracket that closes the one at `open`, or -1 when a different bracket closes it first. */
+export function closingIndex(scan: SourceScan, open: number, closer: string): number {
   const depth = scan.depthAt(open);
   for (const [i, ch] of scan.codeChars(open + 1)) {
     if (ch !== ")" && ch !== "]" && ch !== "}") continue;

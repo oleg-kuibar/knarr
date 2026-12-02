@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- `knarr add`, `knarr use` and `knarr init` configure a Vite config that holds a ternary inside an option, such as the SvelteKit scaffold's `runes` callback or `build: { sourcemap: process.env.CI ? false : true }`. Only a ternary that picks the config object itself, as the `defineConfig` argument, its callback body or the exported expression, still makes Knarr print manual instructions. When it does, `add` and `use` now say why, as `init` and `remove` do. `knarr remove` refuses the configs `add` refuses, and deletes only the `knarr()` entry (its whole line when it has one) and the `knarr/vite` import instead of reflowing the `plugins` array and the blank lines around the import. `add` no longer inserts a blank line after the import it adds below your own imports. (#168)
+
 ## 1.0.0-canary.7
 
 Eighth 1.0 release candidate, published under the `canary` dist-tag. It settles the surface that 1.0 freezes. The `--json` keys follow one naming rule, `readConsumerState()` says when it can't trust the state file, a missing entry point stops a publish, the public API is trimmed to what `docs/api.md` documents, `doPushAll()` returns what it pushed, `doctor --fix` no longer reports a failed repair as done, a failed command runs its cleanup before it exits 1, an error's suggestion prints on stderr where `--json` keeps it, the NDJSON stream carries only `push` events, and the Vite and Webpack plugins reload reliably after a link, including in WebContainers.

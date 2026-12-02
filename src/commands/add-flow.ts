@@ -444,7 +444,7 @@ async function configureBundler(
       }
     } else if (viteResult.error) {
       consola.info(
-        `Add manually:\n  import knarr from "knarr/vite"\n  plugins: [knarr()]`
+        `Could not edit ${basename(bundler.configFile)} (${viteResult.error}). Add manually:\n  import knarr from "knarr/vite"\n  plugins: [knarr()]`
       );
     }
   }

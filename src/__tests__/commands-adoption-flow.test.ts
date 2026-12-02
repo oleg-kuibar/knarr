@@ -467,6 +467,7 @@ describe("add: bundler and Tailwind config", () => {
 
     const run = await add([], { packageArg: "test-lib" });
 
+    expect(run.stdout).toContain("Could not edit vite.config.ts (config too complex (dynamic export (function))). Add manually:");
     expect(run.stdout).toContain('import knarr from "knarr/vite"');
     expect(await readFile(config, "utf-8")).toBe(content);
   });
@@ -594,7 +595,11 @@ describe("init", () => {
   });
 
   it.each([
-    ["vite.config.ts", "export default function config() {\n  return {};\n}\n", "Add the Vite plugin for automatic dev server restarts"],
+    [
+      "vite.config.ts",
+      "export default function config() {\n  return {};\n}\n",
+      "Could not edit vite.config.ts (config too complex (dynamic export (function))). Add the Vite plugin for automatic dev server restarts",
+    ],
     ["next.config.js", "module.exports = {};\n", "Next.js transpilePackages will be auto-configured"],
     ["webpack.config.js", "module.exports = {};\n", "Detected bundler: Webpack - no config needed"],
     ["turbo.json", "{}", "Detected bundler: Turbopack"],
