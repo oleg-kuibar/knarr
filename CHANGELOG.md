@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Fixes
+
+- `knarr push` now clears Vite pre-bundles that hold the pushed package. Angular's `ng serve` pre-bundles linked packages into `.angular/cache/`, and a Vite `optimizeDeps.include` or Vitest `test.deps.optimizer.*.include` that names the package puts it in `node_modules/.vite/`. Both kept serving pre-push code, even after a restart, and `push --json` reported `cacheInvalidationCount: 0`. Knarr now removes each dep-optimizer cache whose `_metadata.json` lists the package or one of its subpaths, and counts it. A running `ng serve` still needs a restart after a push to pick up JS changes.
 ### Fixed
 
 - Vite SSR frameworks now render a linked package's pushed code without a dev server restart. Vite externalizes packages in `node_modules/` for SSR, so Node's own module cache kept the first version of a Knarr-linked package and the server-rendered HTML stayed stale while the browser got the new code. The Vite plugin now adds linked ESM packages to `ssr.noExternal`, so Vite's SSR module runner loads them and re-evaluates them after each push. CommonJS linked packages stay external, because the module runner cannot evaluate CommonJS, and still need a restart for SSR. (#166)
