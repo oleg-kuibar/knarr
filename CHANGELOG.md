@@ -4,6 +4,8 @@
 
 ### Fixes
 
+- The Vite plugin now gives a pushed package a fresh import URL on pnpm, Yarn's pnpm linker and Bun, so the reload after `knarr push` shows the new code instead of the browser's cached copy.
+- On Windows, `knarr restore` and the postinstall restore no longer fail with `EPERM` while a Vite dev server runs. The Vite plugin keeps Vite's file watcher out of `.knarr/`, except `state.json`.
 - `--dry-run` no longer lists `Invalidate cache (1): .` when the consumer has no bundler cache. It lists each cache directory a real run would remove, and nothing otherwise.
 - The README, FAQ and troubleshooting guide now match what Knarr does: `add` can install `knarr` as a devDependency and a linked library's missing dependencies, npm records `"hasInstallScript": true` for the restore hook, Yarn 4 with the pnpm linker skips the hook after `node_modules/` is deleted and hides its warning, and under pnpm Knarr does create `node_modules/<pkg>` when it is missing.
 - `knarr rollback` finds the history of a package that publishes from `publishConfig.directory`. It read the name and version from the root `package.json`, while publish stores the package under the name and version in the publish directory's `package.json`, so rollback reported "No build history available" for every such package.
