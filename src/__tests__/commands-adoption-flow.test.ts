@@ -428,6 +428,19 @@ describe("add: bundler and Tailwind config", () => {
     expect(await readFile(config, "utf-8")).toContain("transpilePackages");
   });
 
+  it("configures Next.js, not the Vitest config beside it", async () => {
+    const config = join(consumer, "next.config.js");
+    await writeFile(config, "module.exports = {\n  reactStrictMode: true,\n};\n");
+    const vitestConfig = join(consumer, "vitest.config.ts");
+    const vitestContent = 'import { defineConfig } from "vitest/config";\nexport default defineConfig({\n  plugins: [],\n});\n';
+    await writeFile(vitestConfig, vitestContent);
+
+    const run = await add([], { packageArg: "test-lib" });
+
+    expect(run.stdout).toContain("Added test-lib to transpilePackages in next.config.js");
+    expect(await readFile(vitestConfig, "utf-8")).toBe(vitestContent);
+  });
+
   it("prints manual Next.js instructions for a wrapped config", async () => {
     const config = join(consumer, "next.config.js");
     const content = "module.exports = withPlugins({ reactStrictMode: true });\n";

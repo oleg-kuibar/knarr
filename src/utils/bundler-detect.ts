@@ -13,11 +13,11 @@ const BUNDLER_CONFIGS: [BundlerType, string[]][] = [
   ["vite", ["vite.config.ts", "vite.config.js", "vite.config.mts", "vite.config.mjs"]],
   ["astro", ["astro.config.mjs", "astro.config.ts", "astro.config.js", "astro.config.mts"]],
   ["nuxt", ["nuxt.config.ts", "nuxt.config.js", "nuxt.config.mjs"]],
-  ["vite", ["vitest.config.ts", "vitest.config.js", "vitest.config.mts", "vitest.config.mjs"]],
   ["next", ["next.config.js", "next.config.ts", "next.config.mjs"]],
   ["webpack", ["webpack.config.js", "webpack.config.ts"]],
   ["turbo", ["turbo.json"]],
   ["rollup", ["rollup.config.js", "rollup.config.ts", "rollup.config.mjs"]],
+  ["vite", ["vitest.config.ts", "vitest.config.js", "vitest.config.mts", "vitest.config.mjs"]],
 ];
 
 /**
