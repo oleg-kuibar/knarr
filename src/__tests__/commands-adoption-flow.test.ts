@@ -269,7 +269,7 @@ describe("add --from: building the source", () => {
     expect(run.stderr).toContain("--skip-build was provided; ignoring --build");
     expect(run.value).toMatchObject({ buildCmd: null, buildRan: false, buildSkipped: true });
     expect(run.value?.nextSteps).toEqual([
-      expect.stringMatching(new RegExp(`^cd \S*${basename(lib)} && (npx )?knarr dev$`)),
+      expect.stringMatching(new RegExp(`^cd .*${basename(lib)} && (npx )?knarr dev$`)),
     ]);
     expect(await linkedContent()).toContain("one");
   });
