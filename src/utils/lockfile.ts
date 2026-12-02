@@ -13,6 +13,8 @@ const DEFAULTS = {
   stale: 30000,
 };
 
+const DELETE_PENDING_DELAYS_MS = [1, 5, 10, 20, 40, 80, 160, 300, 400];
+
 interface FileLockOptions {
   staleMs?: number;
   waitMs?: number;
@@ -82,12 +84,18 @@ async function tryLock(lockDir: string, stale: number): Promise<boolean> {
 }
 
 async function makeDir(dir: string): Promise<boolean> {
-  try {
-    await mkdir(dir);
-    return true;
-  } catch (err) {
-    if (isNodeError(err) && err.code === "EEXIST") return false;
-    throw err;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await mkdir(dir);
+      return true;
+    } catch (err) {
+      if (!isNodeError(err)) throw err;
+      if (err.code === "EEXIST") return false;
+      // Windows refuses to create a directory while another process is still deleting it.
+      const retryDelay = DELETE_PENDING_DELAYS_MS[attempt];
+      if (process.platform !== "win32" || err.code !== "EPERM" || retryDelay === undefined) throw err;
+      await sleep(retryDelay);
+    }
   }
 }
 
