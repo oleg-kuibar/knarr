@@ -1,8 +1,6 @@
 import { join, posix, resolve } from "node:path";
 import packlist from "npm-packlist";
-import type { PackageJson } from "../types.js";
-import { resolveBinEntries } from "./bin-linker.js";
-import { ownRecord } from "./json.js";
+import { isJsonObject, ownRecord } from "./json.js";
 import { findClaimingWorkspaceRoot } from "./workspace.js";
 import { normalizePath } from "./paths.js";
 
@@ -29,7 +27,7 @@ const NEVER_PUBLISHED_ROOT_DIRS = ["node_modules/", ".git/", ".knarr/"];
  */
 export async function resolvePackFiles(
   packageDir: string,
-  pkg: PackageJson,
+  pkg: PackManifest,
   { workspaceIgnores = true }: { workspaceIgnores?: boolean } = {}
 ): Promise<string[]> {
   const absDir = resolve(packageDir);
@@ -53,20 +51,29 @@ export async function resolvePackFiles(
     .map((rel) => join(absDir, rel));
 }
 
-function filesField(pkg: PackageJson): string[] | undefined {
-  const files: unknown = pkg.files;
+export interface PackManifest {
+  name?: unknown;
+  files?: unknown;
+  main?: unknown;
+  browser?: unknown;
+  bin?: unknown;
+}
+
+function filesField(pkg: PackManifest): string[] | undefined {
+  const files = pkg.files;
   if (files === undefined) return undefined;
   if (Array.isArray(files) && files.every((entry) => typeof entry === "string")) {
     return files;
   }
   throw new Error(
-    `${pkg.name}'s package.json "files" must be an array of strings, so Knarr can't tell which files to publish`
+    `${typeof pkg.name === "string" ? `${pkg.name}'s ` : ""}package.json "files" must be an array of strings, so Knarr can't tell which files to publish`
   );
 }
 
-function binTargets(pkg: PackageJson): Record<string, string> {
+function binTargets(pkg: PackManifest): Record<string, string> {
   const targets = ownRecord<string>();
-  for (const [name, target] of Object.entries<unknown>(resolveBinEntries(pkg))) {
+  const bin = isJsonObject(pkg.bin) ? pkg.bin : { bin: pkg.bin };
+  for (const [name, target] of Object.entries(bin)) {
     if (typeof target !== "string") continue;
     const clean = posix.join("/", target.replaceAll("\\", "/")).slice(1);
     if (clean) targets[name] = clean;

@@ -4,6 +4,7 @@
  */
 
 export class CycleError extends Error {
+  /** The dependency path around the cycle, starting and ending with the same node. */
   readonly cycle: string[];
   constructor(cycle: string[]) {
     super(`Dependency cycle detected: ${cycle.join(" → ")}`);
@@ -59,10 +60,19 @@ export function topoSort(graph: Map<string, Set<string>>): string[] {
   }
 
   if (sorted.length !== graph.size) {
-    // Find a cycle for the error message
-    const remaining = [...graph.keys()].filter((n) => !sorted.includes(n));
-    throw new CycleError(remaining);
+    throw new CycleError(findCycle(graph, new Set(sorted)));
   }
 
   return sorted;
+}
+
+function findCycle(graph: Map<string, Set<string>>, sorted: Set<string>): string[] {
+  const unsorted = (node: string) => graph.has(node) && !sorted.has(node);
+  const path: string[] = [];
+  let node = [...graph.keys()].find(unsorted);
+  while (node !== undefined && !path.includes(node)) {
+    path.push(node);
+    node = [...(graph.get(node) ?? [])].find(unsorted);
+  }
+  return node === undefined ? path : [...path.slice(path.indexOf(node)), node];
 }

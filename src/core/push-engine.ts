@@ -3,7 +3,7 @@ import pLimit from "../utils/concurrency.js";
 import { publish } from "./publisher.js";
 import { getStoreEntry } from "./store.js";
 import { inject, refreshBackupFromInstall } from "./injector.js";
-import { addLink, getConsumers, readConsumerState, unreliableStateMessage } from "./tracker.js";
+import { addLink, getConsumers, readConsumerState, unreliableStateMessage, withLinkLock } from "./tracker.js";
 import { detectBuildCommand } from "../utils/build-detect.js";
 import { inspectProjectPackageManager } from "../utils/package-manager.js";
 import { loadKnarrConfig } from "../utils/config.js";
@@ -15,7 +15,7 @@ import { isDryRun, verbose } from "../utils/logger.js";
 import { recordMutation } from "../utils/dry-run.js";
 import { consola } from "../utils/console.js";
 import { PrivatePackageError, UserError } from "../utils/user-error.js";
-import type { StoreEntry } from "../types.js";
+import type { ConsumerStateRead, LinkEntry, StoreEntry } from "../types.js";
 import { isJsonObject, readJsonObject, stringField } from "../utils/json.js";
 import type { JsonObject } from "../utils/json.js";
 import type { PreflightMode } from "../utils/preflight.js";
@@ -226,106 +226,7 @@ export async function pushStoreEntry(
 
   const results = await Promise.all(
     consumers.map((consumerPath) =>
-      consumerLimit(async () => {
-        try {
-          const read = await readConsumerState(consumerPath);
-          if (!read.reliable) {
-            const reason = unreliableStateMessage(consumerPath, read.reason);
-            consola.warn(`Failed to push to ${consumerPath}: ${reason}`);
-            return {
-              consumerPath,
-              status: "failed",
-              copied: 0,
-              removed: 0,
-              skipped: 0,
-              binLinkCount: 0,
-              cacheInvalidationCount: 0,
-              reason: null,
-              error: reason,
-            } satisfies PushConsumerResult;
-          }
-
-          const link = read.state.links[entry.name];
-          if (!link) {
-            verbose(
-              `[push] No link found for ${entry.name} in ${consumerPath}, skipping`
-            );
-            return {
-              consumerPath,
-              status: "skipped",
-              copied: 0,
-              removed: 0,
-              skipped: 0,
-              binLinkCount: 0,
-              cacheInvalidationCount: 0,
-              reason: "not linked in consumer state",
-              error: null,
-            } satisfies PushConsumerResult;
-          }
-
-          const projectPackageManager = await inspectProjectPackageManager(
-            consumerPath
-          );
-          const packageManager = projectPackageManager.resolve(
-            link.packageManager
-          ).packageManager;
-          const backedUp = await refreshBackupFromInstall(
-            consumerPath,
-            entry,
-            packageManager,
-            link
-          );
-          const injectResult = await inject(
-            entry,
-            consumerPath,
-            packageManager,
-            { force: options.force }
-          );
-
-          // Always update state.json so the Vite plugin detects the push
-          // and triggers a full reload. Even if no files were copied (all
-          // skipped as unchanged), the user expects a refresh after `knarr push`.
-          await addLink(consumerPath, entry.name, {
-            ...link,
-            backupExists: link.backupExists || backedUp,
-            // A push may carry a new version (the library bumped it); record what's installed now.
-            version: entry.version,
-            contentHash: entry.meta.contentHash,
-            linkedAt: new Date().toISOString(),
-            buildId: entry.meta.buildId ?? "",
-            packageManager,
-            marked: true,
-          });
-
-          return {
-            consumerPath,
-            status: "updated",
-            copied: injectResult.copied,
-            removed: injectResult.removed,
-            skipped: injectResult.skipped,
-            binLinkCount: injectResult.binLinkCount,
-            cacheInvalidationCount: injectResult.cacheInvalidationCount,
-            reason: null,
-            error: null,
-          } satisfies PushConsumerResult;
-        } catch (err) {
-          const message = err instanceof Error ? err.message : String(err);
-          consola.warn(
-            `Failed to push to ${consumerPath}: ${message}`
-          );
-          return {
-            consumerPath,
-            status: "failed",
-            copied: 0,
-            removed: 0,
-            skipped: 0,
-            binLinkCount: 0,
-            cacheInvalidationCount: 0,
-            error: message,
-            reason: null,
-          } satisfies PushConsumerResult;
-        }
-      })
+      consumerLimit(() => pushToConsumer(entry, consumerPath, options.force))
     )
   );
 
@@ -396,6 +297,88 @@ export async function pushStoreEntry(
 
   if (options.emitOutput !== false) output(summary);
   return summary;
+}
+
+type LinkToPush = { link: LinkEntry } | { result: PushConsumerResult };
+
+function linkToPush(consumerPath: string, packageName: string, read: ConsumerStateRead): LinkToPush {
+  if (!read.reliable) {
+    const reason = unreliableStateMessage(consumerPath, read.reason);
+    consola.warn(`Failed to push to ${consumerPath}: ${reason}`);
+    return { result: consumerResult(consumerPath, "failed", { error: reason }) };
+  }
+  const link = read.state.links[packageName];
+  if (!link) {
+    verbose(`[push] No link found for ${packageName} in ${consumerPath}, skipping`);
+    return { result: consumerResult(consumerPath, "skipped", { reason: "not linked in consumer state" }) };
+  }
+  return { link };
+}
+
+function consumerResult(
+  consumerPath: string,
+  status: "failed" | "skipped",
+  detail: { reason?: string; error?: string }
+): PushConsumerResult {
+  return {
+    consumerPath,
+    status,
+    copied: 0,
+    removed: 0,
+    skipped: 0,
+    binLinkCount: 0,
+    cacheInvalidationCount: 0,
+    reason: detail.reason ?? null,
+    error: detail.error ?? null,
+  };
+}
+
+async function pushToConsumer(
+  entry: StoreEntry,
+  consumerPath: string,
+  force: boolean | undefined
+): Promise<PushConsumerResult> {
+  try {
+    const unlocked = linkToPush(consumerPath, entry.name, await readConsumerState(consumerPath));
+    if ("result" in unlocked) return unlocked.result;
+    return await withLinkLock(consumerPath, entry.name, async (read) => {
+      const locked = linkToPush(consumerPath, entry.name, read);
+      if ("result" in locked) return locked.result;
+      const { link } = locked;
+
+      const projectPackageManager = await inspectProjectPackageManager(consumerPath);
+      const packageManager = projectPackageManager.resolve(link.packageManager).packageManager;
+      const backedUp = await refreshBackupFromInstall(consumerPath, entry, packageManager, link);
+      const injectResult = await inject(entry, consumerPath, packageManager, { force });
+
+      await addLink(consumerPath, entry.name, {
+        ...link,
+        backupExists: link.backupExists || backedUp,
+        version: entry.version,
+        contentHash: entry.meta.contentHash,
+        linkedAt: new Date().toISOString(),
+        buildId: entry.meta.buildId ?? "",
+        packageManager,
+        marked: true,
+      });
+
+      return {
+        consumerPath,
+        status: "updated",
+        copied: injectResult.copied,
+        removed: injectResult.removed,
+        skipped: injectResult.skipped,
+        binLinkCount: injectResult.binLinkCount,
+        cacheInvalidationCount: injectResult.cacheInvalidationCount,
+        reason: null,
+        error: null,
+      } satisfies PushConsumerResult;
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    consola.warn(`Failed to push to ${consumerPath}: ${message}`);
+    return consumerResult(consumerPath, "failed", { error: message });
+  }
 }
 
 function createEmptySummary(
@@ -514,10 +497,11 @@ export async function startWatchMode(
 export async function runInitialWatchBuild(
   packageDir: string,
   args: WatchArgs,
-  config?: KnarrConfig
+  config?: KnarrConfig,
+  label?: string
 ): Promise<boolean> {
   const resolvedConfig = config ?? await loadKnarrConfig(packageDir);
-  const { buildCmd } = await resolveWatchConfig(packageDir, args, resolvedConfig);
+  const { buildCmd } = await resolveWatchConfig(packageDir, args, resolvedConfig, label);
   if (!buildCmd) return true;
 
   if (isDryRun()) {
@@ -526,9 +510,9 @@ export async function runInitialWatchBuild(
   }
 
   const { runBuildCommand } = await import("./watcher.js");
-  const success = await runBuildCommand(buildCmd, packageDir);
+  const success = await runBuildCommand(buildCmd, packageDir, label);
   if (!success) {
-    consola.warn("Initial build failed; skipping initial push. Watch mode will continue.");
+    consola.warn(`${label ? `${label}: ` : ""}Initial build failed; skipping initial push. Watch mode will continue.`);
   }
   return success;
 }
@@ -564,7 +548,7 @@ export async function runInitialWorkspaceWatchBuilds(
     buildWorkspaceGraph,
     filterPublishableWorkspaceGraph,
   } = await import("../utils/workspace.js");
-  const { topoSort, CycleError } = await import("../utils/topo-sort.js");
+  const { topoSort } = await import("../utils/topo-sort.js");
 
   const discovered = await buildWorkspaceGraph(startDir);
   const graph = filterPublishableWorkspaceGraph(discovered);
@@ -575,49 +559,43 @@ export async function runInitialWorkspaceWatchBuilds(
     };
   }
 
-  let ordered: string[];
-  try {
-    ordered = topoSort(graph.adjacency);
-  } catch (err) {
-    if (err instanceof CycleError) {
-      consola.error(`Cannot build workspace before watch: ${err.message}`);
-    }
-    throw err;
-  }
+  const ordered = topoSort(graph.adjacency);
 
   const nameToDir = new Map(graph.packages.map((p) => [p.name, p.dir]));
   const reverseAdjacency = buildReverseAdjacency(graph.adjacency);
   const failedPackages = new Set<string>();
   const skippedPackages = new Set<string>();
-  const blocked = new Set<string>();
+  const blockedBy = new Map<string, string>();
 
   for (const name of ordered) {
     const dir = nameToDir.get(name);
     if (!dir) continue;
-    if (blocked.has(name)) {
+    const failedDependency = blockedBy.get(name);
+    if (failedDependency !== undefined) {
       skippedPackages.add(name);
-      verbose(`[watch] Skipping initial build for ${name}: dependency build failed`);
+      consola.warn(`${name}: Skipping initial build and push because ${failedDependency} failed to build`);
       continue;
     }
 
-    const success = await runInitialWatchBuild(dir, args);
+    const success = await runInitialWatchBuild(dir, args, undefined, name);
     if (!success) {
       failedPackages.add(name);
-      markTransitiveDependentsBlocked(name, reverseAdjacency, blocked);
+      markTransitiveDependentsBlocked(name, name, reverseAdjacency, blockedBy);
     }
   }
   return { failedPackages, skippedPackages };
 }
 
 function markTransitiveDependentsBlocked(
+  failed: string,
   name: string,
   reverseAdjacency: Map<string, Set<string>>,
-  blocked: Set<string>
+  blockedBy: Map<string, string>
 ): void {
   for (const dependent of reverseAdjacency.get(name) ?? []) {
-    if (blocked.has(dependent)) continue;
-    blocked.add(dependent);
-    markTransitiveDependentsBlocked(dependent, reverseAdjacency, blocked);
+    if (blockedBy.has(dependent)) continue;
+    blockedBy.set(dependent, failed);
+    markTransitiveDependentsBlocked(failed, dependent, reverseAdjacency, blockedBy);
   }
 }
 
@@ -661,8 +639,10 @@ function exportTargets(value: unknown): string[] {
 export async function resolveWatchConfig(
   packageDir: string,
   args: { build?: string; "skip-build"?: boolean },
-  config?: KnarrConfig
+  config?: KnarrConfig,
+  label?: string
 ): Promise<WatchConfig> {
+  const prefix = label ? `${label}: ` : "";
   let buildCmd: string | undefined = args.build;
   let patterns: string[] | undefined = config?.watchPatterns;
 
@@ -673,7 +653,7 @@ export async function resolveWatchConfig(
   } else if (config?.buildCmd) {
     // From package.json#knarr
     buildCmd = config.buildCmd;
-    announceBuildCommand(packageDir, `Using build command from config: ${buildCmd}`);
+    announceBuildCommand(packageDir, `${prefix}Using build command from config: ${buildCmd}`);
   } else {
     // Auto-detect from package.json scripts
     const pm = (
@@ -682,7 +662,7 @@ export async function resolveWatchConfig(
     const detected = await detectBuildCommand(packageDir, pm);
     if (detected) {
       buildCmd = detected;
-      announceBuildCommand(packageDir, `Auto-detected build command: ${detected}`);
+      announceBuildCommand(packageDir, `${prefix}Auto-detected build command: ${detected}`);
     }
   }
 
@@ -705,16 +685,16 @@ export async function resolveWatchConfig(
     verbose(`[watch] Using configured watch patterns with build command: ${patterns.join(", ")}`);
   } else {
     // Without a build command: watch the package.json `files` field (typically dist/)
-    announceBuildCommand(packageDir, "No build command detected — watching output directories directly");
+    announceBuildCommand(packageDir, `${prefix}No build command detected — watching output directories directly`);
     try {
       const files = (await readJsonObject(join(packageDir, "package.json")))["files"];
       const fileList = Array.isArray(files) ? files.filter((f): f is string => typeof f === "string") : [];
       if (fileList.length > 0) {
         patterns = fileList;
-        consola.info(`Watching from package.json "files": ${patterns.join(", ")}`);
+        consola.info(`${prefix}Watching from package.json "files": ${patterns.join(", ")}`);
       } else {
         consola.warn(
-          `No "files" field in package.json — falling back to watching src/ and lib/. ` +
+          `${prefix}No "files" field in package.json — falling back to watching src/ and lib/. ` +
           `Add a "files" field or use --build to specify a build command.`
         );
       }
