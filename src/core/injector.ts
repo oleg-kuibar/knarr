@@ -3,7 +3,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from "node:pat
 import { platform } from "node:os";
 import { consola } from "../utils/console.js";
 import type { ConsumerState, PackageJson, PackageManager, StoreEntry } from "../types.js";
-import { getNodeModulesPackagePath, getConsumerBackupPath, normalizePath, samePath } from "../utils/paths.js";
+import { getNodeModulesPackagePath, getConsumerBackupPath } from "../utils/paths.js";
 import {
   INJECTED_MARKER,
   atomicWriteFile,
@@ -283,9 +283,10 @@ interface TargetSharer {
 export async function findTargetSharers(consumerPath: string, packageName: string): Promise<TargetSharer[]> {
   const target = await installedRealPath(consumerPath, packageName);
   if (target === null) return [];
+  const project = await realpath(consumerPath);
   const sharers: TargetSharer[] = [];
   for (const other of await getConsumers(packageName)) {
-    if (samePath(other, normalizePath(consumerPath))) continue;
+    if ((await realpath(other).catch(() => null)) === project) continue;
     if ((await installedRealPath(other, packageName)) !== target) continue;
     const { state, reliable } = await readConsumerState(other);
     if (!reliable) sharers.push({ consumerPath: other, state: null });

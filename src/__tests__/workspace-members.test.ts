@@ -7,7 +7,7 @@ import removeCommand from "../commands/remove.js";
 import { publish } from "../core/publisher.js";
 import { doPush } from "../core/push-engine.js";
 import { restoreLinks } from "../core/restore-links.js";
-import { readConsumerState, withLinkLock } from "../core/tracker.js";
+import { readConsumerState, registerConsumer, withLinkLock } from "../core/tracker.js";
 import { exists } from "../utils/fs.js";
 import { inspectProjectPackageManager } from "../utils/package-manager.js";
 import { getConsumerBackupPath } from "../utils/paths.js";
@@ -122,6 +122,17 @@ describe.each(layouts)("members of a $name workspace that share an installed pac
     await remove(web);
     expect(await contentIn(mobile)).toBe(LINKED);
     await remove(mobile);
+
+    expect(await contentIn(web)).toBe("registry");
+  });
+
+  it("is not its own other member when its path has a second spelling", async () => {
+    const alias = join(home, "alias");
+    await linkDir(web, alias);
+    await add(web);
+    await registerConsumer("test-lib", alias);
+
+    await remove(web);
 
     expect(await contentIn(web)).toBe("registry");
   });
