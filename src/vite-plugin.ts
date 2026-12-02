@@ -4,7 +4,8 @@ import type { ModuleNode, Plugin, UserConfig, WatchOptions } from "vite";
 import { objectField, parseJsonObject } from "./utils/json.js";
 import type { JsonObject } from "./utils/json.js";
 import { normalizePath } from "./utils/paths.js";
-import { createLinkedPackagesReader, readStateContent } from "./utils/plugin-state.js";
+import { createLinkedPackagesReader } from "./utils/plugin-state.js";
+import type { LinkedBuilds } from "./utils/plugin-state.js";
 import { validatePackageName } from "./utils/validators.js";
 
 function readManifestSync(dir: string): JsonObject | undefined {
@@ -82,13 +83,34 @@ function isEsmPackage(packageDir: string): boolean {
   return ext === ".mjs" || (manifest["type"] === "module" && ext !== ".cjs");
 }
 
-function hasJsEntry(packageDir: string, manifest: JsonObject): boolean {
+function jsEntryPath(packageDir: string, manifest: JsonObject): string | undefined {
   const entry = mainEntry(manifest);
-  if (!entry) return false;
+  if (!entry) return undefined;
   const ext = extname(entry);
   const entryPath = join(packageDir, entry);
-  if (ext === "") return existsSync(`${entryPath}.js`) || existsSync(join(entryPath, "index.js"));
-  return JS_EXTENSIONS.has(ext) && existsSync(entryPath);
+  if (ext === "") return [`${entryPath}.js`, join(entryPath, "index.js")].find((path) => existsSync(path));
+  return JS_EXTENSIONS.has(ext) && existsSync(entryPath) ? entryPath : undefined;
+}
+
+const ESM_SYNTAX = /(?:^|[;}])\s*(?:import|export)\b\s*[\w$*{"']/m;
+const COMMONJS_SYNTAX = /\bmodule\.exports\b|\bexports\s*[.[,)]|\brequire\s*\(/;
+
+function isCommonJsPackage(packageDir: string): boolean {
+  const manifest = readManifestSync(packageDir);
+  const entryPath = manifest && jsEntryPath(packageDir, manifest);
+  if (!entryPath) return false;
+  const ext = extname(entryPath);
+  if (ext === ".mjs" || (ext !== ".cjs" && manifest["type"] === "module")) return false;
+  try {
+    const source = readFileSync(entryPath, "utf-8");
+    return COMMONJS_SYNTAX.test(source) && !ESM_SYNTAX.test(source);
+  } catch {
+    return false;
+  }
+}
+
+function includesPackage(include: string[], pkg: string): boolean {
+  return include.some((entry) => entry === pkg || entry.startsWith(`${pkg}/`));
 }
 
 /**
@@ -96,10 +118,10 @@ function hasJsEntry(packageDir: string, manifest: JsonObject): boolean {
  * stops Vite from scanning its imports, so its CommonJS dependencies would reach the
  * browser unconverted.
  */
-function linkedDependencyIncludes(nodeModulesDir: string, linkedPackages: string[]): string[] {
-  const linked = new Set(linkedPackages);
+function linkedDependencyIncludes(nodeModulesDir: string, excludedPackages: string[]): string[] {
+  const excluded = new Set(excludedPackages);
   const includes: string[] = [];
-  for (const pkg of linkedPackages) {
+  for (const pkg of excludedPackages) {
     let pkgDir: string;
     try {
       pkgDir = realpathSync(join(nodeModulesDir, pkg));
@@ -108,7 +130,7 @@ function linkedDependencyIncludes(nodeModulesDir: string, linkedPackages: string
     }
     const deps = objectField(readManifestSync(pkgDir) ?? {}, "dependencies");
     for (const dep of Object.keys(deps ?? {})) {
-      if (linked.has(dep)) continue;
+      if (excluded.has(dep)) continue;
       try {
         validatePackageName(dep);
       } catch {
@@ -116,7 +138,7 @@ function linkedDependencyIncludes(nodeModulesDir: string, linkedPackages: string
       }
       const depDir = findInstalledPackageDir(pkgDir, dep);
       const depManifest = depDir && readManifestSync(depDir);
-      if (depDir && depManifest && hasJsEntry(depDir, depManifest)) {
+      if (depDir && depManifest && jsEntryPath(depDir, depManifest)) {
         includes.push(`${pkg} > ${dep}`);
       }
     }
@@ -151,6 +173,8 @@ export default function knarrPlugin(options: KnarrVitePluginOptions = {}): Plugi
   });
 
   let loggedExclude = "";
+  let prebundles = (_pkg: string): boolean => false;
+  let configuredBuilds: LinkedBuilds | undefined;
   const liveTimers = new Set<ServerTimers>();
   const timersByEnvironment = new WeakMap<object, ServerTimers>();
 
@@ -170,34 +194,41 @@ export default function knarrPlugin(options: KnarrVitePluginOptions = {}): Plugi
 
     // Exclude linked packages from pre-bundling so Vite serves them
     // directly from node_modules. This ensures fresh code after push.
+    // Vite cannot serve CommonJS as it is, so CommonJS packages stay pre-bundled.
     config(config, { command }) {
       if (command !== "serve") return;
 
       const root = findConsumerRoot(config.root ?? process.cwd());
       const stateFile = join(root, ".knarr", "state.json");
-      const linkedPackages = readLinkedPackages(stateFile);
+      configuredBuilds = readLinkedPackages(stateFile);
+      const linkedPackages = [...configuredBuilds.keys()];
+      const existingExclude = config.optimizeDeps?.exclude ?? [];
+      const existingInclude = config.optimizeDeps?.include ?? [];
+      prebundles = (pkg) =>
+        !existingExclude.includes(pkg) &&
+        (includesPackage(existingInclude, pkg) || isCommonJsPackage(join(root, "node_modules", pkg)));
 
       const watch: WatchOptions = { ignored: [KNARR_DIR_EXCEPT_STATE] };
       const result: UserConfig = config.server?.watch === null ? {} : { server: { watch } };
 
       if (linkedPackages.length > 0) {
         // Merge with existing optimizeDeps.exclude
-        const existingExclude = config.optimizeDeps?.exclude ?? [];
+        const rawPackages = linkedPackages.filter((pkg) => !prebundles(pkg));
         const newExclude = [
           ...existingExclude,
-          ...linkedPackages.filter((pkg) => !existingExclude.includes(pkg)),
+          ...rawPackages.filter((pkg) => !existingExclude.includes(pkg)),
         ];
 
         const excludeList = newExclude.join(", ");
         if (excludeList !== loggedExclude) console.log(`[knarr] Excluding from pre-bundling: ${excludeList}`);
         loggedExclude = excludeList;
 
-        const existingInclude = config.optimizeDeps?.include ?? [];
-        const newInclude = linkedDependencyIncludes(join(root, "node_modules"), linkedPackages).filter(
+        const newInclude = linkedDependencyIncludes(join(root, "node_modules"), rawPackages).filter(
           (entry) => !existingInclude.includes(entry)
         );
         debug(`[knarr] Pre-bundling dependencies of linked packages: ${newInclude.join(", ") || "none"}`);
         result.optimizeDeps = { exclude: newExclude, include: newInclude };
+        if (config.cacheDir !== undefined && rawPackages.length < linkedPackages.length) result.optimizeDeps.force = true;
 
         const ssrInlined = linkedPackages.filter((pkg) => isEsmPackage(join(root, "node_modules", pkg)));
         if (ssrInlined.length > 0) result.ssr = { noExternal: ssrInlined };
@@ -230,6 +261,9 @@ export default function knarrPlugin(options: KnarrVitePluginOptions = {}): Plugi
       const watchedPackages = new Set<string>();
       let isRestarting = false;
       let pendingRestart = false;
+      let lastBuilds = configuredBuilds ?? readLinkedPackages(knarrStateFile);
+
+      const isPrebundled = (pkg: string) => !server.config.optimizeDeps.exclude?.includes(pkg);
 
       const timers: ServerTimers = {};
       liveTimers.add(timers);
@@ -240,7 +274,7 @@ export default function knarrPlugin(options: KnarrVitePluginOptions = {}): Plugi
       /** Re-read state.json and add watchers for any new linked packages */
       function syncPackageWatchers() {
         let added = false;
-        for (const pkg of readLinkedPackages(knarrStateFile)) {
+        for (const pkg of readLinkedPackages(knarrStateFile).keys()) {
           if (!watchedPackages.has(pkg)) {
             watchedPackages.add(pkg);
             added = true;
@@ -277,7 +311,7 @@ export default function knarrPlugin(options: KnarrVitePluginOptions = {}): Plugi
           for (const pkg of watchedPackages) {
             const pkgPath = join(nodeModulesDir, pkg);
             server.watcher.add(pkgPath);
-          debug(`[knarr] Added watcher for package: ${pkgPath}`);
+            debug(`[knarr] Added watcher for package: ${pkgPath}`);
           }
         }
       }
@@ -296,7 +330,7 @@ export default function knarrPlugin(options: KnarrVitePluginOptions = {}): Plugi
         console.log(`[knarr] ${source}, restarting server...`);
 
         try {
-          await server.restart();
+          await server.restart(true);
         } catch (err) {
           // Never let a failed restart become an unhandled rejection: Node would
           // terminate the developer's dev server.
@@ -323,6 +357,10 @@ export default function knarrPlugin(options: KnarrVitePluginOptions = {}): Plugi
         if (timers.reload) clearTimeout(timers.reload);
         timers.reload = setTimeout(() => {
           timers.reload = undefined;
+          if ([...watchedPackages].some((pkg) => !isPrebundled(pkg) && prebundles(pkg))) {
+            scheduleRestart("Linked package is CommonJS now");
+            return;
+          }
           invalidateLinkedModules();
           console.log("[knarr] Linked package updated, reloading");
           server.hot.send({ type: "full-reload", path: "*" });
@@ -343,7 +381,10 @@ export default function knarrPlugin(options: KnarrVitePluginOptions = {}): Plugi
         for (const [file, mods] of server.moduleGraph.fileToModulesMap) {
           const normalizedFile = normalizePath(file);
           if (!dirs.some((dir) => normalizedFile.startsWith(dir))) continue;
-          for (const mod of mods) server.moduleGraph.invalidateModule(mod, seen, timestamp, true);
+          for (const mod of mods) {
+            server.moduleGraph.invalidateModule(mod, seen, timestamp, true);
+            for (const importer of mod.importers) server.moduleGraph.invalidateModule(importer, seen, timestamp, true);
+          }
         }
       }
 
@@ -362,20 +403,31 @@ export default function knarrPlugin(options: KnarrVitePluginOptions = {}): Plugi
         const normalizedChanged = normalize(changedPath);
 
         if (normalizedChanged === knarrStateFile) {
-          const currentPackages = readLinkedPackages(knarrStateFile);
-          const hasNew = currentPackages.some((pkg) => !watchedPackages.has(pkg));
-          if (hasNew) {
-            scheduleRestart("New package linked");
-          } else {
-            scheduleReload();
-          }
+          onStateEvent();
           return;
         }
 
-        const isLinkedPackage = [...watchedPackages].some((pkg) =>
-          normalizedChanged.includes(normalize(join(nodeModulesDir, pkg)))
+        const changed = [...watchedPackages].find((pkg) =>
+          normalizedChanged.startsWith(join(nodeModulesDir, pkg, "/"))
         );
-        if (isLinkedPackage) {
+        if (changed !== undefined) onPackageChange(changed);
+      }
+
+      function onStateEvent() {
+        const builds = readLinkedPackages(knarrStateFile);
+        const pushed = [...builds.keys()].filter((pkg) => builds.get(pkg) !== lastBuilds.get(pkg));
+        lastBuilds = builds;
+        if (pushed.some((pkg) => !watchedPackages.has(pkg))) {
+          scheduleRestart("New package linked");
+          return;
+        }
+        for (const pkg of pushed) onPackageChange(pkg);
+      }
+
+      function onPackageChange(pkg: string) {
+        if (isPrebundled(pkg)) {
+          scheduleRestart(`Pre-bundled linked package ${pkg} updated`);
+        } else {
           scheduleReload();
         }
       }
@@ -383,32 +435,16 @@ export default function knarrPlugin(options: KnarrVitePluginOptions = {}): Plugi
       server.watcher.on("change", onWatchedPathEvent);
       server.watcher.on("add", onWatchedPathEvent);
 
-      // Fallback detection for WebContainers: poll state.json directly.
-      if (process.versions?.webcontainer) {
-        let lastStateContent = readStateContent(knarrStateFile);
+      // chokidar can miss a file whose directory did not exist when it was
+      // added (the first knarr add), and WebContainers emit no events.
+      timers.poll = setInterval(onStateEvent, 1000);
+      timers.poll.unref();
 
-        timers.poll = setInterval(() => {
-          try {
-            const content = readFileSync(knarrStateFile, "utf-8");
-            if (content !== lastStateContent) {
-              lastStateContent = content;
-              const currentPackages = readLinkedPackages(knarrStateFile);
-              const hasNew = currentPackages.some(
-                (pkg) => !watchedPackages.has(pkg)
-              );
-              if (hasNew) {
-                scheduleRestart("New package linked (polling fallback)");
-              } else {
-                scheduleReload();
-              }
-            }
-          } catch {
-            // state.json doesn't exist yet
-          }
-        }, 1000);
-
-        console.log("[knarr] WebContainer polling fallback active (1s interval)");
-      }
+      // Windows reports EBUSY while another process replaces a watched file,
+      // and an unhandled "error" event ends the dev server.
+      server.watcher.on("error", (error) => {
+        server.config.logger.error(`[knarr] File watcher: ${error instanceof Error ? error.message : String(error)}`);
+      });
     },
 
     closeBundle() {
