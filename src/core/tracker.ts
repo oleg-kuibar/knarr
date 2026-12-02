@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { consola } from "../utils/console.js";
 import type {
   ConfigEdit,
@@ -10,6 +10,7 @@ import type {
   UnreliableStateReason,
 } from "../types.js";
 import {
+  encodePackageName,
   getConsumersPath,
   getConsumerStatePath,
   getConsumerKnarrDir,
@@ -71,7 +72,7 @@ export async function readConsumerState(
   try {
     content = await readFile(statePath, "utf-8");
   } catch (err) {
-    if (isNodeError(err) && err.code === "ENOENT") {
+    if (isNodeError(err) && (err.code === "ENOENT" || err.code === "ENOTDIR")) {
       return { state: emptyConsumerState(), reliable: true };
     }
     consola.warn(`Failed to read consumer state: ${err instanceof Error ? err.message : String(err)}`);
@@ -159,6 +160,45 @@ export async function recordConfigEdit(
     if (!link) return;
     link.configEdits = [...new Set([...(link.configEdits ?? []), edit])];
   });
+}
+
+const LINK_LOCK_WAIT_MS = 10 * 60_000;
+
+/**
+ * Run `fn` while holding the lock on one package's link in a consumer, passing it
+ * the consumer state read under that lock. Every command that writes the link
+ * (push, add/use, update, restore, remove) takes it, so they never interleave on
+ * the package's target or its state entry, and each acts on the link as it is
+ * after the others finished.
+ * Locks are always taken in this order: this link lock, then `state.json`
+ * (`updateConsumerState`), then the consumers registry. Never call this while
+ * holding either of the other two.
+ */
+export async function withLinkLock<T>(
+  consumerPath: string,
+  packageName: string,
+  fn: (read: ConsumerStateRead) => Promise<T>
+): Promise<T> {
+  const knarrDir = getConsumerKnarrDir(consumerPath);
+  const lockPath = join(knarrDir, `${encodePackageName(packageName)}.link`);
+  const unlinked = async (): Promise<T> => fn(await readConsumerState(consumerPath));
+  if (!(await exists(knarrDir))) return unlinked();
+  let acquired = false;
+  try {
+    return await withFileLock(
+      lockPath,
+      async () => {
+        acquired = true;
+        return unlinked();
+      },
+      { waitMs: LINK_LOCK_WAIT_MS }
+    );
+  } catch (err) {
+    if (!acquired && isNodeError(err) && err.code === "ENOENT" && !(await exists(knarrDir))) {
+      return unlinked();
+    }
+    throw err;
+  }
 }
 
 /** Remove a link entry from the consumer state */

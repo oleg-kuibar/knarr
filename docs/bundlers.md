@@ -1,6 +1,6 @@
 # Bundler guide
 
-Since Knarr copies real files into `node_modules/`, bundler compatibility is mostly free. The one exception is Vite, which needs a config tweak.
+Since Knarr copies real files into `node_modules/`, most bundlers pick up a push without any config. Vite, webpack and rspack are the exceptions: each needs the Knarr plugin.
 
 ## How detection works
 
@@ -52,6 +52,8 @@ The plugin logs only what you'd act on: which packages it excludes from pre-bund
 When `.knarr/state.json` exists but Knarr cannot trust it — corrupt, unreadable, or written by a newer Knarr — the plugin warns once and keeps watching the packages from its last good read (none, if the file is already bad when the server starts), instead of acting as if nothing were linked. Run `knarr doctor` to check the file. A missing `.knarr/state.json` still means nothing is linked, and says nothing. A single link whose package name or version Knarr cannot use is named in a warning and skipped, and the rest are watched.
 
 The plugin restarts the dev server when the first `knarr add` creates `.knarr/state.json` while the server runs, and it keeps watching and reloading across that restart.
+
+The plugin also adds `.knarr/` to `server.watch.ignored`, except `.knarr/state.json`. Vite otherwise watches every directory under the project root, and on Windows a watched directory can't be renamed, so `knarr restore` could not replace its backups while the dev server ran.
 
 ### Why a plugin?
 
@@ -120,9 +122,9 @@ module.exports = {
 
 ## Webpack
 
-Webpack's `watchpack` detects mtime changes on every file it resolves, so basic rebuilds work automatically. For the best experience, use the Knarr webpack plugin:
+Webpack treats `node_modules` as immutable and keys each package by its `package.json` version, so `webpack --watch` and the dev server keep the old code after a push that doesn't bump the version. Add the Knarr webpack plugin to pick up pushes. rspack needs it too: its watcher ignores `node_modules` by default.
 
-### Webpack plugin (optional)
+### Webpack plugin
 
 Knarr provides a webpack plugin that handles cache invalidation and rebuild triggering for webpack and rspack. It needs webpack 5.59 or newer, which is where `snapshot.managedPaths` started accepting a `RegExp`, or rspack 0.5 or newer:
 
@@ -161,6 +163,7 @@ The plugin:
 - Watches `.knarr/state.json` and linked package directories for changes, including the `.knarr/state.json` that the first `knarr add` creates
 - Calls `compiler.watching.invalidate()` on change (200ms debounce)
 - Adds linked package directories as `contextDependencies` so webpack tracks them
+- With rspack, sets `watchOptions.ignored` to skip `.git` and `node_modules` except linked packages, when you haven't set `ignored` yourself. If you have, make sure it doesn't match the linked packages
 - Falls back to polling in WebContainer environments (StackBlitz, etc.)
 - Warns once through webpack's infrastructure logger, and keeps the packages from its last good read, when `.knarr/state.json` exists but cannot be trusted; run `knarr doctor` to check the file
 - Warns about a link whose package name or version Knarr cannot use, naming it, and watches the rest
@@ -169,7 +172,26 @@ With rspack, the exclusion covers the packages linked when the compiler starts, 
 
 ### Without the plugin
 
-Without the plugin, webpack still detects mtime changes and rebuilds. However, if you use `cache: { type: 'filesystem' }`, webpack may cache linked packages as stable `node_modules` dependencies and miss updates. The plugin solves this by excluding linked packages from `snapshot.managedPaths`.
+Without the plugin, `webpack --watch` and the dev server keep serving the old code after a push, until you bump the package version or restart. rspack's watcher doesn't see the push at all. `knarr push` clears webpack's persistent cache (`node_modules/.cache`, and Next's `.next/cache` and `.next/dev/cache/webpack`), so a restarted webpack picks up the new code.
+
+## Next.js
+
+`next dev` and `next build` run Turbopack by default and need no config. `next dev --webpack` runs webpack, which needs the Knarr webpack plugin to pick up a push while the server runs. Add it in `webpack(config)`, and add `turbopack: {}` so Turbopack still starts when you run it without `--webpack`:
+
+```js
+// next.config.mjs
+import { KnarrWebpackPlugin } from 'knarr/webpack'
+
+export default {
+  turbopack: {},
+  webpack(config) {
+    config.plugins.push(new KnarrWebpackPlugin())
+    return config
+  },
+}
+```
+
+Without the plugin, restart `next dev --webpack` after a push. The push clears `.next/dev/cache/webpack`, so the restart loads the new code.
 
 ## esbuild
 
@@ -181,7 +203,7 @@ esbuild src/index.ts --bundle --watch
 
 ## Turbopack
 
-No config needed. Turbopack restricts file watching to the project root, which is why `npm link` (symlinks pointing outside) breaks. Since Knarr copies files _inside_ `node_modules/`, Turbopack sees them.
+No config needed for Turbopack itself (see [Next.js](#nextjs) for `next dev --webpack`). Turbopack restricts file watching to the project root, which is why `npm link` (symlinks pointing outside) breaks. Since Knarr copies files _inside_ `node_modules/`, Turbopack sees them.
 
 ## Rollup
 
@@ -235,13 +257,14 @@ graph LR
     style R fill:#2e7d32,stroke:#66bb6a,color:#e8f5e9
 ```
 
-*Vite requires the Knarr plugin (auto-injected by `knarr add`/`knarr init`). Webpack has an optional plugin for reliable cache invalidation. Everything else works without changes.*
+*Vite requires the Knarr plugin (auto-injected by `knarr add`/`knarr init`). Webpack and rspack need the Knarr webpack plugin for watch mode and the dev server to pick up a push. Everything else works without changes.*
 
 | Bundler | Config needed | Why it works |
 |---|---|---|
 | Vite | Knarr plugin (auto-injected) | Plugin triggers reload on push |
-| Webpack | Knarr plugin (optional) | Plugin handles cache invalidation; without it, watchpack detects mtime changes |
-| rspack | Knarr plugin (optional) | Same plugin works with rspack |
+| Webpack | Knarr plugin | Plugin excludes linked packages from the immutable `node_modules` snapshot and rebuilds on push |
+| rspack | Knarr plugin | Same plugin; it also stops rspack's watcher from ignoring linked packages |
+| Next.js `--webpack` | Knarr plugin in `webpack(config)` | Same as Webpack |
 | esbuild | None | Poll-based watch sees mtime changes |
 | Turbopack | None | Files are inside project root |
 | Rollup | None | Watch mode tracks resolved files |

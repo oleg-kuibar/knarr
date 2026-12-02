@@ -175,7 +175,7 @@ export async function startWatcher(
       lastSuccessfulPush = new Date();
       if (options.notify) ringBell(true);
     } catch (err) {
-      consola.error(`Push failed: ${err instanceof Error ? err.message : String(err)}`);
+      consola.error(`${prefix}Push failed: ${err instanceof Error ? err.message : String(err)}`);
       if (options.notify) ringBell(true);
     } finally {
       running = false;
@@ -251,7 +251,7 @@ export async function startWatcher(
   watcher.on("add", onFileEvent);
   watcher.on("unlink", onFileEvent);
   watcher.on("error", (err) => {
-    consola.error(`Watcher error: ${err instanceof Error ? err.message : String(err)}`);
+    consola.error(`${prefix}Watcher error: ${err instanceof Error ? err.message : String(err)}`);
   });
 
   // Manual stat-based polling fallback for WebContainers where chokidar's
@@ -313,7 +313,8 @@ export async function startWatcher(
  */
 export function runBuildCommand(cmd: string, cwd: string, label?: string): Promise<boolean> {
   return new Promise((resolve) => {
-    consola.start(`${label ? `${label}: ` : ""}Running: ${cmd}`);
+    const prefix = label ? `${label}: ` : "";
+    consola.start(`${prefix}Running: ${cmd}`);
     const child = spawnShell(cmd, {
       cwd,
       stdio: "inherit",
@@ -324,17 +325,17 @@ export function runBuildCommand(cmd: string, cwd: string, label?: string): Promi
     child.on("close", (code) => {
       activeChildren.delete(child);
       if (code === 0) {
-        consola.success("Build succeeded");
+        consola.success(`${prefix}Build succeeded`);
         resolve(true);
       } else {
-        consola.error(`Build failed with code ${code}`);
+        consola.error(`${prefix}Build failed with code ${code}`);
         resolve(false);
       }
     });
 
     child.on("error", (err) => {
       activeChildren.delete(child);
-      consola.error(`Build error: ${err.message}`);
+      consola.error(`${prefix}Build error: ${err.message}`);
       resolve(false);
     });
   });

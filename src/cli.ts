@@ -18,12 +18,9 @@ import { consola } from "./utils/console.js";
 import { reportCommandError } from "./utils/errors.js";
 import { findUnknownFlag, GLOBAL_ARGS, type UnknownFlag } from "./utils/flags.js";
 import { output } from "./utils/output.js";
-
-declare const __KNARR_VERSION__: string;
+import { KNARR_VERSION as VERSION } from "./utils/version.js";
 
 initFlags();
-
-const VERSION = typeof __KNARR_VERSION__ !== "undefined" ? __KNARR_VERSION__ : "0.0.0-dev";
 
 const subCommands: SubCommandsDef = {
   init: () => import("./commands/init.js").then((m) => m.default),
