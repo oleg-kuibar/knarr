@@ -69,7 +69,7 @@ describe("corrupt consumers registry", () => {
       expect(await exists(join(testConsumer, "node_modules", "test-lib", "dist", "index.js"))).toBe(true);
       expect(await exists(join(testConsumer, ".knarr", "restore.cjs"))).toBe(true);
 
-      await removeSinglePackage(testConsumer, "test-lib", { backupExists: false, packageManager: "npm" });
+      await removeSinglePackage(testConsumer, "test-lib");
       expect(await exists(join(testConsumer, "node_modules", "test-lib"))).toBe(false);
 
       const registryWarnings = warn.mock.calls.filter(([message]) => String(message).includes("left unchanged"));

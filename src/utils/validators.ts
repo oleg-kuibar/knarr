@@ -58,6 +58,12 @@ export function validatePackageVersion(version: string): void {
   }
 }
 
+const REGISTRY_RANGE_RE = /^[0-9A-Za-z^~<>=*][0-9A-Za-z.+\-^~<>=*| ]{0,255}$/;
+
+export function isRegistryRange(range: string): boolean {
+  return REGISTRY_RANGE_RE.test(range);
+}
+
 export function validatePackageIdentity(name: string, version: string): void {
   validatePackageName(name);
   validatePackageVersion(version);
