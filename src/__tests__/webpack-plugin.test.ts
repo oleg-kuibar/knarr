@@ -420,6 +420,30 @@ describe("KnarrWebpackPlugin watch mode", () => {
     );
   });
 
+  it("picks up the first link even when chokidar reports nothing", async () => {
+    vi.doMock("chokidar", () => ({
+      watch: () => ({ on: () => undefined, add: () => undefined, close: () => Promise.resolve() }),
+    }));
+    try {
+      await rm(stateFile());
+      const fake = applyPlugin(new KnarrWebpackPlugin({ root }));
+      fake.environment();
+      await fake.watchRun();
+
+      await mkdir(join(root, "node_modules", "late-pkg"), { recursive: true });
+      await linkPackages("late-pkg");
+      await vi.waitFor(
+        async () => {
+          expect([...(await fake.compile())]).toContain(join(root, "node_modules", "late-pkg"));
+          expect(fake.invalidate).toHaveBeenCalled();
+        },
+        { timeout: 5_000, interval: 100 },
+      );
+    } finally {
+      vi.doUnmock("chokidar");
+    }
+  });
+
   it("stops invalidating after watch close", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
     Object.defineProperty(process.versions, "webcontainer", { value: "1", configurable: true });

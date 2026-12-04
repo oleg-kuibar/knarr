@@ -1,5 +1,4 @@
 import { join, normalize } from "node:path";
-import { readFileSync } from "node:fs";
 import { createLinkedPackagesReader, readStateContent } from "./utils/plugin-state.js";
 
 // Loose interfaces to avoid importing webpack or rspack
@@ -261,24 +260,7 @@ export class KnarrWebpackPlugin {
         if (watcher) return;
 
         const usePolling = !!process.versions?.webcontainer;
-
-        if (usePolling) {
-          // WebContainer polling fallback
-          lastStateContent = readStateContent(stateFile);
-
-          pollTimer = setInterval(() => {
-            try {
-              const content = readFileSync(stateFile, "utf-8");
-              if (content !== lastStateContent) {
-                lastStateContent = content;
-                syncPackages();
-                invalidate();
-              }
-            } catch {
-              // state.json doesn't exist yet
-            }
-          }, 1000);
-        }
+        lastStateContent = readStateContent(stateFile);
 
         const { watch } = await import("chokidar");
         const watchPaths = [stateFile];
@@ -295,18 +277,29 @@ export class KnarrWebpackPlugin {
         // chokidar 6 throws on add() once close() has started.
         let chokidarClosed = false;
 
-        const onStateOrPackageEvent = (changedPath: string) => {
-          if (normalize(changedPath) === stateFile && syncPackages() && !chokidarClosed) {
+        const onStateChange = () => {
+          const content = readStateContent(stateFile);
+          if (content === null || content === lastStateContent) return;
+          lastStateContent = content;
+          if (syncPackages() && !chokidarClosed) {
             for (const pkg of watchedPackages) {
               chokidarWatcher.add(join(nodeModulesDir, pkg));
             }
           }
           invalidate();
         };
+        const onStateOrPackageEvent = (changedPath: string) => {
+          if (normalize(changedPath) === stateFile) onStateChange();
+          else invalidate();
+        };
 
         chokidarWatcher.on("change", onStateOrPackageEvent);
         chokidarWatcher.on("add", onStateOrPackageEvent);
         chokidarWatcher.on("unlink", () => invalidate());
+
+        // chokidar can miss a state.json written just after it starts (seen on macOS), and WebContainers emit no events.
+        pollTimer = setInterval(onStateChange, 1000);
+        pollTimer.unref();
 
         watcher = {
           close: () => {
