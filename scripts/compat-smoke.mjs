@@ -536,8 +536,13 @@ await test("rspack watch on a pnpm virtual store picks up a push", async () => {
 log("\n== Compatibility Summary ==");
 for (const result of results) log(result);
 for (const failure of failures) log(failure);
-log(`TEMP_ROOT=${tempRoot}`);
 
 if (failures.length > 0) {
+  log(`TEMP_ROOT=${tempRoot}`);
   process.exit(1);
+}
+try {
+  rmSync(tempRoot, { recursive: true, force: true, maxRetries: 3 });
+} catch (error) {
+  log(`Could not remove ${tempRoot}: ${error instanceof Error ? error.message : String(error)}`);
 }
