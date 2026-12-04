@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- The Webpack and rspack plugin now notices the first `knarr add` in a running dev server even when the file watcher misses `state.json` being written, which happened on macOS. Like the Vite plugin, it rechecks `state.json` once a second. It used to poll only in WebContainers.
+
 ## 1.0.0
 
 First stable release. It is 1.0.0-canary.9 promoted to the `latest` dist-tag with no code changes. From here on, the [stability policy](docs/adr/0005-stability-policy-for-1-0.md) applies, so breaking changes need a major release. Upgrading from 0.3.x, read the Breaking list below.
