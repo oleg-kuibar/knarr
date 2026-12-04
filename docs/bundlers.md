@@ -82,6 +82,7 @@ Some setups pre-bundle a linked package anyway: Angular's `ng serve`, which runs
 
 A running `ng serve` keeps the old pre-bundle in memory, so restart it after a push to pick up JS changes. Styles from `angular.json#styles` update without a restart, so a reload that shows new CSS doesn't mean the JS is new.
 
+### Polling fallback
 
 Rare, but if the default filesystem watcher misses `node_modules` changes, fall back to polling:
 
