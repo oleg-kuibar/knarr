@@ -231,7 +231,7 @@ Each consumer project gets a `.knarr/state.json` (gitignored):
 }
 ```
 
-`configEdits` lists the consumer-config entries `knarr add` wrote for this link, and `knarr remove` takes back only those, so an entry you wrote yourself stays. A link made by 1.0.0-canary.3 or earlier has no `configEdits`, so `remove` leaves both entries in place and says so.
+`configEdits` lists the consumer-config entries `knarr add` wrote for this link, and `knarr remove` takes back only those, so an entry you wrote yourself stays. A link made by Knarr 0.3.x or by 1.0.0-canary.3 or earlier has no `configEdits`, so `remove` leaves both entries in place and says so.
 
 Knarr reads this file as untrusted input. A link whose name is not a package name, or whose version is not a version, cannot be turned into a store or `node_modules` path, so Knarr drops it, names it in a warning, and refuses to write the file until you remove it. Its other links keep working, which is why `knarr status`, `list`, `doctor` and `explain` still run while `knarr add` asks you to fix the file first.
 
@@ -251,7 +251,7 @@ The global registry at `~/.knarr/consumers.json` maps packages to projects:
 
 This lets `knarr push` know which projects to update. Paths are stored with forward slashes and compared the way the platform's filesystem compares them, so on Windows one project reached through two spellings of its path is one registration.
 
-Knarr 1.0.0-canary.6 and earlier wrote the `consumers` map alone, with no `version` field. Knarr reads that form and rewrites the file in the current form the next time it registers or unregisters a consumer. A `version` Knarr does not know means a newer Knarr wrote the file, so Knarr refuses to read or overwrite it instead of starting from an empty registry.
+Knarr 0.3.x and 1.0.0-canary.6 and earlier wrote the `consumers` map alone, with no `version` field. Knarr reads that form and rewrites the file in the current form the next time it registers or unregisters a consumer. A `version` Knarr does not know means a newer Knarr wrote the file, so Knarr refuses to read or overwrite it instead of starting from an empty registry.
 
 ## Hash strategy
 

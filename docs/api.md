@@ -494,7 +494,7 @@ function resolveHistoryLimit(configValue?: number): number
 
 ### `runPreflightChecks(packageDir)`
 
-Run pre-flight validation checks on a package before publishing. Checks entry points, exports, types, and bin paths exist on disk.
+Run pre-flight validation checks on a package before publishing. Checks that entry points, exports, types, and bin paths are in the files the package publishes.
 
 ```typescript
 async function runPreflightChecks(
@@ -687,8 +687,8 @@ interface LinkEntry {
   backupExists: boolean;
   packageManager: PackageManager;
   buildId?: string;          // 8-char hex ID; missing in pre-buildId state files
-  marked?: boolean;          // true once the injected copy carries .knarr-injected; unset on links made by 1.0.0-canary.2 and earlier
-  configEdits?: ConfigEdit[]; // consumer-config entries this link added, the only ones remove takes back; unset on links made by 1.0.0-canary.3 and earlier
+  marked?: boolean;          // true once the injected copy carries .knarr-injected; unset on links made by 0.3.x and 1.0.0-canary.2 and earlier
+  configEdits?: ConfigEdit[]; // consumer-config entries this link added, the only ones remove takes back; unset on links made by 0.3.x and 1.0.0-canary.3 and earlier
 }
 
 type ConfigEdit = "transpilePackages" | "tailwindSource";

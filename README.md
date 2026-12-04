@@ -108,7 +108,7 @@ See [Migrating from yalc](docs/migrating-from-yalc.md).
 
 ## Documentation
 
-- [Getting started](docs/getting-started.md)
+- [Getting started](docs/getting-started.md) and [upgrading from 0.3](docs/getting-started.md#upgrading-from-03)
 - [Commands](docs/commands.md)
 - [How it works](docs/how-it-works.md)
 - [Bundlers](docs/bundlers.md) and [monorepos](docs/monorepo.md)
