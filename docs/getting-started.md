@@ -110,6 +110,18 @@ knarr remove my-lib
 
 This removes the Knarr link and restores the original npm-installed version if one was backed up.
 
+## Upgrading from 0.3
+
+Knarr 1.0 reads the store, `.knarr/state.json`, `~/.knarr/consumers.json` and the `postinstall` hook that 0.3.x wrote, so existing links keep working. The [CHANGELOG](../CHANGELOG.md) lists every breaking change under 1.0.0 → Breaking. In practice:
+
+1. Install the new version: `npm install -g knarr@latest`, or bump `knarr` in your `devDependencies`. A Vite app set up by 0.3.x has `knarr` as a devDependency for the `knarr/vite` plugin; move it to `^1.0.0` too.
+2. Run `knarr push` in each library, or `knarr update` in each app, before your next `npm install`. That rewrites `.knarr/restore.cjs` for links 0.3.x made, so the `postinstall` hook runs 1.0.
+3. Update scripts that parse `--json`. Keys holding counts now end in `Count` and lists of package names end in `Packages` (for example `binLinks` → `binLinkCount`, `publish`'s `skipped` → `unchanged`), every key is present on every path, and `dev`/`push --watch` print NDJSON. [Commands](commands.md) documents each shape.
+4. Fix scripts that pass flags Knarr does not list, such as `remove --force`. Unknown flags now exit 1 instead of being ignored. `knarr remove` of a package that isn't linked exits 0.
+5. Fix missing entry points. A `main`, `module`, `types`, `exports` or `bin` path that isn't in the published files now stops `publish`, `push`, `use` and `add --from`, and makes `knarr check` exit 1. Pass `--no-check` to publish anyway.
+6. Use Vite 5.1 or newer with `knarr/vite`, and webpack 5.59 or newer with `knarr/webpack`.
+7. If you call the programmatic API: `readConsumerState()` returns `{ state, reliable }`, `getLink()` is gone, `PublishResult.skipped` is `unchanged`, and internal helpers such as `normalizePath` and `restoreBackup` are no longer exported. See [Programmatic API](api.md).
+
 ## Migrating from yalc
 
 ```bash
@@ -125,7 +137,7 @@ See [Migrating from yalc](migrating-from-yalc.md) for the full guide.
 
 ## Try it for real
 
-The [examples/](../examples/) folder has a working setup: two library packages, a Node.js consumer, and a React + Vite app with HMR.
+The [examples/](../examples/) folder has a working setup: two library packages, one app each for npm, pnpm (Vite), Yarn 4 and Bun, and a pnpm monorepo with a Vite app and a Node.js app.
 
 ## Next
 

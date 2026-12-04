@@ -30,6 +30,8 @@ What it does:
 4. **Creates `.knarr/` state directory** and stores the confirmed package manager
 5. **Detects bundler** — if Vite, auto-injects the Knarr Vite plugin into your config. Turbopack, esbuild and Rollup need no config. Webpack and rspack need the Knarr webpack plugin, which you add yourself ([bundler guide](bundlers.md#webpack)).
 
+In library mode, `init` also detects the build command and saves it to `package.json#knarr.buildCmd` when that field is not already configured. `knarr dev` and `knarr push --watch` use that persisted command.
+
 Flags:
 
 | Flag | Description |
@@ -62,8 +64,6 @@ knarr publish
 cd ../my-app
 knarr add my-lib
 ```
-
-In library mode, `init` also detects the build command and saves it to `package.json#knarr.buildCmd` when that field is not already configured. `knarr dev` and `knarr push --watch` use that persisted command.
 
 Flags:
 
@@ -226,7 +226,7 @@ stateDiagram-v2
     Injecting --> Coalescing: Changes arrived during push
 
     Watching:::steady
-    Debouncing:::waiting
+    Coalescing:::waiting
     Building:::process
     Publishing:::process
     Injecting:::success
@@ -316,9 +316,9 @@ Flags:
 
 Removes injected files from `node_modules/` and cleans up the `.bin/` entries that point into the removed package, leaving any another package owns. Restores the backup (original npm-installed version) if one exists, and cleans up tracking state. A package that is not linked has nothing to remove, so `remove` says so and exits 0. When an interrupted `knarr add` left a copy in `node_modules` that no link records, `remove` takes that copy out and puts the original back. When another project linked in the same workspace uses the copy, `remove` leaves it in place and gives that project this one's backup, so the original returns when it is removed there. It also leaves the copy alone, and exits 1, when `consumers.json` cannot be read, and, with a warning, when `node_modules/<package>` is a link and this project has no backup. `remove --all` also covers interrupted adds that left a backup. Config entries the interrupted `add` wrote are not recorded, so check those by hand. If this was the last Knarr-linked package, removes the Knarr Vite plugin from your Vite config.
 
-Consumer-config entries go back only when `knarr add` wrote them: the package's entry in `transpilePackages` in your next.config, and its `@source` line in your Tailwind CSS file. Each link records them in `.knarr/state.json` under `configEdits`, so an entry you wrote yourself stays. A link made by 1.0.0-canary.3 or earlier has no such record, so `remove` leaves both entries in place and tells you to check them by hand.
+Consumer-config entries go back only when `knarr add` wrote them: the package's entry in `transpilePackages` in your next.config, and its `@source` line in your Tailwind CSS file. Each link records them in `.knarr/state.json` under `configEdits`, so an entry you wrote yourself stays. A link made by Knarr 0.3.x or by 1.0.0-canary.3 or earlier has no such record, so `remove` leaves both entries in place and tells you to check them by hand.
 
-If your package manager reinstalled the package after you linked it, such as through `npm install my-lib@1.2.3`, the `.knarr-injected` marker is gone with the directory Knarr wrote, so that install is newer than the backup. `remove` then leaves the installed copy alone and deletes the stale backup instead of restoring it. A link made by an earlier 1.0.0 canary has no marker to go by, so `remove` restores its backup as those versions did.
+If your package manager reinstalled the package after you linked it, such as through `npm install my-lib@1.2.3`, the `.knarr-injected` marker is gone with the directory Knarr wrote, so that install is newer than the backup. `remove` then leaves the installed copy alone and deletes the stale backup instead of restoring it. A link made by Knarr 0.3.x or by 1.0.0-canary.2 or earlier has no marker to go by, so `remove` restores its backup as those versions did.
 
 JSON output: `{ removedPackages, failedPackages, elapsed }`. Both are arrays of package names, the same for one package, `--all`, nothing to remove, and a declined confirmation. A removal that fails reports the package in `failedPackages` and exits 1, with or without `--all`. Removing a package that is not linked is not a failure: Knarr says there is nothing to remove, reports both arrays empty, and exits 0, so running `knarr remove <package>` twice ends the same way as running it once. An unreadable `.knarr/state.json` makes it exit 1 without results, as described under [When `.knarr/state.json` cannot be read](#when-knarrstatejson-cannot-be-read).
 
