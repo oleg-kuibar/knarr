@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Breaking
+
+- Knarr now requires Node.js `^22.22.2 || ^24.15.0 || >=26.0.0` (was `>=22.22.0`). The bundled `npm-packlist` moved to version 11, which declares that range together with its `ignore-walk` dependency, and a bundled dependency's supported Node.js range becomes Knarr's. Dropped: 22.22.0 and 22.22.1, 24.0 through 24.14, and the end-of-life 23 and 25 lines. `knarr doctor` checks the new range. npm only warns (`EBADENGINE`) on an unsupported version unless `engine-strict` is set, so upgrade Node.js within your line if you see that warning.
+
+### Security
+
+- The bundled `minimatch` (used by `npm-packlist` to resolve publish file lists) is updated from 11.0.9 to 11.0.12, which fixes [GHSA-3924-r96c-gp9w](https://github.com/advisories/GHSA-3924-r96c-gp9w), a low-severity issue where a `__proto__` key in matcher options bypassed its shared cache's key. Knarr never passes options built from untrusted input, so it was not reachable through Knarr.
+
 ### Fixed
 
 - The Webpack and rspack plugin now notices the first `knarr add` in a running dev server even when the file watcher misses `state.json` being written, which happened on macOS. Like the Vite plugin, it rechecks `state.json` once a second. It used to poll only in WebContainers.

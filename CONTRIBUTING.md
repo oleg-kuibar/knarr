@@ -43,7 +43,7 @@ knarr --help
 
 ## Requirements
 
-- Node.js 22.22 or newer
+- Node.js 22.22.2+, 24.15+, or 26+ (`package.json#engines`)
 - pnpm 12 (pinned in `package.json#packageManager`). Node 22 and 24 bundle corepack, so `corepack enable` is enough. On Node 25+, run `npm i -g corepack && corepack enable` first.
 - On Windows, symlink-based tests need Developer Mode (or an elevated shell). Without it they are reported as skipped. CI runs them.
 

@@ -6,7 +6,7 @@ This file is the shared source of truth for coding agents (Codex reads it direct
 
 ## Setup
 
-- Node.js >= 22.22 (`package.json#engines`). pnpm 12 is pinned in `packageManager`.
+- Node.js 22.22.2+, 24.15+, or 26+ (`package.json#engines`, mirrored by `SUPPORTED_NODE_RANGE` in `src/utils/node-version.ts`). pnpm 12 is pinned in `packageManager`.
 - Node 25+ no longer bundles corepack. Use `npm i -g corepack && corepack enable`, or run pnpm as `npx pnpm@12.18.0 <cmd>`.
 - First run: `pnpm install`, then build the e2e fixtures (they use npm, not pnpm):
   ```
@@ -138,7 +138,7 @@ These are enforced in CI (zizmor, dependency review, audit, verify-pack). Don't 
 
 ## Dependencies
 
-- Every entry (CLI, API, plugins) bundles every runtime dependency in one tsdown build with shared chunks, so `package.json` has no `dependencies`; runtime deps live in `devDependencies` and `scripts/verify-pack.mjs` fails otherwise. Only the bundler peers (`vite`, `webpack`, `@rspack/core`) stay external. A bundled dependency's `engines.node` still becomes Knarr's. Check it before bumping (chokidar 6 is why the floor is 22.22).
+- Every entry (CLI, API, plugins) bundles every runtime dependency in one tsdown build with shared chunks, so `package.json` has no `dependencies`; runtime deps live in `devDependencies` and `scripts/verify-pack.mjs` fails otherwise. Only the bundler peers (`vite`, `webpack`, `@rspack/core`) stay external. A bundled dependency's `engines.node` still becomes Knarr's. Check it before bumping (npm-packlist 11 and ignore-walk 9 set the current range; chokidar 6 set the 22.22 floor before that).
 - Toolchain is native: TypeScript 7 (`tsc` type-checks only), tsdown (Rolldown) bundles, Oxc writes the public `.d.ts`, oxlint + tsgolint lint. Nothing here needs TypeScript's old JS compiler API, so stay off tools that do (tsup's `.d.ts` build, typescript-eslint).
 - Public declarations use Oxc isolated declarations: `tsconfig.dts.json` checks the public entry graph with `isolatedDeclarations`, so exported functions and objects there need explicit types.
 - pnpm settings live in `pnpm-workspace.yaml` (pnpm 11+ ignores `package.json#pnpm`). The file has no `packages:` list, and `minimumReleaseAge` enforces a 7-day cooldown on new versions.
