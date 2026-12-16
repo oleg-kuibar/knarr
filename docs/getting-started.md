@@ -4,7 +4,7 @@ Knarr's shortest path is `knarr use`: run it in the app, point it at the local p
 
 ## Install
 
-Knarr requires Node.js 22.22 or newer (`knarr doctor` checks this).
+Knarr requires Node.js 22.22.2+, 24.15+, or 26+ (`knarr doctor` checks this).
 
 ```bash
 pnpm add -g knarr

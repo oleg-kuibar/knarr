@@ -487,7 +487,7 @@ Checks performed:
 | Next.js integration: *package* | One per linked package: it is in `transpilePackages` (only when a Next.js config was detected) |
 | .gitignore | `.knarr/` is listed |
 | Postinstall restore | `package.json` restores links after installs |
-| Node.js version | The running Node.js meets Knarr's minimum |
+| Node.js version | The running Node.js is in Knarr's supported range (`package.json#engines`: 22.22.2+, 24.15+, or 26+) |
 
 Each check reports PASS, WARN, or FAIL with an actionable message. By default, `doctor` is read-only. With `--fix`, Knarr repairs safe setup issues such as stale consumer registrations, missing `.knarr/` ignores, missing restore hooks, missing state files, and supported bundler integration gaps. Corrupt state files are never rewritten automatically; Knarr prints the recovery commands instead. `--fix` only sets up a directory that has a `package.json`, and it refuses to touch a project whose `package.json` is not valid JSON, so running it in the wrong directory leaves that directory alone. A `transpilePackages` entry `--fix` adds is recorded in `.knarr/state.json` like one from `knarr add`, so `knarr remove` takes it back. `doctor` exits with code 1 when any check fails and `--fix` did not repair it, so CI can gate on it. A repair that `--fix` attempts and that throws turns its check into a FAIL, with the error as `unfixableReason`, so `knarr doctor --fix && pnpm install` stops there.
 

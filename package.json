@@ -86,7 +86,7 @@
   "author": "Oleg Kuibar (https://github.com/oleg-kuibar)",
   "packageManager": "pnpm@12.18.0",
   "engines": {
-    "node": ">=22.22.0"
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
   },
   "devDependencies": {
     "@arethetypeswrong/core": "^0.18.5",
@@ -96,7 +96,7 @@
     "chokidar": "^6.0.0",
     "citty": "^0.2.2",
     "fast-check": "^4.10.2",
-    "npm-packlist": "^10.0.4",
+    "npm-packlist": "^11.3.2",
     "oxlint": "^1.92.0",
     "oxlint-tsgolint": "^7.0.2006",
     "picomatch": "^4.0.7",

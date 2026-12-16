@@ -16,8 +16,9 @@ const ALLOWED = [
   /^dist\/[\w.-]+\.mjs$/,
   /^dist\/[\w.-]+\.d\.ts$/,
 ];
-// Headroom over today's ~0.3 MB unpacked; a jump past this needs a look.
-const MAX_UNPACKED_BYTES = 450 * 1024;
+// Headroom over today's ~0.49 MB unpacked (npm-packlist 11 bundles glob and
+// path-scurry, about +100 KB); a jump past this needs a look.
+const MAX_UNPACKED_BYTES = 550 * 1024;
 const REQUIRED = ["package.json", "dist/cli.mjs", "dist/index.mjs", "dist/index.d.ts"];
 
 // Fixed command string (no user input) through the shell: npm is a .cmd shim on
