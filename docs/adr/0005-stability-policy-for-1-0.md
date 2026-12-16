@@ -12,7 +12,7 @@ A breaking change to any of these needs a new major version:
 - **The programmatic API.** The exports of `knarr`, `knarr/vite`, and `knarr/webpack`. For `knarr`, the function signatures and the types listed in [api.md](../api.md). For the two plugins, the plugin options documented in [bundlers.md](../bundlers.md), which is the only place they are specified. A type that `api.md` does not list is internal, even if the bundled declarations reach it.
 - **Configuration.** The `package.json#knarr` fields and the environment variables listed in [commands.md](../commands.md).
 - **On-disk state.** A 1.x release reads the store (`~/.knarr/`), the consumer registry, and each consumer's `.knarr/state.json` written by any earlier 1.x release. `state.json` and `~/.knarr/consumers.json` each carry a `version` field. A change to any of these formats must keep reading the old one, and must leave a file whose `version` it does not know untouched rather than overwrite it.
-- **Node.js support.** The floor in `package.json#engines`. Raising it is a breaking change, unless the dropped Node.js line has reached end of life.
+- **Node.js support.** The Node.js major lines that `package.json#engines` accepts. Dropping a line is a breaking change, unless that line has reached end of life. Raising the minimum minor or patch release within a line that stays supported is not: users stay on the same line and fix it with an in-line Node.js update, as in 1.1.0.
 
 ## What it does not cover
 
