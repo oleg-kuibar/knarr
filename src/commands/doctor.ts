@@ -13,6 +13,7 @@ import {
 import { getStoreEntry, listStoreEntries } from "../core/store.js";
 import { describeCopyDrift, linkedTargetIsKnarrCopy, resolveInjectionTarget } from "../core/injector.js";
 import { exists, isNodeError } from "../utils/fs.js";
+import { isSupportedNodeVersion, SUPPORTED_NODE_DESCRIPTION } from "../utils/node-version.js";
 import {
   getConsumerKnarrDir,
   getConsumerStatePath,
@@ -624,9 +625,7 @@ export async function runDoctorDiagnostics(
     }
   }
 
-  // Keep in sync with package.json#engines.node.
-  const [nodeMajor = 0, nodeMinor = 0] = process.versions.node.split(".").map((n) => parseInt(n, 10));
-  if (nodeMajor > 22 || (nodeMajor === 22 && nodeMinor >= 22)) {
+  if (isSupportedNodeVersion(process.versions.node)) {
     await addCheck({
       name: "Node.js version",
       status: "pass",
@@ -636,8 +635,8 @@ export async function runDoctorDiagnostics(
     await addCheck({
       name: "Node.js version",
       status: "fail",
-      message: `v${process.versions.node}; Knarr requires Node.js >= 22.22`,
-      unfixableReason: "doctor cannot upgrade Node.js. Install Node.js >= 22.22.",
+      message: `v${process.versions.node}; Knarr requires Node.js ${SUPPORTED_NODE_DESCRIPTION}`,
+      unfixableReason: `doctor cannot upgrade Node.js. Install Node.js ${SUPPORTED_NODE_DESCRIPTION}.`,
     });
   }
 

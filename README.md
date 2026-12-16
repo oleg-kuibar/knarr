@@ -11,7 +11,7 @@
   <a href="https://github.com/oleg-kuibar/knarr/actions/workflows/ci.yml"><img src="https://github.com/oleg-kuibar/knarr/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="https://github.com/oleg-kuibar/knarr/actions/workflows/compat.yml"><img src="https://github.com/oleg-kuibar/knarr/actions/workflows/compat.yml/badge.svg" alt="Compatibility" /></a>
   <a href="https://github.com/oleg-kuibar/knarr/blob/master/LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="license" /></a>
-  <img src="https://img.shields.io/badge/node-%3E%3D22.22-brightgreen" alt="node version" />
+  <img src="https://img.shields.io/badge/node-%5E22.22.2%20%7C%7C%20%5E24.15%20%7C%7C%20%3E%3D26-brightgreen" alt="node version" />
 </p>
 
 # Knarr
@@ -70,7 +70,7 @@ If pnpm workspaces, `file:`, or pnpm's `injected` dependencies already fit your 
 | Package managers | npm, pnpm (including its virtual store), Yarn 4 with `node-modules` or `pnpm` linker, Bun. Yarn PnP isn't supported because it has no `node_modules`. |
 | Bundlers | Vite, Webpack, rspack, Next.js. Others, including Metro (React Native, Expo), Parcel, esbuild, and Jest, pick up the changed files in `node_modules` on their own. |
 | Platforms | macOS, Linux, Windows. |
-| Node.js | 22.22 or newer. |
+| Node.js | 22.22.2+, 24.15+, or 26+. |
 
 CI runs the test suite on all three platforms, and links a package into real npm, pnpm, Yarn, Bun, Vite, Webpack, rspack, and Next.js apps (`pnpm compat:smoke`).
 

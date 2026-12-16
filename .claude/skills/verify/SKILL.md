@@ -6,7 +6,7 @@ argument-hint: "[quick|full]"
 
 Run the gate in this order and stop at the first stage that fails. `quick` (the default) means steps 1–4. `full` adds step 5.
 
-1. **pnpm**: if `pnpm --version` fails, use `npx -y pnpm@<version>` everywhere below, taking the version from `package.json#packageManager`. Node must satisfy `engines.node` (>= 22.22).
+1. **pnpm**: if `pnpm --version` fails, use `npx -y pnpm@<version>` everywhere below, taking the version from `package.json#packageManager`. Node must satisfy `engines.node` (22.22.2+, 24.15+, or 26+).
 2. **Fixtures**: if `examples/packages/api-client/dist/index.js` or `examples/packages/ui-kit/dist/index.js` is missing, run `npm ci && npx tsup` in that package directory.
 3. `pnpm lint`, then `pnpm build`.
 4. `pnpm test`. If it fails, hand the failure to the `knarr-test-triager` subagent instead of reading long logs in the main context.
