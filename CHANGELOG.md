@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Security
+
+- The bundled `minimatch` (used by `npm-packlist` to resolve publish file lists) is updated from 11.0.9 to 11.0.12, which fixes [GHSA-3924-r96c-gp9w](https://github.com/advisories/GHSA-3924-r96c-gp9w), a low-severity issue where a `__proto__` key in matcher options bypassed its shared cache's key. Knarr never passes options built from untrusted input, so it was not reachable through Knarr.
+
 ### Fixed
 
 - The Webpack and rspack plugin now notices the first `knarr add` in a running dev server even when the file watcher misses `state.json` being written, which happened on macOS. Like the Vite plugin, it rechecks `state.json` once a second. It used to poll only in WebContainers.
