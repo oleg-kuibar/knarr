@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 2.0.0
+
+Narrows the supported Node.js range to `^22.22.2 || ^24.15.0 || >=26.0.0` to match the bundled npm-packlist 11, which is the only breaking change. Also patches the bundled minimatch and fixes the Webpack and rspack plugin missing the first `knarr add` on macOS.
 
 ### Breaking
 
