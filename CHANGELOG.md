@@ -1,10 +1,12 @@
 # Changelog
 
-## Unreleased
+## 1.1.0
 
-### Breaking
+Supports Node.js `^22.22.2 || ^24.15.0 || >=26.0.0` to match the bundled npm-packlist 11, patches the bundled minimatch, and fixes the Webpack and rspack plugin missing the first `knarr add` on macOS.
 
-- Knarr now requires Node.js `^22.22.2 || ^24.15.0 || >=26.0.0` (was `>=22.22.0`). The bundled `npm-packlist` moved to version 11, which declares that range together with its `ignore-walk` dependency, and a bundled dependency's supported Node.js range becomes Knarr's. Dropped: 22.22.0 and 22.22.1, 24.0 through 24.14, and the end-of-life 23 and 25 lines. `knarr doctor` checks the new range. npm only warns (`EBADENGINE`) on an unsupported version unless `engine-strict` is set, so upgrade Node.js within your line if you see that warning.
+### Changed
+
+- Knarr now requires Node.js `^22.22.2 || ^24.15.0 || >=26.0.0` (was `>=22.22.0`). The bundled `npm-packlist` moved to version 11, which declares that range together with its `ignore-walk` dependency, and a bundled dependency's supported Node.js range becomes Knarr's. This raises the minimum release within the supported 22 and 24 lines (22.22.0 and 22.22.1, and 24.0 through 24.14, are no longer supported) and drops the end-of-life 23 and 25 lines; under the [stability policy](docs/adr/0005-stability-policy-for-1-0.md) neither is a breaking change. `knarr doctor` checks the new range. npm only warns (`EBADENGINE`) on an unsupported version unless `engine-strict` is set, so upgrade Node.js within your line if you see that warning.
 
 ### Security
 
