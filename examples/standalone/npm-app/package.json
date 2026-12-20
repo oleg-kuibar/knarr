@@ -9,7 +9,7 @@
     "postinstall": "node -e \"try{require('./.knarr/restore.cjs')}catch(e){if(e.code!=='MODULE_NOT_FOUND')throw e}\""
   },
   "devDependencies": {
-    "tsx": "^4.22.4",
+    "tsx": "^4.23.16",
     "typescript": "^7.0.2"
   }
 }
