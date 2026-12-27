@@ -95,7 +95,7 @@
     "@vitest/coverage-v8": "^5.1.1",
     "chokidar": "^6.0.0",
     "citty": "^0.2.2",
-    "fast-check": "^4.10.2",
+    "fast-check": "^5.0.1",
     "npm-packlist": "^11.3.2",
     "oxlint": "^1.92.0",
     "oxlint-tsgolint": "^7.0.2006",
